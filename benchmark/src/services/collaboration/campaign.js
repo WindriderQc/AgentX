@@ -6,7 +6,7 @@ const snapshots = require('../benchmark/inferenceContractSnapshot');
 const { getModelDigest } = require('../benchmark/modelDigestService');
 const Run = require('../../../models/CollaborationRun');
 const { verifyReferences, GRADE_TIMEOUT_MS } = require('./tasks');
-const { prepareEvaluation, V4, V3, LEGACY } = require('./plan');
+const { prepareEvaluation, V5, V4, V3, LEGACY } = require('./plan');
 const { runEvaluation } = require('./evaluation');
 
 const MODEL_TIMEOUT_MS = 600_000;
@@ -47,7 +47,15 @@ async function freezeCalls(plan, { host, model }, session, deps, journal) {
     const send = buildAdmittedCallModel({ host, session, timeoutMs: MODEL_TIMEOUT_MS,
       modelConfigs: new Map([[model, config]]), generateImpl: deps.generate,
       assertArtifact: name => (deps.checkDigest || snapshots.assertFrozenArtifactDigest)(campaign, name, host, {
-        getModelDigest: (origin, tag) => getModelDigest(origin, tag, { refresh: true, signal: session.signal })
+        getModelDigest: async (origin, tag) => {
+          const fresh = () => (deps.lookupDigest || getModelDigest)(origin, tag, { refresh: true, signal: session.signal });
+          const digest = await fresh();
+          if (digest) return digest;
+          // Only repeat the read-only metadata lookup. A mismatched digest
+          // still fails immediately and no inference is ever retried.
+          await session.assertActive();
+          return fresh();
+        }
       }) });
     calls.set(cap, async ({ messages, seed }, pendingCall, pendingArm) => {
       const reply = await send({ model, messages, seed,
@@ -70,12 +78,17 @@ async function freezeCalls(plan, { host, model }, session, deps, journal) {
 // The CLI owns the database connection across admission, restoration and the
 // final receipt. Routes only read these records and never call this function.
 async function runCampaign(input, deps = {}) {
-  const { plan, tasks } = prepareEvaluation(input);
-  const { model, requestId, resumeFrom } = input;
+  const { model, requestId, resumeFrom, recoverAttempt } = input;
   checkId(requestId);
   if (resumeFrom !== undefined) {
     checkId(resumeFrom);
     if (resumeFrom === requestId) throw new Error('Resume needs a new approved queue request ID');
+  }
+  if (recoverAttempt !== undefined) {
+    checkId(recoverAttempt);
+    if (!resumeFrom || [requestId, resumeFrom].includes(recoverAttempt)) {
+      throw new Error('Recovery needs a distinct failed attempt and original checkpoint');
+    }
   }
   if (typeof model !== 'string' || !model.trim() || model.length > 200 || /\s/.test(model)) {
     throw new Error('A single candidate from the approved Benchmark plan is required');
@@ -83,9 +96,14 @@ async function runCampaign(input, deps = {}) {
   const core = targetOrigin(input.core);
   const host = targetOrigin(input.host);
   const claimId = 'collaboration-' + requestId;
-  const request = { plan, model, host, core, resumeFrom };
-  const requestFingerprint = requestHash(request);
   const runs = deps.runs || Run;
+  const existing = await runs.findById(requestId).lean();
+  const source = !existing && resumeFrom ? await runs.findById(resumeFrom).select('plan.protocol').lean() : null;
+  // Never mix early selection and always-synthesize trials in one journal.
+  const priorProtocol = (existing || source)?.plan?.protocol;
+  const { plan, tasks } = prepareEvaluation(input, priorProtocol === V5 ? V5 : undefined);
+  const request = { plan, model, host, core, resumeFrom, recoverAttempt };
+  const requestFingerprint = requestHash(request);
   function replay(existing) {
     // A retry of an old command must still read its original receipt. Never
     // interpret it as permission to run a new protocol under an existing ID.
@@ -105,7 +123,6 @@ async function runCampaign(input, deps = {}) {
     return { id: requestId, status: existing.status, replayed: true, protocol: old.protocol,
       ...(existing.status === 'completed' ? { report: existing.report } : {}) };
   }
-  const existing = await runs.findById(requestId).lean();
   if (existing) return replay(existing);
   const prior = resumeFrom && await resumeCheckpoint(resumeFrom, request, runs);
   const carriedCalls = prior?.progress.carriedCalls ?? 0;
@@ -114,7 +131,7 @@ async function runCampaign(input, deps = {}) {
   // A competing insert loses the unique _id race before obtaining any claim.
   try {
     await runs.create({ _id: requestId, model, host, plan, requestFingerprint, status: 'preparing',
-      controlVersion: 1, ...(prior && { resumeFrom, carriedCalls, rows: prior.rows, contract: prior.contract }) });
+      controlVersion: 1, ...(prior && { resumeFrom, recoverAttempt, carriedCalls, rows: prior.rows, contract: prior.contract }) });
   } catch (error) {
     if (error.code !== 11000) throw error;
     const winner = await runs.findById(requestId).lean();

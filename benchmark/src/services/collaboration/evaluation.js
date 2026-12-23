@@ -9,7 +9,7 @@ const { visibleContent } = require('../../helpers/ollamaResponseHandler');
 const { matrix } = require('./plan');
 const { MAX_NOTE } = require('./formats');
 const { patchFeedback } = require('./patchValidation');
-const { selectRevision } = require('./selection');
+const { prioritySeat, selectRevision } = require('./selection');
 const { summarize } = require('./report');
 
 const participant = { role: 'system', content: withCouncilAdvisoryGuard(
@@ -86,6 +86,13 @@ async function runArm({ plan, task, pair, strategy, shared, callModel, dryRun, n
   }
 
   const question = task.question;
+  async function synthesize() {
+    const turns = [...drafts, ...revisions];
+    const evidence = panelEvidence(turns);
+    return ask('synthesis', null, [chair, {
+      role: 'user', content: buildSynthesisRequest(question + patchFeedback(turns), JSON.stringify(evidence))
+    }]);
+  }
   let final;
   if (strategy === 'solo') {
     final = await ask('solo', null, [participant, { role: 'user', content: question }]);
@@ -105,16 +112,12 @@ async function runArm({ plan, task, pair, strategy, shared, callModel, dryRun, n
     for (const [i, draft] of drafts.entries()) {
       revisions.push(await ask('revision', i + 1, reviewMessages(question, drafts, draft.agentId, strategy)));
     }
-    const turns = [...drafts, ...revisions];
-    const evidence = panelEvidence(turns);
-    final = await ask('synthesis', null, [chair, {
-      role: 'user', content: buildSynthesisRequest(question + patchFeedback(turns), JSON.stringify(evidence))
-    }]);
+    if (!plan.revisionPriority) final = await synthesize();
   }
-  const end = now();
-
-  // All calls are complete. Grade each physical answer once. No test result
-  // goes back to a participant or costs another generation.
+  const gradingStart = now();
+  let duration = gradingStart - start;
+  // All revisions are committed. Grade each physical answer once. Test
+  // output never enters a prompt or the evidence sent to the chair.
   const members = [];
   for (const [i, draft] of drafts.entries()) {
     await yieldToHeartbeat();
@@ -133,15 +136,29 @@ async function runArm({ plan, task, pair, strategy, shared, callModel, dryRun, n
     });
   }
   await checkActive();
-  const original = answerGrade(task, final);
-  const seat = selectRevision(plan, calls, members, original);
-  const verdict = seat === null ? original : { ...members[seat - 1].revised };
+  const directSeat = prioritySeat(plan, calls, members.map(m => m.revised.publicPass));
+  let verdict, fallback;
+  if (directSeat !== null) {
+    verdict = { ...members[directSeat - 1].revised };
+  } else {
+    if (!final) {
+      const chairStart = now();
+      final = await synthesize();
+      duration += now() - chairStart;
+      await checkActive();
+    }
+    const original = answerGrade(task, final);
+    const seat = selectRevision(plan, calls, members, original);
+    if (seat !== null) fallback = { seat, original };
+    verdict = seat === null ? original : { ...members[seat - 1].revised };
+  }
   // Standalone costs include the same draft work in every team. Campaign
   // totals count the actual time and calls only once.
   const draftMs = drafts.length ? shared.durationMs : 0;
-  return { ...key, calls, members, verdict, ...(seat !== null && { fallback: { seat, original } }),
-    draftMs, durationMs: Math.round(end - start) + (reuse ? draftMs : 0),
-    verificationMs: Math.round(now() - end) };
+  return { ...key, calls, members, verdict, ...(fallback && { fallback }),
+    ...(directSeat !== null && { directSeat }),
+    draftMs, durationMs: Math.round(duration) + (reuse ? draftMs : 0),
+    verificationMs: Math.round(now() - start - duration) };
 }
 
 async function runEvaluation({ plan, tasks, callModel, dryRun = false, initialRows = [],

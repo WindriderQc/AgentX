@@ -16,10 +16,10 @@ npm run --silent evaluate:collaboration --prefix benchmark -- --dry-run --suite 
 npm run --silent evaluate:collaboration --prefix benchmark -- --dry-run --suite repo
 ```
 
-The plan lists task IDs and fingerprints, sampling, call count and maximum
+The plan lists task IDs and fingerprints, sampling, maximum calls and maximum
 output. Select a subset with `--tasks id,id` in the desired order. Reusing an
 ID inside a task set is invalid. The dry run sends the authored answers
-through every stage and grader, including the draft format. It reports
+through the selected strategy and grader, including the draft format. It reports
 `reference_check`, simulated call count and zero model calls. Neither command
 needs a database, an inference host or an admission. Neither creates results.
 
@@ -45,16 +45,16 @@ call. No phase borrows unspent tokens from a previous call.
 
 Math gives more room to review a short answer. Repair drafts need space
 for both a check and complete replacement blocks. At the default two seats the four
-strategies together use 12 distinct calls per trial. The maximum actual
+strategies together use 12 calls per math trial and 9 to 12 per repair trial. The maximum actual
 output is 19,456 tokens for math and 16,128 for repairs if the base is 1,024.
 Input length, actual generation and elapsed time can differ.
 
 | Strategy | Draft | Information during revision | Final selection |
 | --- | --- | --- | --- |
 | Solo | One call at the entire allowance | None | Its answer |
-| Independent | Same k blind drafts | Own draft | Common chair |
-| Council | Same k blind drafts | Own draft and all complete peer drafts | Common chair |
-| Note board | Same k blind drafts | Own draft and the checks peers posted | Common chair |
+| Independent | Same k blind drafts | Own draft | Revision or common chair |
+| Council | Same k blind drafts | Own draft and all complete peer drafts | Revision or common chair |
+| Note board | Same k blind drafts | Own draft and the checks peers posted | Revision or common chair |
 
 Every team member has the same neutral role. Each draft requests a
 single-line `CHECK:` with a verifiable claim or test, then the proposed answer.
@@ -65,9 +65,8 @@ Council shares its rebuttal and synthesis message builders with Core. This
 controlled two-round comparison does not reproduce a heterogeneous panel,
 human chair interventions, web search or external runtimes.
 
-All three chairs receive the complete available drafts and revisions. A
-chair must give one answer in the original format. Grading begins only after
-that answer. The independent team controls for extra attempts, self-review
+When needed, a chair receives all available drafts and revisions and
+returns one answer in the original format. It never receives grades. The independent team controls for extra attempts, self-review
 and synthesis. Compare Council and the board against that team to estimate
 the effect of showing peers' work at revision. Compare them against solo to
 assess the whole strategy within a fixed output allowance.
@@ -88,7 +87,9 @@ revisions and synthesis increment it by one in order, identically for all
 teams. With the same task order the first repetition matches the v1 seeds
 for a single run. For five repetitions starting at 101, the starting seeds
 are 101, 1101, 2101, 3101 and 4101. The full two-seat plan requires 360
-math calls and 780 repair calls.
+math calls. The full repair plan allows 585 to 780 calls. Skipping
+a synthesis leaves the next trial and all other strategies on their original
+seeds and budgets.
 
 ## Repair draft format
 
@@ -113,8 +114,7 @@ accompany a useful check.
 Solo, revisions and synthesis retain the v3 blocks-only request. Reviewers
 and the chair can receive different evidence as drafts change. Both the
 draft question and the final question contribute to the task fingerprint
-from v4 onward. The v5 plan adds a selection rule without changing these
-questions. The math suite keeps the v3 plan and prompts. Historical v1 through v4
+from v4 onward. The v5 and v6 plans change selection with the same questions. The math suite keeps the v3 plan and prompts. Historical v1 through v5
 requests replay their recorded protocol without starting a new evaluation.
 
 ## Deterministic repair patches and revision fallback
@@ -149,9 +149,16 @@ Each reviewing member sees only its own draft diagnostic. The board carries
 only a peer's posted note. The chair sees diagnostics on all proposals.
 Diagnostics use fixed messages and omit Git errors and private file names.
 
-After the chair returns its patch, Benchmark grades each answer once.
-Starting with v5, two **mutually exclusive** rules apply to the original
-chair answer, in the same seat order for every team.
+In **v6**, Benchmark completes every revision, grades each physical answer
+once and takes the **first applicable revision passing the public test**
+in seat order. This rule is recorded as
+`revisionPriority: first-public-passing-revision`. If a revision qualifies,
+the team skips synthesis. Otherwise it sends all proposals to the chair,
+with the original seed and token cap. An inapplicable chair answer still
+uses rule 1 below. No revision can qualify for rule 2 in that case.
+
+Historical v5 always requests a synthesis before grading. Its two
+mutually exclusive fallback rules apply to the original chair answer.
 
 1. If the patch cannot apply, take the first applicable **revision**.
    This is the v3 and v4 rule. A failing replacement gets no second chance.
@@ -171,8 +178,16 @@ existing verdict adds no test execution, model call or output budget.
 
 The report distinguishes raw and selected results.
 
-- Patch status by phase and chair misses, solves and verdict disagreements
-  describe the raw answers. The last phase is the original Solo or chair call.
+- **Revision priority** shows how often a revision was chosen directly,
+  how many passed all tests, and the number of actual chair calls and passes.
+  Each trial records its direct seat in `directSeats`. The journal records
+  `directSeat` on that arm and has no synthetic chair receipt.
+  Only actual chair answers participate in chair patch counts, misses,
+  solves or comparisons of identical chair inputs. A skipped chair has
+  no measured counterfactual verdict.
+- In v6 the planned calls and output are ceilings. The report checks that
+  each missing dispatch and its unused cap correspond to exactly one
+  verified priority choice. `execution.skippedSyntheses` counts these choices.
 - The selection table gives the original success count, replacements,
   recovered passes, and how many selected answers applied and passed.
   Individual trials identify the seat and original failure on replacement.
@@ -302,7 +317,9 @@ keeps only the contiguous prefix of complete task/repetition groups, with all
 four strategies and matching draft receipts. The unfinished group starts over
 with its original seed and strategy order because the runner retains no draft
 text. The status command reports the discarded calls, next trial and remaining
-budget. A pre-control `failed` journal needs a matching terminal operator
+budget. For v6, `remainingCalls` is the ceiling for uncompleted groups.
+Skipped syntheses in retained groups are excluded. Resuming a v5 checkpoint
+keeps the original v5 selector and plan fingerprint. A pre-control `failed` journal needs a matching terminal operator
 cancellation and both verified native releases to qualify.
 
 To continue, obtain a **new approved queue dispatch** for the remaining work.
@@ -323,6 +340,20 @@ It copies only the verified prefix into its own journal. `callsStarted` counts
 new calls. The final report counts retained and new calls once, excluding
 discarded work. If status lists a successor, reconcile that ID first. A
 second stop continues from that successor. Nothing resumes automatically.
+
+If a resume itself failed, keep the original `--resume-from` ID. After the
+native owner has reconciled the failure, an operator may add
+`--recover-attempt <failed-resume-id>` on a new approved dispatch. This
+retains verified whole trials from that attempt without opening a second
+branch from the original checkpoint. The failed journal must carry the
+restored host and workload receipts plus the matching Core runtime release
+and terminal queue attestation. `--status` shows `recoverable` when these
+proofs are present. A running, uncertain or unreconciled attempt cannot
+contribute trials.
+
+A missing artifact digest allows one fresh metadata read before dispatch.
+A changed digest or a second unavailable lookup stops the run. The CLI
+never retries generation on a lost response.
 
 ## Read-only API
 

@@ -26,6 +26,7 @@ function patchTable(entries) {
     function applies(totals) {
         if (!totals) return '—';
         const n = Object.values(totals).reduce((a, b) => a + b, 0);
+        if (!n) return '—';
         return number(totals.applies || 0) + ' / ' + number(n);
     }
     const edits = Boolean(entries[0][1].selection);
@@ -33,7 +34,7 @@ function patchTable(entries) {
     return table('Patch checks before tests', ['Strategy', 'Drafts apply', 'Revisions apply', edits ? 'Originals apply' : 'Finals apply',
         ...problems, 'Malformed', 'Scope', 'Missing or cut'],
     entries.map(([key, { patches }]) => {
-        const final = patches.final;
+        const final = patches.final || {};
         return [names[key], applies(patches.draft), applies(patches.revision), applies(final),
             ...(edits ? [final.range || 0, final.overlap || 0, final.unchanged || 0] : [final.hunk_counts || 0]),
             final.context || 0, final.malformed || 0, final.scope || 0,
@@ -50,6 +51,14 @@ function selectionTable(entries) {
         }));
 }
 
+function priorityTable(entries) {
+    return table('Revision priority', ['Team', 'Skipped synthesis', 'Direct passes', 'Syntheses', 'Chair passes', 'Replaced', 'Final passes'],
+        entries.filter(([, arm]) => arm.team).map(([key, { trials, passed, selection: s }]) => [
+            names[key], number(s.directUsed), number(s.directPassed), number(s.syntheses), number(s.synthesisPassed),
+            number(s.fallbackUsed), number(passed) + ' / ' + number(trials)
+        ]));
+}
+
 function fallbackCauses(entries) {
     return table('Fallback by cause', ['Team', 'Original problem', 'Failures', 'Replaced', 'Recovered'],
         entries.filter(([, arm]) => arm.team).flatMap(([key, { trials, patches, selection }]) => [
@@ -64,6 +73,8 @@ function fallbackCauses(entries) {
 function trialOutcome(trial, key) {
     const outcome = trial.outcomes[key].replaceAll('_', ' ');
     const patch = trial.patches?.[key];
+    const direct = trial.directSeats?.[key];
+    if (direct) return outcome + ' via revision ' + direct + ' (no synthesis)';
     const fallback = trial.fallbacks?.[key];
     if (fallback) {
         const reason = fallback.originalOutcome === 'public_failed' ? 'failed public test' : patch;
@@ -103,7 +114,7 @@ function renderReport(run) {
     if (run.status !== 'completed' || report?.kind !== 'measured' || report.planFingerprint !== plan.fingerprint) {
         const advice = run.status === 'reconcile' ? ' Reconcile the original request before scheduling another run.' : '';
         const carried = run.carriedCalls || 0;
-        const progress = `${run.callsStarted} of ${plan.calls - carried} new calls started`;
+        const progress = plan.revisionPriority ? `${run.callsStarted} new calls started · up to ${plan.calls} total` : `${run.callsStarted} of ${plan.calls - carried} new calls started`;
         status.textContent = `${run.status} · ${progress}. No complete comparison.${advice}`;
         const owner = field('report');
         if (run.controlVersion === 1 && ['running', 'preparing'].includes(run.status)) {
@@ -115,7 +126,7 @@ function renderReport(run) {
             const callsPerTrial = plan.calls / (plan.tasks.length * plan.repeats);
             owner.append(node('p', 'Native releases confirmed. Check the checkpoint in the owner shell.'),
                 node('code', `node scripts/collaboration-evaluation.js --status --request-id ${run._id}`),
-                node('p', `Resume the original plan under a new approved queue ID with --resume-from ${run._id}. An unfinished trial replays all ${callsPerTrial} calls.`));
+                node('p', `Resume the original plan under a new approved queue ID with --resume-from ${run._id}. An unfinished trial replays ${plan.revisionPriority ? 'up to' : 'all'} ${callsPerTrial} calls.`));
         }
         return;
     }
@@ -155,8 +166,11 @@ function renderReport(run) {
     if (plan.fallback) {
         target.append(patchTable(entries),
             node('p', 'Benchmark builds a diff from numbered line replacements. Problems count original Solo and chair answers before fallback.'),
-            selectionTable(entries),
+            plan.revisionPriority ? priorityTable(entries) : selectionTable(entries),
             node('p', 'If the chair patch cannot apply, the first applicable revision in seat order replaces it. Recovered counts replacements that pass all tests. Chair statistics below use the original answer.'));
+        if (plan.revisionPriority) {
+            target.append(node('p', `${report.execution.skippedSyntheses} syntheses skipped. The first applicable revision passing the public test wins in seat order. A chair answers only if none qualify. Hidden and regression tests affect only the score.`));
+        }
         if (plan.publicFallback) {
             target.append(fallbackCauses(entries), node('p', 'If the chair patch applies but fails the public test, the first revision that passes that test replaces it. Hidden and regression tests affect the score only. Each answer can be replaced once.'));
         }
@@ -212,10 +226,11 @@ async function updatePlan() {
         const params = new URLSearchParams(new FormData(controls));
         const { data: plan } = await apiFetch(api + '/plan?' + params);
         if (version !== planVersion) return;
-        estimate.textContent = `${trials(plan)} · ${number(plan.calls)} calls · ${number(plan.armBudget)} output tokens per strategy and task · ${number(plan.maxGeneratedTokens)} maximum output tokens overall. ${phaseBudget(plan)}.`
+        estimate.textContent = `${trials(plan)} · ${plan.revisionPriority ? 'up to ' : ''}${number(plan.calls)} calls · ${number(plan.armBudget)} output tokens per strategy and task · ${number(plan.maxGeneratedTokens)} maximum output tokens overall. ${phaseBudget(plan)}.`
             + (plan.seeds ? ' Starting seeds ' + plan.seeds.join(', ') + '.' : '')
             + (plan.draftFormat ? ' Each draft starts with one CHECK line followed by REPLACE blocks.' : '')
             + (plan.fallback ? ' Benchmark builds and checks the diffs. If a chair patch cannot apply, the first applicable revision wins.' : '')
+            + (plan.revisionPriority ? ' The first applicable revision passing the public test skips synthesis.' : '')
             + (plan.publicFallback ? ' If it applies but fails the public test, the first revision passing that test wins.' : '');
         field('command').textContent = `npm run evaluate:collaboration --prefix benchmark -- --dry-run --suite ${plan.suite} --seats ${plan.seats} --tokens ${plan.tokens} --repeats ${plan.repeats} --seed ${plan.seed}`;
         field('check').hidden = false;

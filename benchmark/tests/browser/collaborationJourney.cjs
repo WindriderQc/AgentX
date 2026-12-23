@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const express = require('express');
 const { chromium } = require(process.env.AGENTX_PLAYWRIGHT_MODULE || 'playwright');
-const { prepareEvaluation } = require('../../src/services/collaboration/plan');
+const { prepareEvaluation, V5 } = require('../../src/services/collaboration/plan');
 const { runEvaluation } = require('../../src/services/collaboration/evaluation');
 const root = path.resolve(__dirname, '../..');
 const api = '/benchmark/api/benchmark/collaboration';
@@ -24,7 +24,8 @@ async function exercise() {
     const active = { ...pending, _id: 'example-running', status: 'running', controlVersion: 1 };
     const draining = { ...active, _id: 'example-stopping', status: 'stopping' };
     const stopped = { ...active, _id: 'example-stopped', status: 'stopped' };
-    const repo = prepareEvaluation({ suite: 'repo', tasks: ['sum-sign'], repeats: 2 });
+    const options = { suite: 'repo', tasks: ['sum-sign'], repeats: 2 };
+    const repo = prepareEvaluation(options, V5);
     // One applicable revision per team. Keep this journey independent of
     // the host sandbox while exercising the actual compiler and selection.
     repo.tasks[0].grade = (answer, patch) => {
@@ -38,6 +39,11 @@ async function exercise() {
                 seed === 1105 ? 'REPLACE src/sum.js 2 2\n  return 0;\nEND' : '',
             metrics: { evalCount: 2 }
         })
+    })).report };
+    const priority = prepareEvaluation(options);
+    priority.tasks[0].grade = repo.tasks[0].grade;
+    const direct = { ...run, _id: 'example-priority', plan: priority.plan, report: (await runEvaluation({
+        ...priority, callModel: async () => ({ content: priority.tasks[0].reference, metrics: { evalCount: 1 } })
     })).report };
     const legacy = JSON.parse(JSON.stringify(run));
     legacy._id = 'example-legacy';
@@ -59,7 +65,7 @@ async function exercise() {
         </body></html>`));
     app.use(api, (req, _res, next) => { calls.push(req.method); next(); });
     app.get(api, (_req, res) => history ? res.json({ data: history }) : res.sendStatus(503));
-    for (const record of [run, pending, repairs, legacy, active, draining, stopped]) {
+    for (const record of [run, pending, repairs, direct, legacy, active, draining, stopped]) {
         app.get(api + '/' + record._id, (_req, res) => res.json({ data: record }));
     }
     app.use('/benchmark/api/benchmark', require('../../routes/benchmark/collaboration'));
@@ -87,7 +93,7 @@ async function exercise() {
             await page.getByText(/1,088 tokens per draft · 960 per revision/).waitFor();
             await page.getByText(/one CHECK line followed by REPLACE blocks/).waitFor();
             await page.getByText(/first applicable revision wins/).waitFor();
-            await page.getByText(/first revision passing that test wins/).waitFor();
+            await page.getByText(/first applicable revision passing the public test skips synthesis/).waitFor();
             await page.locator('#collab-check > summary').click();
             assert.match(await page.locator('#collab-command').textContent(), /--dry-run --suite repo --seats 3/);
             const seed = page.locator('input[name="seed"]');
@@ -97,7 +103,7 @@ async function exercise() {
             await page.getByText(/--repeats 1 --seed 77/).waitFor();
             await page.locator('select[name="repeats"]').selectOption('5');
             await page.getByText(/Starting seeds 77, 1077, 2077, 3077, 4077/).waitFor();
-            history = [run, pending, repairs, legacy, active, draining, stopped];
+            history = [run, pending, repairs, direct, legacy, active, draining, stopped];
             await page.locator('#collab-refresh').click();
             await page.getByText('Final answers and cost').waitFor();
             await page.getByText(/72 actual calls · 24 draft calls saved/).waitFor();
@@ -134,6 +140,13 @@ async function exercise() {
             assert.equal(await verdicts.locator('td').filter({ hasText: 'original failed public test' }).count(), 3);
             assert.equal(await verdicts.locator('td').filter({ hasText: 'original applies' }).count(), 0);
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+            await page.locator('#collab-runs').selectOption(direct._id);
+            await page.getByText(/6 syntheses skipped/).waitFor();
+            const priorityTable = page.getByRole('table', { name: 'Revision priority' });
+            assert.deepEqual(await priorityTable.locator('tbody tr').first().locator('td').allTextContents(),
+                ['2', '2', '0', '0', '0', '2 / 2']);
+            await page.getByText('Inspect individual trials').click();
+            assert.equal(await verdicts.locator('td').filter({ hasText: '(no synthesis)' }).count(), 6);
             await page.locator('#collab-runs').selectOption(legacy._id);
             await page.getByText(/Separate drafts for each team/).waitFor();
             assert.equal(await causes.count(), 0);

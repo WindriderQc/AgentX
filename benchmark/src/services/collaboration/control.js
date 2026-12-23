@@ -13,8 +13,8 @@ function checkId(id) {
   if (typeof id !== 'string' || !REQUEST_ID.test(id)) throw new Error('A stable request ID is required');
 }
 
-function requestHash({ plan, model, host, core, resumeFrom }) {
-  return fingerprint({ plan, model, host, core, ...(resumeFrom && { resumeFrom }) });
+function requestHash({ plan, model, host, core, resumeFrom, recoverAttempt }) {
+  return fingerprint({ plan, model, host, core, ...(resumeFrom && { resumeFrom }), ...(recoverAttempt && { recoverAttempt }) });
 }
 
 function released(run) {
@@ -44,6 +44,10 @@ function checkpoint(run) {
   if (!run || !ownerCancelled(run) || !released(run) || run.report) {
     throw new Error('Resume requires an owner stop with both exact releases');
   }
+  return completeTrials(run);
+}
+
+function completeTrials(run) {
   const { plan, rows } = run;
   const pairs = matrix(plan);
   const width = STRATEGIES.length;
@@ -61,12 +65,14 @@ function checkpoint(run) {
   const carriedCalls = prefix.flatMap(row => row.calls).filter(c => !c.reused).length;
   const discardedCalls = run.callsStarted + (run.carriedCalls ?? 0) - carriedCalls;
   const perTrial = plan.calls / pairs.length;
-  if (carriedCalls !== kept * perTrial || !Number.isSafeInteger(discardedCalls)
+  const saved = prefix.filter(row => row.directSeat !== undefined).length;
+  if (carriedCalls + saved !== kept * perTrial || !Number.isSafeInteger(discardedCalls)
       || discardedCalls < 0 || discardedCalls > perTrial) throw new Error('Invalid checkpoint call count');
   const { taskId, repeat } = pairs[kept];
   return { rows: prefix, contract: run.contract, progress: {
     keptTrials: kept, totalTrials: pairs.length, discardedRows: rows.length - prefix.length,
-    carriedCalls, discardedCalls, remainingCalls: plan.calls - carriedCalls,
+    carriedCalls, discardedCalls, remainingCalls: plan.calls - kept * perTrial,
+    ...(plan.revisionPriority && { skippedSyntheses: saved, remainingCallsAreMaximum: true }),
     next: { taskId, repeat, seed: plan.seeds[repeat - 1] }
   } };
 }
@@ -78,23 +84,62 @@ async function readRun(id, runs) {
   return run;
 }
 
-async function resumeCheckpoint(id, request, runs = Run) {
-  const parent = await readRun(id, runs);
-  if (parent.requestFingerprint !== requestHash({ ...request, resumeFrom: parent.resumeFrom })
+function verifyRequest(parent, request) {
+  if (parent.requestFingerprint !== requestHash({ ...request, resumeFrom: parent.resumeFrom, recoverAttempt: parent.recoverAttempt })
       || parent.host !== request.host || parent.model !== request.model
       || fingerprint(parent.plan) !== fingerprint(request.plan)) {
     throw new Error('Resume requires the original plan, candidate, host and Core');
   }
-  return checkpoint(parent);
+}
+
+// A reconciliation record is not a release. Require the exact native
+// receipts, Core's independent release check and a terminal operator receipt.
+function verifiedFailure(run) {
+  if (run.controlVersion !== 1 || run.status !== 'failed' || run.report || !released(run)) return false;
+  const { operator: op, workload, claim } = run.release;
+  const proof = op?.runtime;
+  const queue = op?.terminal;
+  return op?.state === 'failed' && op.queueRequestId === run._id && Boolean(op.dispatchId)
+    && Number.isFinite(Date.parse(op.finishedAt)) && /^[a-f0-9]{64}$/.test(op.receiptSha256)
+    && proof?.contract === 'agentx.operator-release/v1' && proof.authority === 'core.runtime-coordination'
+    && proof.queueRequestId === run._id && proof.dispatchId === op.dispatchId && proof.runtimeReleased === true
+    && queue?.authority === 'operator-attestation' && queue.operationId === op.dispatchId && queue.state === 'failed'
+    && queue.receiptSha256 === op.receiptSha256 && queue.confirmation === 'EXECUTOR_TERMINATED_AND_RUNTIME_RELEASED'
+    && workload.kind === 'benchmark' && workload.principal === 'benchmark-service'
+    && workload.hosts?.length === 1 && workload.hosts[0] === run.host
+    && workload.recoveryReceipt?.contract === 'agentx.workload-recovery/v1'
+    && claim.releaseReceipt.contract === 'agentx.benchmark-claim-release/v1'
+    && Date.parse(claim.releaseReceipt.releasedAt) <= Date.parse(workload.releasedAt)
+    && Date.parse(workload.releasedAt) <= Date.parse(proof.observedAt)
+    && Date.parse(proof.observedAt) <= Date.parse(op.finishedAt);
+}
+
+async function resumeCheckpoint(id, request, runs = Run) {
+  const parent = await readRun(id, runs);
+  verifyRequest(parent, request);
+  const base = checkpoint(parent);
+  if (!request.recoverAttempt) return base;
+  // Keep the original resumeFrom unique index as the dispatch fence. The
+  // failed sibling contributes evidence only and cannot branch the lineage.
+  const attempt = await readRun(request.recoverAttempt, runs);
+  verifyRequest(attempt, request);
+  if (attempt.resumeFrom !== id || !verifiedFailure(attempt)
+      || (base.contract && fingerprint(attempt.contract) !== fingerprint(base.contract))
+      || fingerprint(attempt.rows.slice(0, base.rows.length)) !== fingerprint(base.rows)) {
+    throw new Error('Recovery requires a verified failed attempt of the same checkpoint');
+  }
+  return completeTrials(attempt);
 }
 
 async function status(id, runs = Run) {
   const run = await readRun(id, runs);
   const result = { id, status: run.status, callsStarted: run.callsStarted, released: released(run),
-    stopRequestedAt: run.stopRequestedAt, resumeFrom: run.resumeFrom, carriedCalls: run.carriedCalls ?? 0 };
+    stopRequestedAt: run.stopRequestedAt, resumeFrom: run.resumeFrom, recoverAttempt: run.recoverAttempt,
+    carriedCalls: run.carriedCalls ?? 0 };
+  if (run.resumeFrom && verifiedFailure(run)) result.recoverable = completeTrials(run).progress;
   if (ownerCancelled(run) && result.released) {
     const plan = run.plan;
-    const current = prepareEvaluation({ ...plan, tasks: plan.tasks.map(t => t.id) });
+    const current = prepareEvaluation({ ...plan, tasks: plan.tasks.map(t => t.id) }, plan.protocol);
     if (fingerprint(current.plan) !== fingerprint(plan)) throw new Error('Checkpoint plan has changed');
     result.checkpoint = checkpoint(run).progress;
     const successor = await runs.findOne({ resumeFrom: id, status: { $ne: 'failed' } }).select('_id').lean();

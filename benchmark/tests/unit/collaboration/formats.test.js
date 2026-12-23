@@ -49,7 +49,8 @@ test('the joint count requires a note and an applicable edit from the same membe
     doneReason: 'stop', metrics: { evalCount: 10 }
   }));
   const { report } = await runEvaluation({ ...prep, callModel });
-  expect(callModel).toHaveBeenCalledTimes(16);
+  expect(callModel).toHaveBeenCalledTimes(13);
+  expect(report.execution.skippedSyntheses).toBe(3);
   expect(drafts).toEqual([]);
   for (const strategy of ['board', 'independent', 'council']) {
     const result = report.strategies[strategy];

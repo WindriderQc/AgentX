@@ -386,10 +386,15 @@ calls once. Each strategy shows its full cost if run alone. Compare scores
 by seed and check how many patches applied before tests. From v4 onward,
 the board also reports how many shared drafts included both a `CHECK:` line
 and an applicable patch. From v3 onward, Benchmark builds diffs from
-numbered line replacements. **Revision fallback**
+numbered line replacements. For v6 repairs, Benchmark takes the first
+applicable revision passing the public test in seat order. **Revision priority**
+shows how often a team skips synthesis and how often its selected revision
+passes all tests. The team requests synthesis only when no revision qualifies.
+The plan shows a ceiling and the report counts actual and skipped calls.
+Earlier reports use **Revision fallback**, which
 shows original passes, replacements, recovered passes and the final count.
 A chair patch that cannot apply gives way to the first applicable revision
-in seat order. From v5 onward, an applicable chair patch that fails the
+in seat order. In v5, an applicable chair patch that fails the
 public test gives way to the first revision that passes it. **Fallback by
 cause** separates these two choices. At most one replacement is made.
 Withheld and regression tests only affect the score. Expand individual trials

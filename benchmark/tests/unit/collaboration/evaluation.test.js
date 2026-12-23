@@ -16,6 +16,10 @@ test('owner commands take exactly one request ID, resume stays in the admitted l
     expect(() => parse([...args, '--model', 'other'])).toThrow();
   }
   expect(() => parse(['--dry-run', '--resume-from', 'trial-0001'])).toThrow();
+  expect(() => parse(['--plan', '--recover-attempt', 'trial-0001'])).toThrow();
+  expect(parse(['--live', '--resume-from', 'trial-0001', '--request-id', 'trial-0003',
+    '--recover-attempt', 'trial-0002', '--model', 'fixture', '--host', 'http://host.test',
+    '--core', 'http://core.test']).input.recoverAttempt).toBe('trial-0002');
   expect(parse(['--live', '--resume-from', 'trial-0001', '--request-id', 'trial-0002',
     '--model', 'fixture', '--host', 'http://host.test', '--core', 'http://core.test'])).toMatchObject({
     mode: 'live', input: { resumeFrom: 'trial-0001', requestId: 'trial-0002' }

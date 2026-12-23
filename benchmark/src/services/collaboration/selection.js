@@ -13,6 +13,14 @@ function fallbackSeat(calls, checks) {
     (!needsPublicPass || checks.revisions[c.seat - 1] === true))?.seat ?? null;
 }
 
+// Only the isolated public bit and applicability may affect dispatch.
+// Seat order is fixed, including when a later answer passes more tests.
+function prioritySeat(plan, calls, publicPasses) {
+  if (!plan.revisionPriority) return null;
+  return calls.find(c => c.phase === 'revision' && c.patch === 'applies'
+    && publicPasses[c.seat - 1] === true)?.seat ?? null;
+}
+
 function selectRevision(plan, calls, members, original) {
   if (!plan.fallback) return null;
   const checks = plan.publicFallback && {
@@ -46,6 +54,12 @@ function validPublicResult(grade) {
 }
 
 function validateSelection(plan, row) {
+  const direct = prioritySeat(plan, row.calls, row.members.map(m => m.revised.publicPass));
+  if (direct === null ? row.directSeat !== undefined :
+    row.directSeat !== direct || row.calls.at(-1).phase !== 'revision' ||
+    !isDeepStrictEqual(row.verdict, row.members[direct - 1].revised)) {
+    throw new Error('Inconsistent priority revision');
+  }
   const seat = selectRevision(plan, row.calls, row.members, originalVerdict(row));
   if (seat === null ? row.fallback !== undefined :
     row.fallback?.seat !== seat || row.fallback.original?.pass !== false ||
@@ -60,10 +74,10 @@ function validateSelection(plan, row) {
       || call.truncated !== (call.patch === 'truncated')
       || typeof grade.outcome !== 'string' || grade.pass !== (grade.outcome === 'pass')
       || (!applies && grade.outcome !== preTestFailure(call.patch))
-      || (plan.publicFallback && (applies ? !validPublicResult(grade) : grade.publicPass !== undefined))) {
+      || ((plan.publicFallback || plan.revisionPriority) && (applies ? !validPublicResult(grade) : grade.publicPass !== undefined))) {
       throw new Error('Inconsistent edit receipt');
     }
   }
 }
 
-module.exports = { fallbackSeat, selectRevision, originalVerdict, validateSelection };
+module.exports = { prioritySeat, fallbackSeat, selectRevision, originalVerdict, validateSelection };
