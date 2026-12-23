@@ -28,6 +28,7 @@ const { freezeJudgeConfig } = require('../../../src/services/benchmark/judgeExec
 const { resolveReadyJudgeTarget } = require('../../../src/services/benchmark/judgeReadiness');
 const { scoreCalibrationCases } = require('../../../src/services/benchmark/scoreCalibrationCases');
 const { startSeries, readSeries, reconcileSeries } = require('../../../src/services/benchmark/calibrationSeries');
+const { suiteFor } = require('../../../src/services/benchmark/calibrationDiagnosticSuite');
 const { intentHash } = require('../../../src/services/benchmark/calibrationSeriesRequest');
 const Authority = require('../../../models/BenchmarkAuthorityReconciliation');
 const Series = require('../../../models/JudgeCalibrationSeries');
@@ -47,6 +48,7 @@ const judge = {
     timeout: 60000, think: false, temperature: 0.1, seed: 7, voting_count: 1, max_retries: 2
 };
 const candidateJudge = { ...judge, scorerVersion: CANDIDATE_SCORER_VERSION };
+const transferJudge = { ...candidateJudge, diagnosticSuite: 'transfer-v1' };
 function frozen() {
     return { ...judge, execution_contract: {
         schema: 'agentx.benchmark-judge-execution/v1', num_ctx: judge.num_ctx,
@@ -178,6 +180,79 @@ test('an admitted candidate cannot be downgraded on a retry, on resume or by edi
     await expect(startSeries(next)).rejects.toThrow('CALIBRATION_SERIES_CONFLICT');
     await Series.updateOne({ _id: id }, { $set: { scorerVersion: SCORER_VERSION } });
     await expect(startSeries({ ...next, judge: candidateJudge })).rejects.toThrow('CALIBRATION_SUITE_CHANGED');
+    expect(scoreCalibrationCases).toHaveBeenCalledTimes(1);
+    expect(await JudgeQualification.countDocuments()).toBe(0);
+});
+
+test.each([true, false])('transfer slices retain a redacted terminal result without publishing (attention %s)', async passed => {
+    const { cases, referenceFingerprint } = suiteFor(transferJudge);
+    const id = key();
+    const probes = [
+        { key: 'expects_yes', expected: true, answer: passed, correct: passed },
+        { key: 'expects_no', expected: false, answer: false, correct: true }
+    ];
+    const observed = [];
+    scoreCalibrationCases.mockImplementation(async batch => {
+        observed.push(usingCandidateRubric());
+        return perfect(batch).map(row => ({
+            ...row, judge_prompt: 'private judge prompt', explanation: 'private explanation',
+            attention_check: row.id === cases[0].id ? {
+                passed, probes: probes.map(p => ({ ...p, question: 'private probe question' }))
+            } : row.attention_check
+        }));
+    });
+    let final;
+    for (let offset = 0; offset < cases.length; offset += 2) {
+        const body = { ...request(id, offset, 2), judge: transferJudge };
+        await startSeries(body);
+        const receipt = await settle(id);
+        expect(receipt).toMatchObject({ offset: offset + 2, total: 12, referenceFingerprint, qualificationId: null,
+            diagnosticSuite: 'transfer-v1', scorerVersion: CANDIDATE_SCORER_VERSION });
+        expect(receipt.steps.at(-1)).toMatchObject({ runtimeReleased: true, state: 'completed' });
+        if (receipt.offset < receipt.total) {
+            expect(receipt.state).toBe('ready');
+            expect(receipt).not.toHaveProperty('diagnostic');
+        } else final = receipt;
+        expect(await startSeries(body)).toEqual(receipt);
+        expect(await JudgeQualification.countDocuments()).toBe(0);
+    }
+    expect(observed).toEqual(Array(6).fill(true));
+    expect(release).toHaveBeenCalledTimes(6);
+    expect(scoreCalibrationCases.mock.calls.flatMap(([batch]) => batch)).toEqual(cases);
+    expect(freezeJudgeConfig.mock.calls.every(([settings]) => !Object.hasOwn(settings, 'diagnosticSuite'))).toBe(true);
+    expect(final).toMatchObject({ state: 'completed', diagnostic: {
+        summary: { total: 12, scored: 12, mae: 0, attention: { failed: passed ? 0 : 1 },
+            qualification_counts: { absolute_error_tenths: 0 } },
+        qualificationFailures: passed ? [] : ['attention']
+    } });
+    expect(final.diagnostic.cases.map(c => c.id)).toEqual(cases.map(c => c.id));
+    const { category, gold_score } = cases[0];
+    expect(final.diagnostic.cases[0]).toMatchObject({
+        category, gold_score, judge_score: gold_score, scoring_method: 'decomposed', attention_passed: passed, probes
+    });
+    expect(JSON.stringify(final)).not.toMatch(/private|judge_prompt|judge_raw_response|test-judge|question|explanation/);
+    const stored = await Series.findById(id).lean();
+    expect(stored).not.toHaveProperty('publicationId');
+    expect(stored.results).toHaveLength(12);
+    expect(stored.results[0].judge_prompt).toBe('private judge prompt');
+    const { replayJudgeProfile } = require('../../../src/services/benchmark/replayJudgeProfile');
+    await expect(replayJudgeProfile(id)).rejects.toMatchObject({ statusCode: 409 });
+}, 15000);
+
+test('a transfer series cannot switch to the official set, change its fingerprint or enter publication', async () => {
+    const id = key();
+    const first = { ...request(id, 0, 1), judge: transferJudge };
+    const next = { ...request(id, 1, 1), judge: transferJudge };
+    await expect(startSeries({ ...request(key(), 0, 1), judge: transferJudge, offset: 11, count: 2 }))
+        .rejects.toThrow('CALIBRATION_INVALID_RANGE');
+    await startSeries(first);
+    await settle(id);
+    await expect(startSeries({ ...first, judge: candidateJudge })).rejects.toThrow('CALIBRATION_SERIES_CONFLICT');
+    await expect(startSeries({ ...next, judge: candidateJudge })).rejects.toThrow('CALIBRATION_SERIES_CONFLICT');
+    await Series.updateOne({ _id: id }, { $set: { referenceFingerprint: suiteFor(candidateJudge).referenceFingerprint } });
+    await expect(startSeries(next)).rejects.toThrow('CALIBRATION_SUITE_CHANGED');
+    await Series.updateOne({ _id: id }, { $set: { state: 'publishing', total: 1, publicationId: new mongoose.Types.ObjectId() } });
+    await expect(startSeries(first)).rejects.toThrow('CALIBRATION_SERIES_CONFLICT');
     expect(scoreCalibrationCases).toHaveBeenCalledTimes(1);
     expect(await JudgeQualification.countDocuments()).toBe(0);
 });
@@ -360,10 +435,10 @@ test('a failed slice for any other cause stays closed', async () => {
 });
 
 const unknown = 'JUDGE_INFERENCE_TERMINALITY_UNKNOWN';
-async function interrupted(offset = 1, code = unknown) {
-    const step = request(key(), offset, 2);
+async function interrupted(offset = 1, code = unknown, settings = judge) {
+    const step = { ...request(key(), offset, 2), judge: settings };
     if (offset) {
-        await startSeries(request(step.seriesId, 0, offset));
+        await startSeries({ ...request(step.seriesId, 0, offset), judge: settings });
         await settle(step.seriesId);
     }
     scoreCalibrationCases.mockRejectedValueOnce(Object.assign(new Error('connection closed'), { code }));
@@ -399,6 +474,19 @@ async function interrupted(offset = 1, code = unknown) {
     getHeavyWork.mockResolvedValue(job);
     return { step, pending, job, journal };
 }
+
+test('a settled transfer interruption resumes at the same transfer case without qualifying', async () => {
+    const { step, journal } = await interrupted(1, unknown, transferJudge);
+    await Authority.create(journal);
+    await expect(reconcileSeries({ ...step, judge: candidateJudge })).rejects.toThrow('CALIBRATION_SERIES_CONFLICT');
+    expect(await reconcileSeries(step)).toMatchObject({
+        state: 'failed', diagnosticSuite: 'transfer-v1', offset: 1, total: 12, qualificationId: null
+    });
+    await startSeries({ ...request(step.seriesId, 1, 1), judge: transferJudge });
+    expect(await settle(step.seriesId)).toMatchObject({ state: 'ready', offset: 2 });
+    expect(scoreCalibrationCases.mock.calls.at(-1)[0]).toEqual(suiteFor(transferJudge).cases.slice(1, 2));
+    expect(await JudgeQualification.countDocuments()).toBe(0);
+});
 
 test('concurrent settlements preserve the prefix, execute nothing and permit exactly one full publication', async () => {
     const { step, pending, job, journal } = await interrupted();
@@ -554,6 +642,22 @@ describe('planned calibration dispatches', () => {
         expect(saved).toMatchObject({ state: 'refused', offset: 0 });
         expect(saved.steps[0]).toMatchObject({ runtimeReleased: true, errorCode: 'CALIBRATION_PLACEMENT_CHANGED' });
         expect(scoreCalibrationCases).not.toHaveBeenCalled();
+        expect(release).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([true, false])('a planned diagnostic checks its own suite inside admission (matching %s)', async matched => {
+        const suite = suiteFor(transferJudge);
+        const placement = { contractFingerprint: contract(a),
+            referenceFingerprint: matched ? suite.referenceFingerprint : currentReferenceFingerprint(),
+            pinFingerprint: fingerprint(pin), resourceFingerprint: fingerprint([]), scorerVersion: CANDIDATE_SCORER_VERSION };
+        const body = { ...request(key(), 0, 1), judge: { ...transferJudge, ...a, placement } };
+        await startSeries(body);
+        const saved = await settle(body.seriesId);
+        expect(saved).toMatchObject({
+            state: matched ? 'ready' : 'refused', offset: matched ? 1 : 0, total: 12, diagnosticSuite: 'transfer-v1'
+        });
+        expect(scoreCalibrationCases).toHaveBeenCalledTimes(matched ? 1 : 0);
+        expect(checkPin).toHaveBeenCalledTimes(matched ? 1 : 0);
         expect(release).toHaveBeenCalledTimes(1);
     });
 

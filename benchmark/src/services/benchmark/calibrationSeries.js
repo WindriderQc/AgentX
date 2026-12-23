@@ -15,7 +15,8 @@ const { reportedJudgeConfig } = require('./judgeCalibrationDiagnostic');
 const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
 const { summarizeAccuracyCalibration, isAccuracyCalibrationValid } = require('./judgeCalibration');
 const { buildAccuracyCalibrationReport, recordAccuracyCalibration, getQualificationRecord,
-    loadReferenceSet, currentReferenceFingerprint } = require('./judgeQualification');
+    loadReferenceSet, referenceSetFingerprint } = require('./judgeQualification');
+const { suiteFor, diagnosticReport } = require('./calibrationDiagnosticSuite');
 const { warmupModel } = require('./modelWarmup');
 const { enterJudgeInference, judgeRequestIdentity } = require('../scoring/judgeRequestIdentity');
 const { scoreCalibrationCases } = require('./scoreCalibrationCases');
@@ -32,11 +33,15 @@ function check(ok, code = 'CALIBRATION_SERIES_CONFLICT', statusCode = 409) {
 
 function receipt(doc) {
     const { _id, protocol, scorerVersion, referenceFingerprint, contractFingerprint, offset, total, state, steps } = doc;
+    const diagnosticSuite = doc.judge?.diagnosticSuite;
+    if (diagnosticSuite) check(!doc.publicationId && (state !== 'completed' || steps.at(-1)?.diagnostic));
     return { seriesId: _id, protocol, scorerVersion, referenceFingerprint, contractFingerprint, offset, total, state,
         steps: steps.map(({ requestId, queueRequestId, dispatchId, offset, count, state, runtimeReleased, errorCode, settlement }) =>
             ({ requestId, queueRequestId, dispatchId, offset, count, state, runtimeReleased, errorCode,
                 workloadId: workload(requestId), ...(settlement && { settlement }) })),
-        qualificationId: state === 'completed' ? String(doc.publicationId) : null };
+        ...(diagnosticSuite && { diagnosticSuite }),
+        ...(diagnosticSuite && state === 'completed' && { diagnostic: steps.at(-1).diagnostic }),
+        qualificationId: state === 'completed' && doc.publicationId ? String(doc.publicationId) : null };
 }
 
 async function readSeries(id) {
@@ -63,7 +68,7 @@ async function reconcileSeries(request) {
         && doc.offset === offset && step.offset === offset && step.count === request.count
         && offset + step.count <= doc.total && !doc.publicationId && step.state === 'uncertain'
         && step.runtimeReleased === false && !step.release && !step.settlement && step.resultsFingerprint == null);
-    validateProgress({ ...doc, steps: doc.steps.slice(0, index) }, loadReferenceSet());
+    validateProgress({ ...doc, steps: doc.steps.slice(0, index) }, suiteFor(judge).cases);
     const receiptSha256 = await closedDispatch(step, judge.host);
     const release = await lateRelease(step, judge.host);
     const settlement = { admissionId: release.admissionId, receiptSha256 };
@@ -90,7 +95,7 @@ async function verifyFailedDispatch(doc) {
 function validateProgress(doc, cases) {
     check(doc.protocol === PROTOCOL && doc.scorerVersion && doc.scorerVersion === seriesScorerVersion(doc.judge)
         && doc.total === cases.length
-        && doc.referenceFingerprint === currentReferenceFingerprint(), 'CALIBRATION_SUITE_CHANGED');
+        && doc.referenceFingerprint === referenceSetFingerprint(cases), 'CALIBRATION_SUITE_CHANGED');
     check(doc.results.length === doc.offset && doc.offset <= doc.total && doc.results.every((item, i) =>
         item.id === cases[i].id && item.gold_score === cases[i].gold_score && item.category === cases[i].category));
     let n = 0;
@@ -110,6 +115,7 @@ function validateProgress(doc, cases) {
 // Publication can be retried by posting the identical final dispatch after a
 // lost response or process restart. It never calls the judge a second time.
 async function publish(doc) {
+    check(!Object.hasOwn(doc.judge, 'diagnosticSuite'));
     const cases = loadReferenceSet();
     validateProgress(doc, cases);
     check(doc.state === 'publishing' && doc.offset === cases.length && doc.publicationId);
@@ -136,7 +142,7 @@ async function publish(doc) {
     return readSeries(doc._id);
 }
 
-async function finish(request, status, results, judgeConfig) {
+async function finish(request, status, results, judgeConfig, running) {
     const { seriesId, requestId, offset, count } = request;
     const set = { state: status.state };
     for (const [key, value] of Object.entries(status)) set['steps.$.' + key] = value;
@@ -144,9 +150,16 @@ async function finish(request, status, results, judgeConfig) {
     if (status.state === 'completed') {
         set['steps.$.resultsFingerprint'] = fingerprint(results);
         const end = offset + count;
-        const done = end === loadReferenceSet().length;
+        const done = end === running.total;
+        const diagnostic = done && running.judge.diagnosticSuite;
         Object.assign(set, { offset: end, state: done ? 'publishing' : 'ready', judgeConfig,
-            contractFingerprint: status.contractFingerprint, ...(done && { publicationId: new Types.ObjectId() }) });
+            contractFingerprint: status.contractFingerprint });
+        if (diagnostic) {
+            // Commit the redacted diagnostic, cursor, scores and release in
+            // the same fenced write. No publication or qualification ID.
+            set.state = 'completed';
+            set['steps.$.diagnostic'] = diagnosticReport([...running.results, ...results], running.total);
+        } else if (done) set.publicationId = new Types.ObjectId();
         update.$push = { results: { $each: results } };
     }
     const doc = await Series.findOneAndUpdate({ _id: seriesId, state: 'running', offset,
@@ -201,8 +214,8 @@ async function execute(request, doc, cases, resumed) {
         const proof = doc.judge.placement;
         let pinnedJudge = false;
         if (proof) {
-            check(proof.contractFingerprint === contractFingerprint
-                && proof.referenceFingerprint === currentReferenceFingerprint(), 'CALIBRATION_PLACEMENT_CHANGED');
+            check(proof.contractFingerprint === contractFingerprint && proof.referenceFingerprint === doc.referenceFingerprint
+                && proof.referenceFingerprint === suiteFor(doc.judge).referenceFingerprint, 'CALIBRATION_PLACEMENT_CHANGED');
             const { checkPlacementPin } = require('./calibrationPlacementInventory');
             const pin = await checkPlacementPin(judge.host, judge.model,
                 frozen.execution_contract.artifact.digest, judge.num_ctx, proof.resourceFingerprint);
@@ -239,7 +252,7 @@ async function execute(request, doc, cases, resumed) {
     }
     if (failure) return finish(request, { state: started ? 'failed' : 'refused',
         runtimeReleased: true, errorCode: errorCode(failure), ...(release && { release }) });
-    return finish(request, { state: 'completed', runtimeReleased: true, release, contractFingerprint }, results, config);
+    return finish(request, { state: 'completed', runtimeReleased: true, release, contractFingerprint }, results, config, doc);
 }
 
 async function duplicate(doc, request) {
@@ -253,7 +266,7 @@ async function duplicate(doc, request) {
 async function startSeries(request) {
     validateRequest(request);
     const { seriesId, requestId, queueRequestId, dispatchId, offset, count, judge } = request;
-    const cases = loadReferenceSet();
+    const { cases, referenceFingerprint } = suiteFor(judge);
     check(offset + count <= cases.length, 'CALIBRATION_INVALID_RANGE', 400);
     const old = await Series.findById(seriesId).lean();
     if (old?.steps.some(s => s.requestId === requestId)) return duplicate(old, request);
@@ -276,7 +289,7 @@ async function startSeries(request) {
                 { $set: { state: 'running' }, $push: { steps: step } }, { returnDocument: 'after' }).lean();
         } else {
             doc = (await Series.create({ _id: seriesId, protocol: PROTOCOL, offset, judge, total: cases.length,
-                scorerVersion: seriesScorerVersion(judge), referenceFingerprint: currentReferenceFingerprint(),
+                scorerVersion: seriesScorerVersion(judge), referenceFingerprint,
                 state: 'running', results: [], steps: [step] })).toObject();
         }
     } catch (err) {

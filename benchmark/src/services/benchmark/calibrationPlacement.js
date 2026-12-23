@@ -8,7 +8,7 @@ const { fingerprint } = require('../../../../shared/workerContract');
 const { machineOf, availability } = require('../../../../shared/heavyWorkPlacement');
 const Series = require('../../../models/JudgeCalibrationSeries');
 const { getHeavyWork } = require('../../clients/coreHeavyQueue');
-const { currentReferenceFingerprint, loadReferenceSet } = require('./judgeQualification');
+const { suiteFor } = require('./calibrationDiagnosticSuite');
 const { validJudge, seriesScorerVersion, seriesPattern, intentHash } = require('./calibrationSeriesRequest');
 const { discardedAttempt } = require('./calibrationSettlement');
 const { placementInventory } = require('./calibrationPlacementInventory');
@@ -36,6 +36,7 @@ function validateInput(input) {
             && j.settings && !Object.hasOwn(j.settings, 'host') && !Object.hasOwn(j.settings, 'placement')
             && validJudge({ ...j.settings, host: 'http://placeholder.invalid' }))
         && judges[0].digest !== judges[1].digest
+        && judges[0].settings.diagnosticSuite === judges[1].settings.diagnosticSuite
         && judges[0].settings.scorerVersion === judges[1].settings.scorerVersion);
 }
 
@@ -125,7 +126,8 @@ function validateManifest(plan) {
         keys(a, ['hostId', 'host', 'resourceIds', 'contractFingerprint', 'pinFingerprint'])
         && input.hostIds.includes(a.hostId) && Array.isArray(a.resourceIds) && a.resourceIds.every(id => typeof id === 'string')
         && validJudge(makeJudge(manifest, i))));
-    requirePlan(manifest.total === loadReferenceSet().length && manifest.referenceFingerprint === currentReferenceFingerprint(),
+    const suite = suiteFor(input.judges[0].settings);
+    requirePlan(manifest.total === suite.cases.length && manifest.referenceFingerprint === suite.referenceFingerprint,
         'CALIBRATION_SUITE_CHANGED', 409);
 }
 
@@ -149,8 +151,9 @@ async function planPlacement(input) {
     const base = { observedAt, diagnostics, authorization: 'planning_only' };
     if (!chosen) return { ...base, mode: 'blocked', plan: null };
     const assignments = chosen.map(assignment);
-    const manifest = { schema: SCHEMA, input, assignments, total: loadReferenceSet().length,
-        scorerVersion: seriesScorerVersion(chosen[0].targets[0].judge), referenceFingerprint: currentReferenceFingerprint() };
+    const suite = suiteFor(judges[0].settings);
+    const manifest = { schema: SCHEMA, input, assignments, total: suite.cases.length,
+        scorerVersion: seriesScorerVersion(chosen[0].targets[0].judge), referenceFingerprint: suite.referenceFingerprint };
     const plan = { manifest, planFingerprint: fingerprint(manifest) };
     validateManifest(plan);
     return { ...base, mode: independent(...chosen) ? 'parallel' : 'alternating', plan };

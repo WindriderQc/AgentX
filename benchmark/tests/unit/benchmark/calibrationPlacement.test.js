@@ -86,6 +86,25 @@ test('the HTTP preview and next wave use stable, independent, native queue inten
     expect(getHeavyWork).not.toHaveBeenCalled();
 });
 
+test('both lanes bind the same diagnostic suite independently of the official references', async () => {
+    const judges = input.judges.map(j => ({ ...j, settings: { ...j.settings,
+        scorerVersion: CANDIDATE_SCORER_VERSION, diagnosticSuite: 'transfer-v1' } }));
+    const official = await plan();
+    for (const h of hosts) h.targets.forEach((t, i) => { t.judge = { ...judges[i].settings, host: h.host }; });
+    const { plan: selected } = await planPlacement({ ...input, judges });
+    expect(selected.manifest.total).toBe(12);
+    expect(selected.manifest.referenceFingerprint).not.toBe(official.manifest.referenceFingerprint);
+    const { intents } = await nextSlices(selected);
+    expect(intents).toHaveLength(2);
+    for (const { body } of intents) {
+        expect(body.judge.diagnosticSuite).toBe('transfer-v1');
+        expect(body.judge.placement.referenceFingerprint).toBe(selected.manifest.referenceFingerprint);
+        expect(validateRequest({ ...body, queueRequestId, dispatchId })).toBeUndefined();
+    }
+    delete judges[1].settings.diagnosticSuite;
+    await expect(planPlacement({ ...input, judges })).rejects.toMatchObject({ code: 'CALIBRATION_INVALID_PLAN' });
+});
+
 test('looks ahead for the judge with only one compatible host and keeps the choice if another becomes free', async () => {
     hosts[1].targets[1] = { reason: 'model_missing' };
     const selection = await plan();
