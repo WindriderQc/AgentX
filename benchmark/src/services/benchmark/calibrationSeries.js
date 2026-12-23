@@ -13,7 +13,7 @@ const { resolveReadyJudgeTarget } = require('./judgeReadiness');
 const { freezeJudgeConfig } = require('./judgeExecutionContract');
 const { reportedJudgeConfig } = require('./judgeCalibrationDiagnostic');
 const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
-const { summarizeAccuracyCalibration } = require('./judgeCalibration');
+const { summarizeAccuracyCalibration, isAccuracyCalibrationValid } = require('./judgeCalibration');
 const { buildAccuracyCalibrationReport, recordAccuracyCalibration, getQualificationRecord,
     loadReferenceSet, currentReferenceFingerprint } = require('./judgeQualification');
 const { warmupModel } = require('./modelWarmup');
@@ -123,9 +123,13 @@ async function publish(doc) {
     } catch (err) {
         if (err.code !== 11000) throw err;
         const saved = await getQualificationRecord(String(doc.publicationId));
+        // An acknowledgement can be lost across an upgrade. Check an existing
+        // verdict against the decision rule used when it was first written.
+        const expected = saved?.metrics?.qualification_counts ? report.valid
+            : isAccuracyCalibrationValid({ ...summary, qualification_counts: undefined });
         check(saved && saved.qualification_contract_fingerprint === doc.contractFingerprint
             && saved.reference_fingerprint === doc.referenceFingerprint && saved.scorer_version === doc.scorerVersion
-            && saved.qualified === report.valid && saved.cases.length === doc.total
+            && saved.qualified === expected && saved.cases.length === doc.total
             && saved.cases.every((c, i) => c.id === doc.results[i].id && c.judge_score === doc.results[i].judge_score));
     }
     await Series.updateOne({ _id: doc._id, state: 'publishing', publicationId: doc.publicationId }, { $set: { state: 'completed' } });

@@ -190,6 +190,15 @@ receive 10 within the case tolerance. The default tolerance is one point,
 so 9 passes and 8.9 fails. Absolute agreement and correlation are diagnostics.
 The response names the criteria and which ones a run failed.
 
+New runs compare the limits before rounding the displayed averages.
+The report and the saved metrics include `qualification_counts`. Error is
+summed in tenths of a point, the precision of the per-case grades. An
+ordered pair earns two half-points and a tie earns one. For example,
+64.6 points of error over 43 cases exceeds 1.5, even though the displayed
+MAE is 1.50. Category validation uses the same precision. Prior records
+without these counts keep their original decisions, including when
+recovering a lost publication acknowledgement.
+
 ## Grader qualification and the qualification card
 
 Every completed `calibrate-accuracy` run is recorded (`JudgeQualification`,

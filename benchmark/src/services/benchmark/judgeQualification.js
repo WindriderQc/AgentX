@@ -26,7 +26,7 @@ const JudgeQualification = require('../../../models/JudgeQualification');
 const { hostUrlKey } = require('../../../../shared/ollamaHostConfig');
 const { CANDIDATE_SCORER_VERSION } = require('../scoring/candidateRubric');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
-const { QUALIFICATION_CRITERIA, qualificationFailures } = require('./judgeCalibration');
+const { QUALIFICATION_CRITERIA, qualificationFailures, errorTenths, exceedsMaeLimit } = require('./judgeCalibration');
 const { buildJudgeQualificationContract, qualificationContractFingerprint, resultJudgeTargets } = require('./judgeQualificationContract');
 const { exactModelNamesMatch } = require('../../../../shared/artifactIdentity');
 
@@ -71,6 +71,7 @@ function buildAccuracyCalibrationReport({ host, model, numCtx = null, summary, r
         model,
         valid: failed.length === 0,
         qualification: { criteria: QUALIFICATION_CRITERIA, failed },
+        qualification_counts: summary.qualification_counts,
         requested_num_ctx: numCtx ?? null,
         correlation: summary.correlation,
         mae: summary.mae,
@@ -145,6 +146,7 @@ async function recordAccuracyCalibration(report, { digest = null, recordId = nul
         failed: report.qualification?.failed || [],
         criteria: report.qualification?.criteria || null,
         metrics: {
+            qualification_counts: report.qualification_counts,
             mae: report.mae ?? null,
             correlation: report.correlation ?? null,
             agreement_rate: report.agreement_rate ?? null,
@@ -413,7 +415,10 @@ function categoryValidation(assessment, record, category) {
     const diffs = cases.map(item => item.abs_diff).filter(Number.isFinite);
     const mae = diffs.length ? Number((diffs.reduce((sum, value) => sum + value, 0) / diffs.length).toFixed(2)) : null;
     const causes = [];
-    if (mae == null || mae > QUALIFICATION_CRITERIA.mae_max) causes.push(`category_mae_above_${QUALIFICATION_CRITERIA.mae_max}`);
+    const highError = record.metrics?.qualification_counts
+        ? exceedsMaeLimit(errorTenths(cases), cases.length)
+        : mae == null || mae > QUALIFICATION_CRITERIA.mae_max;
+    if (highError) causes.push(`category_mae_above_${QUALIFICATION_CRITERIA.mae_max}`);
     if (cases.some(item => item.identity_case === true && item.identity_full_marks === false)) causes.push('identity_marked_down');
     if (cases.some(item => item.attention_passed === false)) causes.push('attention_failed');
     return { status: causes.length ? 'failed' : 'validated', cases: cases.length, settled, mae, causes, record_id: String(record._id) };
@@ -443,7 +448,7 @@ async function candidateControlJudge(id, fingerprint) {
     const assessment = assessJudge({ host, model, qualification_contract: record.qualification_contract,
         scorerVersion: CANDIDATE_SCORER_VERSION, records, referenceFingerprint: currentReferenceFingerprint() });
     if (assessment.record?.id !== id) return null;
-    const math = categoryValidation(assessment, { _id: id, cases: record.cases }, 'math');
+    const math = categoryValidation(assessment, { _id: id, cases: record.cases, metrics }, 'math');
     return math.status === 'validated' ? config : null;
 }
 

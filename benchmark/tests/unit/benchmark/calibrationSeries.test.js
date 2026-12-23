@@ -200,6 +200,7 @@ test('four-case slices publish one full qualification with the same ordering and
         scorer_version: expected.scorer_version,
         qualification_contract_fingerprint: qualificationContractFingerprint(buildJudgeQualificationContract(frozen())),
         metrics: {
+            qualification_counts: expected.qualification_counts,
             total: refs.length, scored: refs.length, mae: expected.mae, correlation: expected.correlation,
             agreement_rate: expected.agreement_rate, ordering_ties_half: expected.ordering.accuracy_ties_half,
             identity: expected.identity, attention: expected.attention
@@ -294,6 +295,27 @@ test('a lost final acknowledgement recovers the same record without a second run
     expect(receipt).toMatchObject({ state: 'completed', qualificationId: String(record._id) });
     expect(await JudgeQualification.countDocuments()).toBe(1);
     expect(scoreCalibrationCases).toHaveBeenCalledTimes(Math.ceil(refs.length / 4));
+}, 15000);
+
+test('a legacy publication at the rounding boundary retains its original decision on acknowledgement', async () => {
+    scoreCalibrationCases.mockImplementation(async cases => perfect(cases).map(c => {
+        // With these references 19 errors of 1 and 24 of 1.9 give 64.6/43.
+        const diff = c.gold_score > 8 ? -1 : 1.9;
+        return { ...c, abs_diff: Math.abs(diff), diff, judge_score: c.gold_score + diff };
+    }));
+    const record = await completeSeries();
+    expect(record).toMatchObject({ qualified: false, failed: ['mae'], metrics: { mae: 1.5 } });
+    // Recreate the pre-upgrade acknowledgement in the disposable test database.
+    await JudgeQualification.updateOne({ _id: record._id }, {
+        $unset: { 'metrics.qualification_counts': 1 }, $set: { qualified: true, failed: [] }
+    });
+    const doc = await Series.findOneAndUpdate({ publicationId: record._id }, { $set: { state: 'publishing' } }).lean();
+    const { requestId, queueRequestId, dispatchId, offset, count } = doc.steps.at(-1);
+    const receipt = await startSeries({ seriesId: doc._id, requestId, queueRequestId, dispatchId, offset, count, judge });
+    expect(receipt).toMatchObject({ state: 'completed', qualificationId: String(record._id) });
+    expect(await JudgeQualification.findById(record._id).lean()).toMatchObject({ qualified: true, failed: [] });
+    expect(await JudgeQualification.countDocuments()).toBe(1);
+    expect(scoreCalibrationCases.mock.calls.flatMap(([cases]) => cases)).toEqual(refs);
 }, 15000);
 
 
