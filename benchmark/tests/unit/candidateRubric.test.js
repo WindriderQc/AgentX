@@ -44,8 +44,11 @@ test('both known-answer probes see the same full evidence as an ordinary questio
     expect(result.probes.map(p => p.answer)).toEqual([false, false]);
     expect(fetch).toHaveBeenCalledTimes(3);
     const prompts = [body(0).prompt, body(1).prompt, body(2).prompt];
-    expect(new Set(prompts.map(p => p.split('Evaluation question:')[0])).size).toBe(1);
+    expect(CANDIDATE_SCORER_VERSION).toBe('2.25.0-rc.2');
+    expect(new Set(prompts.map(p => p.replace(/Evaluation question: [^\n]+/, ''))).size).toBe(1);
     for (const p of prompts) {
+        expect(p.match(/Evaluation question:/g)).toHaveLength(1);
+        expect(p.indexOf('Evaluation question:')).toBeLessThan(p.indexOf('TASK:'));
         expect(p).toContain(context.task);
         expect(p).toContain('EXPECTED ANSWER:\n4');
         expect(p).toContain('RESPONSE_START\n3\nRESPONSE_END');
