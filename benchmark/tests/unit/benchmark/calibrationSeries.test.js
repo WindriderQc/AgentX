@@ -496,3 +496,85 @@ test('settlement cannot discard evidence from a scored attempt or approve a chan
     expect(await readSeries(step.seriesId)).toMatchObject({ state: 'uncertain', offset: 1 });
     expect(scoreCalibrationCases).toHaveBeenCalledTimes(2);
 });
+
+describe('planned calibration dispatches', () => {
+    const { fingerprint } = require('../../../../shared/workerContract');
+    const { currentReferenceFingerprint } = require('../../../src/services/benchmark/judgeQualification');
+    const inventory = require('../../../src/services/benchmark/calibrationPlacementInventory');
+    const pin = { model: 'resident:fixture', contextSize: 4096, digest: 'sha256:' + '3'.repeat(64) };
+    const a = { ...judge, host: 'http://192.0.2.11:11435', model: 'example:a' };
+    const b = { ...judge, host: 'http://192.0.2.12:11435', model: 'example:b' };
+    const artifact = settings => ({
+        host: settings.host, model: settings.model, hostId: settings.model.slice(-1),
+        digest: 'sha256:' + settings.model.slice(-1).repeat(64), runtimeFingerprint: 'e'.repeat(64)
+    });
+    const freeze = settings => ({ ...settings, execution_contract: {
+        ...frozen().execution_contract, artifact: artifact(settings)
+    } });
+    const contract = settings => qualificationContractFingerprint(buildJudgeQualificationContract(freeze(settings)));
+    let checkPin;
+    beforeEach(() => {
+        checkPin = jest.spyOn(inventory, 'checkPlacementPin').mockResolvedValue(pin);
+        resolveReadyJudgeTarget.mockImplementation(async target => ({ ready: true, target }));
+        freezeJudgeConfig.mockImplementation(async settings => freeze(settings));
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    test.each(['pin', 'contract', 'references'])('rejects %s drift before the first model call', async field => {
+        const proof = { contractFingerprint: contract(a), referenceFingerprint: currentReferenceFingerprint(),
+            pinFingerprint: fingerprint(pin), resourceFingerprint: fingerprint([]), scorerVersion: SCORER_VERSION };
+        if (field === 'pin') checkPin.mockResolvedValue(null);
+        if (field === 'contract') proof.contractFingerprint = '0'.repeat(64);
+        if (field === 'references') proof.referenceFingerprint = '0'.repeat(64);
+        const body = { ...request(key(), 0, 1), judge: { ...a, placement: proof } };
+        await startSeries(body);
+        const saved = await settle(body.seriesId);
+        expect(saved).toMatchObject({ state: 'refused', offset: 0 });
+        expect(saved.steps[0]).toMatchObject({ runtimeReleased: true, errorCode: 'CALIBRATION_PLACEMENT_CHANGED' });
+        expect(scoreCalibrationCases).not.toHaveBeenCalled();
+        expect(release).toHaveBeenCalledTimes(1);
+    });
+
+    test('two planned candidate slices can be in flight together and commit to separate series', async () => {
+        const rows = [a, b];
+        const judges = rows.map(({ host, ...settings }, i) => ({
+            settings: { ...settings, scorerVersion: CANDIDATE_SCORER_VERSION },
+            digest: artifact(rows[i]).digest.slice(7)
+        }));
+        const hosts = rows.map((row, i) => ({ host: row.host, hostId: artifact(row).hostId, resourceIds: [],
+            targets: judges.map((j, k) => i !== k ? { reason: 'model_missing' } :
+                { judge: { ...j.settings, host: row.host }, contractFingerprint: contract(row), pin }) }));
+        jest.spyOn(inventory, 'placementInventory').mockResolvedValue({ hosts, jobs: [], observedAt: new Date().toISOString() });
+        const { planPlacement, nextSlices } = require('../../../src/services/benchmark/calibrationPlacement');
+        const { plan } = await planPlacement({ campaignId: key(), hostIds: ['a', 'b'], judges, estimatedMinutes: 28 });
+        const { intents } = await nextSlices(plan);
+        expect(intents).toHaveLength(2);
+        const calls = [];
+        const gate = Promise.withResolvers();
+        scoreCalibrationCases.mockImplementation(async (cases, config) => {
+            calls.push([config.host, usingCandidateRubric()]);
+            await gate.promise;
+            return perfect(cases);
+        });
+        const bodies = intents.map(({ body }) => ({ ...body, queueRequestId: randomUUID(), dispatchId: randomUUID() }));
+        try {
+            await Promise.all(bodies.map(startSeries));
+            for (let n = 0; n < 100 && calls.length < 2; n++) await pause(10);
+            expect(calls.sort()).toEqual(rows.map(r => [r.host, true]));
+            expect(release).not.toHaveBeenCalled();
+            const active = await nextSlices(plan);
+            expect(active.intents).toEqual([]);
+            expect(active.lanes.map(l => l.nativeState)).toEqual(['running', 'running']);
+        } finally {
+            gate.resolve();
+            await Promise.all(bodies.map(body => settle(body.seriesId)));
+        }
+        for (const body of bodies) {
+            const current = await readSeries(body.seriesId);
+            expect(current).toMatchObject({ offset: 1, state: 'ready', contractFingerprint: body.judge.placement.contractFingerprint });
+            expect(current.steps[0]).toMatchObject({ dispatchId: body.dispatchId, runtimeReleased: true });
+        }
+        expect(release).toHaveBeenCalledTimes(2);
+        expect(freezeJudgeConfig.mock.calls.every(([s]) => !Object.hasOwn(s, 'placement'))).toBe(true);
+    });
+});

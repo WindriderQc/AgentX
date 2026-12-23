@@ -270,6 +270,14 @@ host protections, restoration and terminal receipts still apply.
   the check for direct reservations, including those following a preview.
   Unrelated direct device reservations keep their original conflict checks.
 
+### Placing a pair of calibration judges
+
+[Benchmark selects compatible hosts](../benchmark/docs/judge-rubric.md#place-two-calibration-series)
+before the first reference and returns the next operator intents from the
+saved plan. Each slice uses one diagnostic request with its own key, Core
+dispatch, native admission and release receipt. The planner leaves all
+queue mutations and start decisions to the approved operator.
+
 ### Profiler planning
 
 The Profiler uses `shared/heavyWorkPlacement.js` and Core's aliases to plan

@@ -319,6 +319,85 @@ record ID. Only a completed series produces a qualification record, which
 can report either success or failure. The ordinary category, independence
 and blind reasoning requirements still apply.
 
+### Place two calibration series
+
+An operator can ask Benchmark to place two explicit judges on a set of
+approved hosts. Both planning calls below are read-only. They leave the
+existing calibration routes and manually scheduled series available.
+Deploy the matching Core and Benchmark versions together before using
+a resident judge. Core preserves the pin's load options on all judge
+calls, including the three reference checks.
+
+1. POST to `/api/benchmark/judge/calibration-series/plan` with these four fields.
+
+   | Field | Meaning |
+   | --- | --- |
+   | `campaignId` | A new stable identifier in the series ID format above. Its prefix is also the prefix of the operator request keys. |
+   | `hostIds` | One to eight distinct configured host IDs, in preference order. Include only machines assigned to this work. |
+   | `judges` | Two objects, each with `digest` (64 lowercase hex digits, different artifacts) and `settings` (the explicit judge fields above except `host`). Use the same scorer selector for both. |
+   | `estimatedMinutes` | Integer from 1 to 30 per slice, including load and restoration. |
+
+   Benchmark checks fresh Core status, the queue, protected devices, current
+   residents, installed artifact digests and execution contracts. It considers
+   both assignments before choosing the hosts. An eligible CPU can have one
+   temporary slot beside a permanent pin, a single empty dedicated slot or
+   the exact pinned judge. A mapped GPU requires the exact resident judge
+   entirely in VRAM. A second GPU resident must match its permanent pin too.
+   An idle CPU with all slots assigned to other models stays unavailable.
+
+2. Check `data.mode` and per-host `diagnostics` in judge order. A blocked
+   result has no plan. Parallel placement requires distinct non-loopback
+   IPv4 machines and disjoint resources in Core. Use the same canonical
+   address for all services on a machine. Other compatible pairs alternate.
+   Save `data.plan` privately before any submission. It binds both assignments,
+   settings, devices, reference set, scorer, runtime contracts and pins.
+   This includes the thread and draft settings of every pin, including a
+   neighboring resident. A draft count of zero explicitly disables drafting.
+   Its fingerprint detects accidental changes. It grants no authority.
+
+3. POST that exact plan to `/api/benchmark/judge/calibration-series/next`.
+   This rechecks the chosen endpoints and reads each series. It returns
+   zero, one or two `intents`. Each has its own queue fields and slice body.
+   Each independent machine can advance while its peer is waiting. A shared
+   machine serves the less advanced series first. The first slice has one
+   reference and later slices have at most two. A machine rests for 125
+   seconds after the terminal Core receipt, including between judges.
+
+4. For every approved intent, supply its `queue` fields to the
+   [operator executor](../../docs/HEAVY_WORK_QUEUE.md#custom-coding-work)
+   with the coding source, allowed window and a separate private receipt
+   path. Check local maintenance ownership, machine headroom and other
+   service priorities. Keep separate operator state per series and request.
+   After native dispatch, add the two Core IDs to `body` and use the existing
+   series POST. Keep the returned `judge.placement` intact on every slice.
+   The intent hash covers this proof. A changed pin, device mapping or
+   execution contract can refuse even the first slice before inference.
+   A pinned judge remains loaded. Restore any temporary slot through the
+   native owner, verify the exact residents and close the original job.
+
+5. Repeat step 3 using the saved plan. After a lost reply, reconcile the
+   same request in Core and Benchmark. An open or uncertain dispatch never
+   authorizes a replacement. After a confirmed pre-scoring refusal or a
+   natively discarded empty attempt with a verified failed Core receipt,
+   the planner can propose up to two single-reference retries at that cursor.
+   `review` requires operator inspection. Never move a started series to a
+   different host. Read the final qualification by series ID. Replay and
+   blind-control eligibility remain independent checks.
+
+If a window expires before dispatch, inspect the original request in Core.
+An expired reservation or a terminal job without a matching series step
+returns `review` while visible in the queue. An archived key still belongs
+to its original job. Preserve the original IDs and use the native operator
+to cancel a missed, unstarted window. After confirming authorization for
+a new window, send the saved plan to `/next` with a top-level
+`expiredQueueIds` array alongside `manifest` and `planFingerprint`.
+Keep the same IDs on later calls, up to eight IDs per plan. Benchmark
+rereads Core by ID, including archives. Only a matching
+`window_expired_before_start` cancellation without dispatch or operation
+evidence yields a distinct stable request key for the same slice. This
+neither changes the series nor consumes a scoring attempt. The operator
+must still submit the new window and obtain admission.
+
 ### Temporary CPU judge for stored answers
 
 Read `GET /api/benchmark/grade-replays/judge-profile/:seriesId` after the
