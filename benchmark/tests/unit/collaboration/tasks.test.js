@@ -5,7 +5,7 @@
 jest.mock('../../../../shared/sandboxVerify', () => ({ sandboxVerify: jest.fn() }));
 const { sandboxVerify } = require('../../../../shared/sandboxVerify');
 const { loadTasks, verifyReferences } = require('../../../src/services/collaboration/tasks');
-const { prepareEvaluation } = require('../../../src/services/collaboration/plan');
+const { prepareEvaluation, V5 } = require('../../../src/services/collaboration/plan');
 const { runEvaluation } = require('../../../src/services/collaboration/evaluation');
 const { summarize } = require('../../../src/services/collaboration/report');
 
@@ -66,7 +66,7 @@ test('dry runs preserve significant trailing whitespace on diff context lines th
   expect(rows).toHaveLength(4);
   expect(rows.every(row => row.verdict.pass)).toBe(true);
   expect(report).toMatchObject({ kind: 'reference_check', comparisons: [] });
-  expect(sandboxVerify).toHaveBeenCalledTimes(24);
+  expect(sandboxVerify).toHaveBeenCalledTimes(18);
 });
 
 test('only editable locations become candidate patches, even when paths refer to real withheld files', () => {
@@ -83,7 +83,7 @@ test('only editable locations become candidate patches, even when paths refer to
 });
 
 test('pre-selection feedback is advisory and private to the reviewer until the common chair', async () => {
-  const opts = prepareEvaluation({ suite: 'repo', tasks: [sum.id] });
+  const opts = prepareEvaluation({ suite: 'repo', tasks: [sum.id] }, V5);
   const bad = sum.reference.replace(' 1 4', ' 1 14');
   const inputs = [];
   const answers = [
@@ -167,14 +167,15 @@ test('a successful format check cannot override a failing hidden test', async ()
   const callModel = jest.fn(async () => ({ content: sum.reference, metrics: { evalCount: 1 } }));
   const { report } = await runEvaluation({ ...opts, callModel });
   for (const arm of Object.values(report.strategies)) {
-    expect(arm.patches.final).toEqual({ applies: 1 });
+    if (arm.team) expect(arm.selection.directUsed).toBe(1);
+    else expect(arm.patches.final).toEqual({ applies: 1 });
     expect(arm.passed).toBe(0);
   }
   expect(JSON.stringify(callModel.mock.calls)).not.toMatch(/private assertion|hidden_failed/);
 });
 
 test('the isolated public test drives selection even if its first passing revision fails a withheld check', async () => {
-  const prepared = prepareEvaluation({ suite: 'repo', tasks: [sum.id] });
+  const prepared = prepareEvaluation({ suite: 'repo', tasks: [sum.id] }, V5);
   const right = sum.reference;
   const failsPublic = 'REPLACE src/sum.js 2 2\n  return 0;\nEND';
   const failsHidden = 'REPLACE src/sum.js 2 2\n  return b;\nEND';

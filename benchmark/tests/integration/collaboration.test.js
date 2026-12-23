@@ -1,5 +1,8 @@
 'use strict';
 
+jest.mock('../../../shared/sandboxVerify', () => ({
+  sandboxVerify: () => ({ pass: true, code: 'PASSED', output: '' })
+}));
 const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const express = require('express');
@@ -63,8 +66,8 @@ test('read-only planning validates options and lists no invented measurements', 
   const result = await request(app).get(base + '/plan?suite=repo&tasks=sum-sign&seats=3&tokens=512').expect(200);
   expect(result.headers['cache-control']).toBe('no-store');
   expect(result.body.data).toMatchObject({ calls: 16, armBudget: 3584, maxGeneratedTokens: 11072,
-    protocol: 'agentx.collaboration/v5', editFormat: 'line-replacements/v1', draftFormat: 'check-then-replace/v1',
-    publicFallback: 'first-public-passing-revision',
+    protocol: 'agentx.collaboration/v6', editFormat: 'line-replacements/v1', draftFormat: 'check-then-replace/v1',
+    revisionPriority: 'first-public-passing-revision',
     fallback: 'first-applicable-revision' });
   expect(JSON.stringify(result.body)).not.toMatch(/solutionDiff|hiddenTest|unified diff/);
   for (const q of ['seats=1', 'tokens=-1', 'tasks=bad', 'host=example', 'tasks=a&tasks=b']) {
@@ -259,7 +262,7 @@ test.each(['agentx.collaboration/v1', 'agentx.collaboration/v2', 'agentx.collabo
     }
     plan.protocol = protocol;
     delete plan.fingerprint;
-    delete plan.publicFallback;
+    delete plan.revisionPriority;
     if (!protocol.endsWith('/v3') && !protocol.endsWith('/v4')) {
       delete plan.fallback;
       delete plan.editFormat;
@@ -525,4 +528,49 @@ test('owner stop requires the exact, stop-aware job and cannot race a committed 
   await expect(requestStop(input.requestId)).rejects.toThrow(/cannot accept/);
   await Run.updateOne({ _id: input.requestId }, { $set: { status: 'running' }, $unset: { controlVersion: 1 } });
   await expect(requestStop(input.requestId)).rejects.toThrow(/cannot accept/);
+});
+
+test('a variable-cost repair checkpoint carries actual calls and reserves only the remaining ceiling', async () => {
+  const job = { ...input, suite: 'repo', tasks: ['sum-sign'], repeats: 2 };
+  const answer = require('../../src/services/collaboration/plan').prepareEvaluation(job).tasks[0].reference;
+  const deps = withReleases();
+  const generate = deps.generate.getMockImplementation();
+  deps.generate.mockImplementation(async () => {
+    if (deps.generate.mock.calls.length === 11) await requestStop(job.requestId);
+    return { ...await generate(), message: { content: answer } };
+  });
+  const stopped = await runCampaign(job, deps);
+  expect(stopped).toMatchObject({ status: 'stopped', released: true, checkpoint: {
+    keptTrials: 1, carriedCalls: 9, skippedSyntheses: 3, remainingCalls: 12,
+    remainingCallsAreMaximum: true, discardedCalls: 2, next: { seed: 1101 }
+  } });
+  const next = { ...job, requestId: 'repair-0002', resumeFrom: job.requestId };
+  const done = await runCampaign(next, deps);
+  expect(done.report.execution).toMatchObject({ calls: 18, skippedSyntheses: 6, reusedDrafts: 8 });
+  expect(deps.generate).toHaveBeenCalledTimes(20);
+  expect(await Run.findById(next.requestId).lean()).toMatchObject({ carriedCalls: 9, callsStarted: 9 });
+});
+
+test('existing v5 repair receipts and checkpoints retain their original protocol and request identity', async () => {
+  const { prepareEvaluation, V5 } = require('../../src/services/collaboration/plan');
+  const { requestHash } = require('../../src/services/collaboration/control');
+  const job = { ...input, suite: 'repo', tasks: ['sum-sign'] };
+  const { plan, tasks } = prepareEvaluation(job, V5);
+  const deps = withReleases();
+  const workloadId = 'collaboration-' + job.requestId;
+  await Run.create({ ...job, _id: job.requestId, plan, requestFingerprint: requestHash({ ...job, plan }),
+    status: 'stopped', stopRequestedAt: new Date(), controlVersion: 1, release: {
+      claim: { released: true, releaseReceipt: { batchId: workloadId, hostUrl: job.host,
+        state: { claimCleared: true, finalizerCleared: true },
+        verification: { verified: true, ready: true, degraded: false } } },
+      workload: { released: true, workloadId, requestId: workloadId, recoveryState: 'RESTORED' }
+    } });
+  const generate = deps.generate.getMockImplementation();
+  deps.generate.mockImplementation(async () => ({ ...await generate(), message: { content: tasks[0].reference } }));
+  const next = { ...job, requestId: 'repair-0002', resumeFrom: job.requestId };
+  const done = await runCampaign(next, deps);
+  expect(done).toMatchObject({ protocol: V5, report: { execution: { calls: 12 } } });
+  expect(await runCampaign(next, deps)).toMatchObject({ replayed: true, protocol: V5 });
+  await expect(runCampaign({ ...next, resumeFrom: undefined }, deps)).rejects.toThrow(/different plan/);
+  expect(deps.generate).toHaveBeenCalledTimes(12);
 });

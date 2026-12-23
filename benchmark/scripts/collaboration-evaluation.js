@@ -65,7 +65,7 @@ async function main(argv) {
     if (mode === 'plan') return prepared.plan;
     const { report } = await runEvaluation({ ...prepared, dryRun: true });
     return { kind: report.kind, verified: prepared.plan.tasks.map(task => task.id),
-      simulatedCalls: prepared.plan.calls, modelCalls: 0, planFingerprint: prepared.plan.fingerprint };
+      simulatedCalls: report.execution.calls, modelCalls: 0, planFingerprint: prepared.plan.fingerprint };
   }
   const { requestStop, status, checkId } = require('../src/services/collaboration/control');
   checkId(input.requestId);

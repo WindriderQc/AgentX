@@ -65,12 +65,14 @@ function completeTrials(run) {
   const carriedCalls = prefix.flatMap(row => row.calls).filter(c => !c.reused).length;
   const discardedCalls = run.callsStarted + (run.carriedCalls ?? 0) - carriedCalls;
   const perTrial = plan.calls / pairs.length;
-  if (carriedCalls !== kept * perTrial || !Number.isSafeInteger(discardedCalls)
+  const saved = prefix.filter(row => row.directSeat !== undefined).length;
+  if (carriedCalls + saved !== kept * perTrial || !Number.isSafeInteger(discardedCalls)
       || discardedCalls < 0 || discardedCalls > perTrial) throw new Error('Invalid checkpoint call count');
   const { taskId, repeat } = pairs[kept];
   return { rows: prefix, contract: run.contract, progress: {
     keptTrials: kept, totalTrials: pairs.length, discardedRows: rows.length - prefix.length,
-    carriedCalls, discardedCalls, remainingCalls: plan.calls - carriedCalls,
+    carriedCalls, discardedCalls, remainingCalls: plan.calls - kept * perTrial,
+    ...(plan.revisionPriority && { skippedSyntheses: saved, remainingCallsAreMaximum: true }),
     next: { taskId, repeat, seed: plan.seeds[repeat - 1] }
   } };
 }
@@ -137,7 +139,7 @@ async function status(id, runs = Run) {
   if (run.resumeFrom && verifiedFailure(run)) result.recoverable = completeTrials(run).progress;
   if (ownerCancelled(run) && result.released) {
     const plan = run.plan;
-    const current = prepareEvaluation({ ...plan, tasks: plan.tasks.map(t => t.id) });
+    const current = prepareEvaluation({ ...plan, tasks: plan.tasks.map(t => t.id) }, plan.protocol);
     if (fingerprint(current.plan) !== fingerprint(plan)) throw new Error('Checkpoint plan has changed');
     result.checkpoint = checkpoint(run).progress;
     const successor = await runs.findOne({ resumeFrom: id, status: { $ne: 'failed' } }).select('_id').lean();

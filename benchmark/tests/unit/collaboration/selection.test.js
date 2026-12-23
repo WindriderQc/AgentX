@@ -1,6 +1,6 @@
 'use strict';
 
-const { prepareEvaluation } = require('../../../src/services/collaboration/plan');
+const { prepareEvaluation, V5, PROTOCOL } = require('../../../src/services/collaboration/plan');
 const { runEvaluation } = require('../../../src/services/collaboration/evaluation');
 const { summarize } = require('../../../src/services/collaboration/report');
 const { fallbackSeat } = require('../../../src/services/collaboration/selection');
@@ -11,8 +11,9 @@ const publicFail = 'REPLACE src/sum.js 2 2\n  return 0;\nEND';
 const regression = 'REPLACE src/sum.js 2 2\n  return a;\nEND';
 const invalid = 'REPLACE src/sum.js 2 20\n  return b;\nEND';
 
-async function sample(answers) {
-  const prepared = prepareEvaluation({ suite: 'repo', tasks: ['sum-sign'] });
+async function sample(answers, protocol = V5) {
+  const expected = protocol === V5 ? 12 : answers.length;
+  const prepared = prepareEvaluation({ suite: 'repo', tasks: ['sum-sign'] }, protocol);
   const grade = jest.fn((answer, patch) => {
     if (patch.status !== 'applies') return { pass: false, outcome: 'patch_rejected' };
     if (answer === publicFail) return { pass: false, outcome: 'public_failed', publicPass: false };
@@ -27,9 +28,9 @@ async function sample(answers) {
   });
   const result = await runEvaluation({ ...prepared, callModel });
   expect(answers).toEqual([]);
-  expect(callModel).toHaveBeenCalledTimes(12);
+  expect(callModel).toHaveBeenCalledTimes(expected);
   expect(JSON.stringify(callModel.mock.calls)).not.toMatch(/hidden_failed|patch_rejected/);
-  return { ...result, plan: prepared.plan, grade };
+  return { ...result, plan: prepared.plan, grade, callModel };
 }
 
 test('first applicable revision wins even when a later seat passes and the selected one fails', async () => {
@@ -175,4 +176,54 @@ test('selection validation rejects a skipped public pass, missing evidence or al
   expect(historical.strategies.independent.selection).not.toHaveProperty('publicFailures');
   expect(historical.strategies.independent.passed).toBe(0);
   expect(() => summarize({ ...old, publicFallback }, original, false)).toThrow(/protocol/);
+});
+
+test.each([wrong, regression])('v6 skips the chair using only public passes, even for %s', async failed => {
+  const { report, rows, grade, callModel } = await sample([right, right, right,
+    failed, right, publicFail, right, invalid, publicFail, right], PROTOCOL);
+  expect(rows.map(row => row.directSeat)).toEqual([undefined, 1, 2, undefined]);
+  expect(rows[1].verdict).toEqual(rows[1].members[0].revised);
+  expect(rows[1].verdict.pass).toBe(false);
+  expect(rows[2].verdict.pass).toBe(true);
+  expect(rows[3].calls.at(-1)).toMatchObject({ phase: 'synthesis', seed: 105 });
+  expect(rows[3].verdict.pass).toBe(true);
+  expect(grade).toHaveBeenCalledTimes(10);
+  expect(JSON.stringify(callModel.mock.calls)).not.toMatch(/publicPass|public_failed|regression_failed/);
+  expect(report.execution).toMatchObject({ calls: 10, skippedSyntheses: 2, reusedDrafts: 4, outputTokens: 20 });
+  expect(report.trials[0].directSeats).toEqual({ independent: 1, council: 2 });
+  expect(report.strategies.independent.selection).toMatchObject({ directUsed: 1, directPassed: 0, syntheses: 0 });
+  expect(report.strategies.independent.team.missedBySynthesis).toBe(0);
+  expect(report.strategies.board.team.solvedBySynthesis).toBe(1);
+  expect(report.comparisons[0].matchingChairInputs).toBe(0);
+});
+
+test('v6 asks a chair only when necessary, retains patch fallback and reports the selected patch', async () => {
+  const { rows, report } = await sample([right, right, right,
+    right, invalid, publicFail, invalid, invalid, null, invalid, publicFail], PROTOCOL);
+  expect(report.trials[0].patches.independent).toBe('applies');
+  expect(rows[2].fallback.seat).toBe(1);
+  expect(rows[2].verdict.outcome).toBe('public_failed');
+  expect(rows[3].fallback).toBeUndefined();
+  expect(report.execution.calls).toBe(11);
+});
+
+test('v6 checks the exact skipped call, evidence, seat, grade, protocol and budget', async () => {
+  const { plan, rows } = await sample([right, right, right, wrong, right, right, right, right, right], PROTOCOL);
+  for (const change of [
+    row => { row.directSeat = 2; row.verdict = row.members[1].revised; },
+    row => { delete row.directSeat; },
+    row => { delete row.members[0].revised.publicPass; },
+    row => { row.verdict = row.members[1].revised; },
+    row => { row.fallback = { seat: 1 }; },
+    row => { row.calls.pop(); }
+  ]) {
+    const copy = structuredClone(rows);
+    change(copy[1]);
+    expect(() => summarize(plan, copy, false)).toThrow();
+  }
+  expect(() => summarize({ ...plan, revisionPriority: undefined }, rows, false)).toThrow(/protocol/);
+  expect(() => summarize({ ...plan, calls: 9 }, rows, false)).toThrow(/totals/);
+  expect(() => summarize({ ...plan, maxGeneratedTokens: 1 }, rows, false)).toThrow(/totals/);
+  const v5 = await sample([right, right, right, right, right, right]);
+  expect(() => summarize(plan, v5.rows, false)).toThrow(/priority/);
 });

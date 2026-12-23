@@ -6,7 +6,7 @@ const snapshots = require('../benchmark/inferenceContractSnapshot');
 const { getModelDigest } = require('../benchmark/modelDigestService');
 const Run = require('../../../models/CollaborationRun');
 const { verifyReferences, GRADE_TIMEOUT_MS } = require('./tasks');
-const { prepareEvaluation, V4, V3, LEGACY } = require('./plan');
+const { prepareEvaluation, V5, V4, V3, LEGACY } = require('./plan');
 const { runEvaluation } = require('./evaluation');
 
 const MODEL_TIMEOUT_MS = 600_000;
@@ -78,7 +78,6 @@ async function freezeCalls(plan, { host, model }, session, deps, journal) {
 // The CLI owns the database connection across admission, restoration and the
 // final receipt. Routes only read these records and never call this function.
 async function runCampaign(input, deps = {}) {
-  const { plan, tasks } = prepareEvaluation(input);
   const { model, requestId, resumeFrom, recoverAttempt } = input;
   checkId(requestId);
   if (resumeFrom !== undefined) {
@@ -97,9 +96,14 @@ async function runCampaign(input, deps = {}) {
   const core = targetOrigin(input.core);
   const host = targetOrigin(input.host);
   const claimId = 'collaboration-' + requestId;
+  const runs = deps.runs || Run;
+  const existing = await runs.findById(requestId).lean();
+  const source = !existing && resumeFrom ? await runs.findById(resumeFrom).select('plan.protocol').lean() : null;
+  // Never mix early selection and always-synthesize trials in one journal.
+  const priorProtocol = (existing || source)?.plan?.protocol;
+  const { plan, tasks } = prepareEvaluation(input, priorProtocol === V5 ? V5 : undefined);
   const request = { plan, model, host, core, resumeFrom, recoverAttempt };
   const requestFingerprint = requestHash(request);
-  const runs = deps.runs || Run;
   function replay(existing) {
     // A retry of an old command must still read its original receipt. Never
     // interpret it as permission to run a new protocol under an existing ID.
@@ -119,7 +123,6 @@ async function runCampaign(input, deps = {}) {
     return { id: requestId, status: existing.status, replayed: true, protocol: old.protocol,
       ...(existing.status === 'completed' ? { report: existing.report } : {}) };
   }
-  const existing = await runs.findById(requestId).lean();
   if (existing) return replay(existing);
   const prior = resumeFrom && await resumeCheckpoint(resumeFrom, request, runs);
   const carriedCalls = prior?.progress.carriedCalls ?? 0;
