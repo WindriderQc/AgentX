@@ -12,6 +12,8 @@ const requestKeys = ['seriesId', 'requestId', 'queueRequestId', 'dispatchId', 'o
 const judgeKeys = ['host', 'model', 'num_ctx', 'num_predict', 'timeout', 'temperature', 'seed', 'max_retries',
     'think', 'voting_count'];
 const candidateKeys = [...judgeKeys, 'scorerVersion'];
+const diagnosticKeys = [...candidateKeys, 'diagnosticSuite'];
+const TRANSFER_SUITE = 'transfer-v1';
 
 function exact(value, keys) {
     return value && typeof value === 'object' && !Array.isArray(value)
@@ -32,10 +34,12 @@ function seriesScorerVersion(judge) {
     }
     if (exact(judge, judgeKeys)) return SCORER_VERSION;
     if (exact(judge, candidateKeys) && judge.scorerVersion === CANDIDATE_SCORER_VERSION) return CANDIDATE_SCORER_VERSION;
+    if (exact(judge, diagnosticKeys) && judge.scorerVersion === CANDIDATE_SCORER_VERSION
+        && judge.diagnosticSuite === TRANSFER_SUITE) return CANDIDATE_SCORER_VERSION;
     return null;
 }
 
-function executionJudge({ scorerVersion, placement, ...settings }) {
+function executionJudge({ scorerVersion, placement, diagnosticSuite, ...settings }) {
     return settings;
 }
 
@@ -87,4 +91,5 @@ async function verifyDispatch(body) {
     throw Object.assign(new Error(code), { code, statusCode: 409 });
 }
 
-module.exports = { validJudge, validateRequest, verifyDispatch, intentHash, seriesPattern, seriesScorerVersion, executionJudge };
+module.exports = { validJudge, validateRequest, verifyDispatch, intentHash, seriesPattern, seriesScorerVersion, executionJudge,
+    TRANSFER_SUITE };

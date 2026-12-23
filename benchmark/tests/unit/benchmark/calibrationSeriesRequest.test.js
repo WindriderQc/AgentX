@@ -3,7 +3,7 @@
 jest.mock('../../../src/clients/coreHeavyQueue', () => ({ getHeavyWork: jest.fn() }));
 
 const { getHeavyWork } = require('../../../src/clients/coreHeavyQueue');
-const { validateRequest, verifyDispatch, intentHash, seriesPattern } =
+const { validateRequest, verifyDispatch, intentHash, seriesPattern, executionJudge } =
     require('../../../src/services/benchmark/calibrationSeriesRequest');
 const { CANDIDATE_SCORER_VERSION } = require('../../../src/services/scoring/candidateRubric');
 const { SCORER_VERSION } = require('../../../src/services/scoring/scorerVersion');
@@ -59,6 +59,11 @@ test.each([
     { multi_judge: {} }, { case_ids: [] }, { execution_contract: {} },
     { scorerVersion: null }, { scorerVersion: undefined }, { scorerVersion: SCORER_VERSION },
     { scorerVersion: 'latest' }, { scorerVersion: [CANDIDATE_SCORER_VERSION] },
+    { diagnosticSuite: 'transfer-v1' }, { diagnosticSuite: 'transfer-v1', scorerVersion: SCORER_VERSION },
+    { scorerVersion: CANDIDATE_SCORER_VERSION, diagnosticSuite: 'transfer-v2' },
+    { scorerVersion: CANDIDATE_SCORER_VERSION, diagnosticSuite: ['transfer-v1'] },
+    { scorerVersion: CANDIDATE_SCORER_VERSION, diagnosticSuite: null },
+    { scorerVersion: CANDIDATE_SCORER_VERSION, diagnosticSuite: 'transfer-v1', cases: [] },
     { scorerVersion: CANDIDATE_SCORER_VERSION, rubric: {} }
 ])('rejects implicit, invalid or extra judge settings %j', changes => {
     expect(() => validateRequest({ ...request, judge: { ...judge, ...changes } })).toThrow(invalid);
@@ -104,6 +109,17 @@ describe('Core dispatch', () => {
         getHeavyWork.mockResolvedValue({ ...job, title: 'Calibration ' + intentHash(candidate) });
         await expect(verifyDispatch(candidate)).resolves.toBeUndefined();
         await expect(verifyDispatch(request)).rejects.toMatchObject({ code: 'CALIBRATION_DISPATCH_MISMATCH' });
+    });
+
+    test('transfer selection belongs to the dispatch identity but never to model settings', async () => {
+        const official = { ...request, judge: { ...judge, scorerVersion: CANDIDATE_SCORER_VERSION } };
+        const diagnostic = { ...request, judge: { ...official.judge, diagnosticSuite: 'transfer-v1' } };
+        expect(executionJudge(diagnostic.judge)).toEqual(judge);
+        getHeavyWork.mockResolvedValue({ ...job, title: 'Calibration ' + intentHash(official) });
+        await expect(verifyDispatch(diagnostic)).rejects.toMatchObject({ code: 'CALIBRATION_DISPATCH_MISMATCH' });
+        getHeavyWork.mockResolvedValue({ ...job, title: 'Calibration ' + intentHash(diagnostic) });
+        await expect(verifyDispatch(diagnostic)).resolves.toBeUndefined();
+        await expect(verifyDispatch(official)).rejects.toMatchObject({ code: 'CALIBRATION_DISPATCH_MISMATCH' });
     });
 
     test.each([

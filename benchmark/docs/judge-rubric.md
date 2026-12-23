@@ -262,12 +262,34 @@ and `judge`. The judge requires explicit `host`, `model`, `num_ctx`,
 and a single vote with `voting_count` set to 1.
 
 To evaluate the revised instructions before adopting them, an operator may
-include `judge.scorerVersion` with the exact value `2.25.0-rc.1` on every
+include `judge.scorerVersion` with the exact value `2.25.0-rc.2` on every
 slice of a new series. Omitting the field selects the active scorer. Core's
 intent hash covers the choice. The series, its receipts and its qualification
 record keep that version. The model's execution settings stay identical.
 A candidate record cannot replace a current qualification, authorize a replay
 or change the leaderboard. Read the verdict by its qualification ID.
+
+The second candidate places the evaluation question before the material
+to assess on every binary call. Each question retains the same task,
+reference, response, answer options and retry rules. Both known-answer
+probes still run. A valid wrong verdict remains a failed check.
+
+For a diagnostic before a full run, select `diagnosticSuite: "transfer-v1"`
+with the candidate version on every slice. The optional selector belongs
+in `judge` for a single series or in **both** judges' `settings` when
+planning a pair. This fixed set contains twelve synthetic cases across
+agent tasks, reasoning and translation. Its prompts and answers are
+distinct from the official references. Its target scores are authored
+expectations, not independent human ratings. Keep the set fixed for both
+judges. Once the cases have informed a change, use a new held-out set to
+measure transfer again.
+
+Read the completed series by ID. Its `diagnostic` includes the summary,
+`qualificationFailures` under the same thresholds, and per-case scores
+and probe verdicts without response text. The diagnostic always has a
+null qualification ID. It cannot authorize regrading or blind controls.
+Start the official run with a separate campaign ID and omit
+`diagnosticSuite`. The official run uses the original reference set only.
 
 After a successful candidate run that validates math, the operator can
 submit the existing blind controls with that exact candidate version,
