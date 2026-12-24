@@ -87,6 +87,7 @@ const ROUTE_OUTCOME_CODES = Object.freeze({
   EXECUTION_SUCCEEDED: 'execution_succeeded',
   REQUEST_TARGET_REQUIRED: 'request_target_required',
   REQUEST_PAYLOAD_REQUIRED: 'request_payload_required',
+  BACKGROUND_LOOKUP_GUARD_REJECTED: 'background_lookup_guard_rejected',
   HOST_OVERRIDE_REJECTED: 'host_override_rejected',
   DIRECT_MODEL_REQUIRED: 'direct_model_required',
   NO_HOST_AVAILABLE: 'no_host_available',
