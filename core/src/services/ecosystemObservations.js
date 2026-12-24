@@ -29,10 +29,10 @@ function definitions(env) {
   }
   return { revision: createHash('sha256').update(raw).digest('hex'), checks: data.checks };
 }
-async function defaultRunner(target, command) {
+async function defaultRunner(target, command, { maxBuffer = 32768 } = {}) {
   const { bin, args } = operationsSshCommand(target, command, { sshStrictHostKeyChecking: 'yes' });
   return exec(bin, args,
-    { timeout: 6500, killSignal: 'SIGKILL', maxBuffer: 32768, windowsHide: true });
+    { timeout: 6500, killSignal: 'SIGKILL', maxBuffer, windowsHide: true });
 }
 function nativeRows(body, config) {
   if (body?.contract !== 'agentx.ecosystem-observations/v1' || body.configurationRevision !== config.revision
@@ -96,4 +96,4 @@ function createObservationReader({ env = process.env, runner = defaultRunner, fe
     try { return await promise; } finally { if (pending?.promise === promise) pending = null; }
   };
 }
-module.exports = { validPath, definitions, nativeRows, networkRows, createObservationReader };
+module.exports = { validPath, defaultRunner, definitions, nativeRows, networkRows, createObservationReader };

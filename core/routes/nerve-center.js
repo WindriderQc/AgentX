@@ -11,7 +11,7 @@ const express = require('express');
 const { requestPrincipal } = require('../src/helpers/requestCaller');
 const router = express.Router();
 router.use(require('./nerve-center-principal-model'), require('./nerve-center-embeddings'), require('./nerve-center-runtime-topology'), require('./nerve-center-self-healing'));
-router.use(require('./nerve-center-ecosystem-live')());
+router.use(require('./nerve-center-ecosystem-live')(), require('./nerve-center-host-inventory')());
 const logger = require('../config/logger');
 
 const { getAllModelsHealth } = require('../src/services/modelRouter');

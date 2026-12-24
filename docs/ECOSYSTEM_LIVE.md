@@ -86,12 +86,54 @@ next occurrence. Missing or expired catalogues and out-of-order completions
 return 503. Clients ignore responses older than their last `generatedAt` and
 grey the view at `expiresAt` even if polling fails.
 
+## Host inventory
+
+`GET /api/nerve-center/inventory/live` is an owner-only read on the same origin.
+It tells what runs on each configured host, as `agentx.host-inventory/v1`: UTC
+`generatedAt` and `expiresAt`, and per host `id`, `observedAt`, `freshness`
+(`current` or `stale` after two minutes) and up to 64 `stacks`. A stack has an
+`id` (`<host>/<key>`), a `name`, a `kind` (`compose`, `container`, `native`,
+`vm`), a `state` and up to 64 `members` (`name`, `state`, `health`, optional
+`image`). `online` means every member runs and none is unhealthy, `degraded`
+some, `offline` none; an unreadable unit leaves its stack `unknown`.
+
+The answer holds no environment, command line, port, mount, volume, address,
+credential or label other than the Compose project. The observer does not ask
+Docker for them. Core copies named fields only.
+
+`AGENTX_INSTANCE_ROOT/config/host-inventory.json` is private and declares the hosts:
+
+```json
+{
+  "version": 1,
+  "observer": { "script": "/path/integrations/ecosystem/inventory.py", "config": "/path/config/host-inventory.json" },
+  "hosts": [
+    { "id": "node-a", "docker": { "names": { "shop": "Shop" }, "hide": ["retired-project"], "ignore": ["finished-one-shot"] } },
+    { "id": "node-b", "ssh": "node-b", "units": [{ "id": "engine", "name": "Engine", "scope": "system", "targets": ["engine.service"] }] },
+    { "id": "node-c", "vms": { "host": "NodeC" } }
+  ]
+}
+```
+
+- `docker` lists the observer host's containers, grouped by Compose project.
+  `hide` removes whole projects and `ignore` single containers, such as a
+  one-shot that finished.
+- `units` reads systemd units. `ssh` is a host name from the observer's own SSH
+  configuration, with strict host verification.
+- `vms` reads the Hyper-V states Prometheus already scrapes from that `host`
+  label, dated by the scrape.
+
+Core runs `integrations/ecosystem/inventory.py` like the ecosystem observer,
+at most every 25 seconds and only when a page asks. A host is read whole or not
+at all. A silent host keeps its last reading and date until it turns stale; a
+host never read is left out. Without a manifest the route answers 503.
+
 ## Synthetic checks
 
 ```sh
 python3 -m unittest discover -s integrations/ecosystem -p 'test_*.py'
 node --test core/surfaces/diskx/test/ecosystem-*.test.js
-npm test --prefix core -- --runTestsByPath tests/routes/orbitLive.api.test.js
+npm test --prefix core -- --runTestsByPath tests/routes/orbitLive.api.test.js tests/routes/hostInventory.api.test.js
 ```
 
 ## WebXR station
