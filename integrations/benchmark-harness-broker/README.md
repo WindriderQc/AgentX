@@ -84,6 +84,29 @@ exit and the final `verified` event. If interrupted, reconcile the original
 request id `benchmark:$BATCH_ID`, cell id and release receipts with Core
 before considering a new test.
 
+### Compare thinking off and on
+
+This trial runs paired cells on the harder opt-in repository fixtures. Both
+arms use the model's default sampling and the same seed. `off` keeps the coding
+worker's 4,096-token reply allowance. `on` allows 32,768 tokens per reply. A cell
+ends after 600 seconds.
+
+```sh
+node scripts/hermes-thinking-trial.js "$BATCH_ID" "$OLLAMA_ORIGIN" "$TARGET_FINGERPRINT" 1 > round-1.jsonl
+node scripts/hermes-thinking-trial.js summary round-1.jsonl round-2.jsonl
+```
+
+Each round needs its own batch id and attempt number. It holds the host for every
+cell, then releases it once. A failed hidden test, truncated reply, exhausted
+budget or timeout is recorded against its arm. Any other error stops the round,
+because it says nothing about the model. Reconcile that round before starting
+another with a new attempt number.
+
+The summary compares complete pairs only. It refuses mixed targets, fixture
+versions or parameters and lists batches without a `verified` event. Attempts on
+the same fixture are not independent, so read the per-fixture counts together
+with the exact paired p-value.
+
 ## Instance configuration
 
 Keep catalogs, credentials, installed runtime paths, audit rows and spend ledgers

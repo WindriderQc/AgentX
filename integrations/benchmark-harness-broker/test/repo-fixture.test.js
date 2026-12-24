@@ -7,7 +7,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { loadRepoTasks } = require('../../../benchmark/src/services/qualification/repoTaskFixtures');
 const { fixtureForEnvelope, stageFixture, verifyFixture } = require('../repoFixture');
-const tasks = loadRepoTasks();
+const tasks = loadRepoTasks(undefined, { extended: true });
 const envelope = task => ({ selection: { model: { constraints: [`repo-fixture:${task.id}:${task.fixtureFingerprint}`] } } });
 
 test('only an exact product fixture pin selects a repository cell', () => {

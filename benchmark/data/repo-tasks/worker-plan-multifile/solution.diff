@@ -1,0 +1,72 @@
+--- a/src/graph.js
++++ b/src/graph.js
+@@ -1,13 +1,18 @@
+-// Orders tasks so that every task follows its dependencies.
+-function order(tasks) {
+-  const done = [];
+-  function visit(task) {
+-    if (done.includes(task)) return;
+-    for (const id of task.needs) visit(tasks.find((other) => other.id === id));
+-    done.push(task);
++// Checks the task graph and returns the tasks by id.
++function index(tasks) {
++  const byId = new Map(tasks.map((task) => [task.id, task]));
++  if (byId.size !== tasks.length) throw new Error('Duplicate task id');
++  const state = new Map();
++  function visit(id) {
++    if (!byId.has(id)) throw new Error(`Unknown task: ${id}`);
++    if (state.get(id) === 'done') return;
++    if (state.get(id) === 'open') throw new Error(`Dependency cycle at ${id}`);
++    state.set(id, 'open');
++    byId.get(id).needs.forEach(visit);
++    state.set(id, 'done');
+   }
+-  tasks.forEach(visit);
+-  return done;
++  for (const id of byId.keys()) visit(id);
++  return byId;
+ }
+ 
+-module.exports = { order };
++module.exports = { index };
+--- a/src/plan.js
++++ b/src/plan.js
+@@ -1,14 +1,31 @@
+-const { order } = require('./graph');
++const { index } = require('./graph');
+ 
+ // Assigns a start time and a worker to every task.
+ function plan(tasks, workers) {
++  if (!Number.isInteger(workers) || workers < 1) throw new RangeError('workers must be a positive integer');
++  index(tasks);
+   const free = Array(workers).fill(0);
+-  return order(tasks).map((task, index) => {
+-    const worker = index % workers;
+-    const start = free[worker];
+-    free[worker] = start + task.duration;
+-    return { id: task.id, worker, start, end: free[worker] };
+-  });
++  const ends = new Map();
++  const waiting = [...tasks];
++  const result = [];
++  let time = 0;
++  while (waiting.length) {
++    const ready = waiting
++      .filter((task) => task.needs.every((id) => ends.has(id) && ends.get(id) <= time))
++      .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
++    const worker = free.findIndex((end) => end <= time);
++    if (ready.length && worker >= 0) {
++      const task = ready[0];
++      const end = time + task.duration;
++      free[worker] = end;
++      ends.set(task.id, end);
++      waiting.splice(waiting.indexOf(task), 1);
++      result.push({ id: task.id, worker, start: time, end });
++    } else {
++      time = Math.min(...free.filter((end) => end > time));
++    }
++  }
++  return result;
+ }
+ 
+ module.exports = plan;

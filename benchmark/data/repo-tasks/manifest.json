@@ -14,6 +14,11 @@
     { "dir": "user-store-multifile", "id": "user-store-multifile", "category": "multi-file-feature" },
     { "dir": "csv-validation", "id": "csv-validation", "category": "validation-edge-cases" },
     { "dir": "public-test-repair", "id": "public-test-repair", "category": "test-repair" },
-    { "dir": "scheduler-dedup-refactor", "id": "scheduler-dedup-refactor", "category": "concurrency-refactor" }
+    { "dir": "scheduler-dedup-refactor", "id": "scheduler-dedup-refactor", "category": "concurrency-refactor" },
+    { "dir": "expression-evaluator", "id": "expression-evaluator", "category": "parsing", "extended": true },
+    { "dir": "csv-stream-parser", "id": "csv-stream-parser", "category": "incremental-parsing", "extended": true },
+    { "dir": "ttl-lru-cache", "id": "ttl-lru-cache", "category": "stateful-invariants", "extended": true },
+    { "dir": "json-patch-atomic", "id": "json-patch-atomic", "category": "atomic-update", "extended": true },
+    { "dir": "worker-plan-multifile", "id": "worker-plan-multifile", "category": "multi-file-algorithm", "extended": true }
   ]
 }

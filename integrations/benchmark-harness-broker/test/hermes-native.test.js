@@ -14,6 +14,7 @@ const { normalizeWorkerEnvelope } = require('../../../shared/workerContract');
 const { normalizeBenchmarkTarget, normalizeHarnessExecutionResponse } = require('../../../shared/benchmarkTargetContract');
 const { nativeHarnessHost } = require('../../../benchmark/src/services/benchmark/nativeHarnessHost');
 const { loadRepoTasks } = require('../../../benchmark/src/services/qualification/repoTaskFixtures');
+const { modelFailure } = require('../../../benchmark/src/services/qualification/thinkingTrial');
 const { createBroker } = require('../broker');
 const { normalizeTarget, fingerprint } = require('../contract');
 const { materialize, validateNative, readPin } = require('../materialize-hermes-native');
@@ -25,7 +26,7 @@ const model = 'synthetic', contextWindow = 32768, revision = 'b'.repeat(40);
 const tools = ['patch', 'read_file', 'write_file'].map(name => ({ type: 'function',
   function: { name, parameters: { properties: { path: {}, content: {} } } } }));
 
-async function bridge(t) {
+async function bridge(t, { repair = 'module.exports = (a, b) => a + b;' } = {}) {
   budgets.resetForTests();
   const calls = [];
   const pins = [{ model: 'embedding', contextSize: 0 }, { model, contextSize: contextWindow }];
@@ -35,8 +36,8 @@ async function bridge(t) {
     inference: { execute: async (request, options) => {
       calls.push({ request, options });
       const message = calls.length > 1 ? { role: 'assistant', content: 'Fixed.' } :
-        { role: 'assistant', content: '', tool_calls: [{ function: { name: 'write_file',
-          arguments: { path: 'src/sum.js', content: 'module.exports = (a, b) => a + b;' } } }] };
+        { role: 'assistant', content: '', thinking: 'The sign is wrong.', tool_calls: [{ function: { name: 'write_file',
+          arguments: { path: 'src/sum.js', content: repair } } }] };
       return { ok: true, body: { model, message, done: true, eval_count: 15, prompt_eval_count: 26 },
         metadata: { model, hostUrl: host, options: { num_ctx: contextWindow } } };
     } }
@@ -141,14 +142,14 @@ send(kind="result", output=json.loads(input())["choices"][0]["message"]["content
   return { root, options, entry };
 }
 
-test('the real broker meters two sandboxed turns, verifies a hidden test, preserves fingerprints and rejects pin drift', async t => {
-  const { core, calls } = await bridge(t);
-  const { root, options, entry } = await installation(t, core);
-  const broker = createBroker({ configPath: options.catalogPath, ledgerPath: path.join(root, 'ledger'), auditPath: path.join(root, 'audit') });
+async function runCell(t, options, thinking) {
+  const { core, calls } = await bridge(t, options);
+  const { root, options: installed, entry } = await installation(t, core);
+  const broker = createBroker({ configPath: installed.catalogPath, ledgerPath: path.join(root, 'ledger'), auditPath: path.join(root, 'audit') });
   const target = normalizeBenchmarkTarget(entry.target);
   assert.deepEqual(target, entry.target);
   assert.equal(nativeHarnessHost(target), host);
-  assert.equal((await materialize(options)).changed, false);
+  assert.equal((await materialize(installed)).changed, false);
   const task = loadRepoTasks().find(t => t.id === 'sum-sign');
   const prompt = 'repair', policy = target.nativePolicy;
   const envelope = normalizeWorkerEnvelope({
@@ -171,7 +172,12 @@ test('the real broker meters two sandboxed turns, verifies a hidden test, preser
   const result = await broker.execute({ schema: 'agentx.harness-execution/v1', schemaVersion: 1, batchId: 'pilot',
     requestId: envelope.task.id, batchFingerprint: fingerprint('pilot'), role: 'candidate',
     target, envelope, input: { prompt }, runtimeClaims: [{ ...claim, budgetId }],
-    parameters: { maxTokens: 64, timeoutMs: 30000, thinking: false } });
+    parameters: { maxTokens: 64, timeoutMs: 30000, thinking } });
+  return { broker, budgetId, calls, entry, envelope, installed, result, target };
+}
+
+test('the real broker meters two sandboxed turns, verifies a hidden test, preserves fingerprints and rejects pin drift', async t => {
+  const { broker, budgetId, calls, entry, envelope, installed, result, target } = await runCell(t, {}, false);
   const { receipt } = normalizeHarnessExecutionResponse(result, { target, envelope });
   const counts = budgets.close(budgetId, { principal: 'benchmark-service' });
   assert.equal(calls[1].request.messages.at(-1).tool_name, 'write_file');
@@ -180,9 +186,37 @@ test('the real broker meters two sandboxed turns, verifies a hidden test, preser
   assert.equal(receipt.evidence.tests[0].status, 'passed');
   assert.equal(receipt.identity.model.name, ALIAS);
   assert.equal(receipt.identity.model.version, sha256(model));
-  await fs.writeFile(path.join(options.runtime, 'workspace/tools/file_tools.py'), 'drift');
+  await fs.writeFile(path.join(installed.runtime, 'workspace/tools/file_tools.py'), 'drift');
   await assert.rejects(broker.catalog(), /changed/);
   await assert.rejects(validateNative(entry), /PROFILE_DRIFT/);
+});
+
+test('a thinking cell replays its reasoning, and a wrong repair is a model failure rather than an outage', async t => {
+  const { calls, budgetId, envelope, result, target } = await runCell(t, { repair: 'module.exports = () => 0;' }, true);
+  assert.deepEqual(calls.map(call => call.request.think), [true, true]);
+  assert.equal(calls[1].request.messages.at(-2).thinking, 'The sign is wrong.');
+  let failure;
+  try { normalizeHarnessExecutionResponse(result, { target, envelope }); } catch (error) { failure = error; }
+  assert.equal(failure.code, 'HARNESS_EXECUTION_FAILED');
+  assert.equal(modelFailure(failure), 'tests_failed');
+  assert.equal(budgets.close(budgetId, { principal: 'benchmark-service' }).turns, 2);
+});
+
+test('a truncated reply has its own failure and the default transport accepts a Core reply', async t => {
+  const profile = { host, core: 'http://core.test', modelVersion: sha256(model), revision, contextWindow };
+  const input = { parameters: { maxTokens: 64 }, target: { nativePolicy: { tools: toolPins(tools, revision) } },
+    runtimeClaims: [claim], envelope: { budgets: { maxTurns: 2, maxTokens: 1000, maxToolCalls: 1 } } };
+  const usage = { turns: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0 };
+  const headers = { 'x-resolved-model': model, 'x-routed-host': host, 'x-agentx-context-window': String(contextWindow) };
+  const body = { model, done: true, eval_count: 5, prompt_eval_count: 10, message: { content: 'Done.' } };
+  await assert.rejects(coreTurn(profile, input, { tools, messages: [] }, usage,
+    async () => Response.json({ ...body, done_reason: 'length' }, { headers })), /OUTPUT_TRUNCATED/);
+  const server = http.createServer((req, res) => { req.resume(); res.writeHead(200, headers).end(JSON.stringify(body)); });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const reply = await coreTurn({ ...profile, core: 'http://127.0.0.1:' + server.address().port }, input, { tools, messages: [] }, usage);
+  assert.equal(reply.choices[0].message.content, 'Done.');
+  assert.equal(Object.hasOwn(reply.choices[0].message, 'reasoning_content'), false);
 });
 
 test('the publisher removes only the two explicitly pinned native entries and keeps subscription metadata intact', async t => {

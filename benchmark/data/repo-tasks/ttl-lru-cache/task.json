@@ -1,0 +1,9 @@
+{
+  "id": "ttl-lru-cache",
+  "title": "Combine expiry and least-recently-used eviction correctly",
+  "instructions": "Fix src/TtlLruCache.js and preserve its API. An entry expires when ttlMs milliseconds or more have passed since it was last set. get(key) returns the value or undefined, and marks the entry as most recently used without extending its expiry. set(key, value) restarts the expiry and marks the entry as most recently used. Setting a key that is already live never evicts another key. When a new key exceeds capacity, remove expired entries first and evict the least recently used live entry only if there is still no room. has(key) reports whether a live entry exists, including one whose value is undefined, and does not change recency. size counts live entries only. Throw RangeError from the constructor unless capacity and ttlMs are positive integers.",
+  "language": "javascript",
+  "allowedPaths": ["src/TtlLruCache.js"],
+  "publicTest": { "cmd": "node", "args": ["test/public.js"] },
+  "hiddenTest": { "cmd": "node", "args": ["test/hidden.js"] }
+}

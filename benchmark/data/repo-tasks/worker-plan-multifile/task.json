@@ -1,0 +1,9 @@
+{
+  "id": "worker-plan-multifile",
+  "title": "Schedule dependent tasks on a fixed number of workers",
+  "instructions": "Fix the scheduler in src/plan.js and src/graph.js. plan(tasks, workers) receives tasks shaped { id, duration, needs, priority } and returns { id, worker, start, end } rows in the order the tasks are started. Durations are non-negative numbers and priority is an optional number that defaults to 0. Time starts at 0. A task is ready once every task in needs has ended. Whenever a worker is free and a task is ready, start one immediately: choose the ready task with the highest priority, then the earliest in the input, and give it to the free worker with the lowest index. A task ending at time t frees its worker and its dependents at time t, including a task of zero duration. Throw an Error for duplicate ids, unknown dependencies and dependency cycles, and a RangeError unless workers is a positive integer. Do not modify the input.",
+  "language": "javascript",
+  "allowedPaths": ["src/graph.js", "src/plan.js"],
+  "publicTest": { "cmd": "node", "args": ["test/public.js"] },
+  "hiddenTest": { "cmd": "node", "args": ["test/hidden.js"] }
+}

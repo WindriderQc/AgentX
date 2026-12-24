@@ -50,13 +50,16 @@ function taskFixtureFingerprint(taskDir) {
   return hash.digest('hex');
 }
 
-/** Load and normalize every task listed in the manifest. */
-function loadRepoTasks(root = DEFAULT_ROOT) {
+/**
+ * Load and normalize the manifest's tasks. Harder tasks marked `extended` are
+ * opt-in, so existing suites keep the same questions and comparable scores.
+ */
+function loadRepoTasks(root = DEFAULT_ROOT, { extended = false } = {}) {
   const manifest = readJson(path.join(root, 'manifest.json'));
   if (!Array.isArray(manifest.tasks) || manifest.tasks.length === 0) {
     throw new Error('repoTaskFixtures: manifest.tasks is empty');
   }
-  return manifest.tasks.map((entry) => {
+  return manifest.tasks.filter((entry) => extended || !entry.extended).map((entry) => {
     const taskDir = path.join(root, entry.dir);
     const task = readJson(path.join(taskDir, 'task.json'));
     const repoDir = path.join(taskDir, 'repo');

@@ -1,0 +1,50 @@
+--- a/src/TtlLruCache.js
++++ b/src/TtlLruCache.js
+@@ -1,28 +1,44 @@
+ // Bounded cache. The clock is injected so expiry can be tested.
+ class TtlLruCache {
+   constructor({ capacity, ttlMs, now = Date.now }) {
++    for (const value of [capacity, ttlMs]) {
++      if (!Number.isInteger(value) || value < 1) throw new RangeError('capacity and ttlMs must be positive integers');
++    }
+     this.capacity = capacity;
+     this.ttlMs = ttlMs;
+     this.now = now;
+     this.entries = new Map();
+   }
+ 
++  prune() {
++    const time = this.now();
++    for (const [key, entry] of this.entries) {
++      if (time - entry.storedAt >= this.ttlMs) this.entries.delete(key);
++    }
++  }
++
+   get size() {
++    this.prune();
+     return this.entries.size;
+   }
+ 
+   has(key) {
+-    return this.get(key) !== undefined;
++    this.prune();
++    return this.entries.has(key);
+   }
+ 
+   get(key) {
++    this.prune();
+     const entry = this.entries.get(key);
+-    if (!entry || this.now() - entry.storedAt > this.ttlMs) return undefined;
+-    entry.storedAt = this.now();
++    if (!entry) return undefined;
++    this.entries.delete(key);
++    this.entries.set(key, entry);
+     return entry.value;
+   }
+ 
+   set(key, value) {
++    this.prune();
++    this.entries.delete(key);
+     if (this.entries.size >= this.capacity) {
+       this.entries.delete(this.entries.keys().next().value);
+     }

@@ -1,0 +1,9 @@
+{
+  "id": "expression-evaluator",
+  "title": "Correct precedence, associativity and errors in an expression evaluator",
+  "instructions": "Fix evaluate(text) in src/evaluate.js. It accepts decimal numbers (digits, optionally followed by a dot and digits), the operators + - * / ^, parentheses, whitespace, and any number of unary + or - signs. From loosest to tightest: + and - (left associative), * and / (left associative), unary signs, ^ (right associative). So -2 ^ 2 is -4, 2 ^ 3 ^ 2 is 512 and 2 ^ -1 is 0.5. Throw SyntaxError for empty or malformed text, including unknown characters, two adjacent values, unbalanced parentheses and incomplete numbers such as '1.' or '.5'. Throw RangeError when a division has a zero divisor. Do not use eval, Function or any dependency.",
+  "language": "javascript",
+  "allowedPaths": ["src/evaluate.js"],
+  "publicTest": { "cmd": "node", "args": ["test/public.js"] },
+  "hiddenTest": { "cmd": "node", "args": ["test/hidden.js"] }
+}
