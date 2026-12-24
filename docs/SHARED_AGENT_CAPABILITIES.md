@@ -63,6 +63,11 @@ owner’s automatic notes.
 
 Install the [Hermes owner memory plugin](../integrations/hermes/owner-memory-turn)
 in the trusted personal API profile with its `agentx-owner` MCP connection.
+When a private Hermes dashboard selects that same trusted profile, the instance
+can opt in to its native `tui` turns with
+`plugins.entries.agentx-owner-memory-turn.settings.allow_tui: true`. This setting
+applies to native TUI sessions in that profile. The plugin verifies the same
+local destination, fallback configuration and turn identity as for the API.
 These hooks govern the projection and those named reads. Previously saved
 conversations, tools outside these connections, workspace files and instructions
 can independently contain private information. Cloud qualification uses a separate synthetic
