@@ -4,10 +4,10 @@
   const terminal = new Set(['completed', 'result_ready', 'failed', 'cancelled', 'interrupted']);
   const names = {
     fr: { received: 'Demande envoyée', queued: 'En attente', dispatching: 'Démarrage', running: 'Traitement Nestor',
-      tool: 'Outil en cours', uncertain: 'État à vérifier', paused: 'En pause', completed: 'Terminé', result_ready: 'Résultat prêt',
+      tool: 'Outil en cours', approval: 'Accord requis', uncertain: 'État à vérifier', paused: 'En pause', completed: 'Terminé', result_ready: 'Résultat prêt',
       failed: 'Erreur', cancelled: 'Annulé', interrupted: 'Interrompu', stale: 'État indisponible', remaining: 'restantes', elapsed: 'écoulées' },
     en: { received: 'Request sent', queued: 'Waiting', dispatching: 'Starting', running: 'Nestor processing',
-      tool: 'Tool running', uncertain: 'State to verify', paused: 'Paused', completed: 'Completed', result_ready: 'Result ready',
+      tool: 'Tool running', approval: 'Permission needed', uncertain: 'State to verify', paused: 'Paused', completed: 'Completed', result_ready: 'Result ready',
       failed: 'Error', cancelled: 'Cancelled', interrupted: 'Interrupted', stale: 'Status unavailable', remaining: 'remaining', elapsed: 'elapsed' }
   };
   const valid = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -19,8 +19,8 @@
         const elapsedMs = Math.max(0, (row.browserEndedAt ?? now) - row.browserStartedAt);
         const activity = row.currentActivity;
         const state = row.error ? 'failed' : row.interrupted ? 'interrupted' : row.done ? 'completed'
-          : row.deferred ? 'queued' : activity?.kind === 'tool' ? 'tool' : row.phase === 'waiting_host' ? 'queued'
-            : ['processing', 'tool_result'].includes(activity?.kind) || row.firstText || row.phase === 'generating' ? 'running' : 'received';
+          : row.deferred ? 'queued' : activity?.kind === 'approval' ? 'approval' : activity?.kind === 'tool' ? 'tool' : row.phase === 'waiting_host' ? 'queued'
+            : ['processing', 'tool_result', 'approval_settled'].includes(activity?.kind) || row.firstText || row.phase === 'generating' ? 'running' : 'received';
         if (elapsedMs >= thresholdMs || state === 'failed') items.push({ id: row.id, state, elapsedMs,
           stale: !terminal.has(state) && view.stale, tool: state === 'tool' ? activity.tool : null });
       }

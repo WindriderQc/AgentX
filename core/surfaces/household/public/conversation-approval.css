@@ -1,0 +1,12 @@
+.conversation-approvals { position: fixed; inset: auto 0 0; z-index: 1100; width: auto; max-width: none; max-height: 100dvh; margin: 0; padding: 1rem; border: 0; background: transparent; overflow-y: auto; display: grid; gap: .75rem; justify-items: center; }
+.conversation-approval { box-sizing: border-box; width: min(40rem, 100%); padding: 1rem 1.25rem; border: 2px solid #f0b429; border-radius: 1rem; background: #14181f; color: #f4f6f8; box-shadow: 0 1rem 3rem rgb(0 0 0 / 60%); }
+.conversation-approval h2 { margin: 0 0 .5rem; font-size: 1.2rem; }
+.conversation-approval h3 { margin: .6rem 0 .2rem; font-size: .85rem; color: #aeb8c4; }
+.conversation-approval p { margin: .2rem 0; overflow-wrap: anywhere; }
+.conversation-approval pre { margin: .2rem 0; padding: .6rem; max-height: 35dvh; overflow: auto; border-radius: .5rem; background: #05070a; color: #f4f6f8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.conversation-approval-actions { display: flex; flex-wrap: wrap; gap: .75rem; margin: 1rem 0 .6rem; }
+.conversation-approval-actions button { flex: 1 1 9rem; min-height: 3rem; border: 1px solid #6b7785; border-radius: .6rem; background: #242b35; color: #f4f6f8; font: inherit; cursor: pointer; }
+.conversation-approval-actions button:focus-visible { outline: 3px solid #8ec5ff; outline-offset: 2px; }
+.conversation-approval-actions button:disabled { opacity: .5; cursor: default; }
+.conversation-approval-scope, .conversation-approval-notice { font-size: .85rem; color: #c3ccd6; }
+.conversation-approval-warning { color: #ffd37a; }

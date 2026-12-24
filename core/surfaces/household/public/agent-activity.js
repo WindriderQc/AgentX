@@ -28,7 +28,24 @@
   ];
   const QUIET = /^(sessions_yield|get_sound|agentx__get_sound)$/;
 
+  // Plain words for the runtime's risk labels. The voice never reads the command
+  // itself, a path or an identifier: those stay on the card.
+  const APPROVAL_REASONS = [
+    [/docker|podman|container/i, 'qui touche à un conteneur'],
+    [/systemctl|service|launchctl/i, 'qui touche à un service'],
+    [/\bgit\b/i, 'qui modifie un dépôt Git'],
+    [/sudo|root|privilege/i, 'avec des droits d’administrateur'],
+    [/delet|\brm\b|remov|destr|overwrit|truncat/i, 'qui peut effacer des données'],
+    [/script|execute_code|heredoc|eval/i, 'qui exécute un script']
+  ];
+  function approvalNotice(approval) {
+    const reason = APPROVAL_REASONS.find(([pattern]) => pattern.test(approval?.description || ''))?.[1] || 'jugée à risque';
+    const again = approval?.sequence > 1 ? `Il me faut un autre accord, le numéro ${approval.sequence},` : 'J’ai besoin de ton accord';
+    return { text: `${again} avant de lancer une commande ${reason}. Regarde la carte et choisis à l’écran.`, spoken: true };
+  }
+
   function describe(activity, agentName = id => id) {
+    if (activity?.kind === 'approval') return approvalNotice(activity.approval);
     const agent = activity?.agentId ? agentName(activity.agentId) : '';
     if (activity?.kind === 'waiting_agent') {
       return { text: agent ? `J’attends la réponse de ${agent}. Ça peut prendre une minute.` : 'J’attends la réponse de l’autre agent. Ça peut prendre une minute.', spoken: true };
