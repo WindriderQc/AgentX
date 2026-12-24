@@ -7,6 +7,7 @@ const { join } = require('node:path');
 const { framePrincipal, rememberFrameScreen, familyFrameTurn, pinnedFamilyDevice } = require('../family-frame-access');
 const { createFamilyFrameReceipts } = require('../family-frame-receipts');
 
+const GRANT = 'e'.repeat(64);
 test('only enabled frame screens bind Family previews and cannot change the browser pin', t => {
   const root = mkdtempSync(join(tmpdir(), 'frame-access-'));
   const previous = process.env.AGENTX_INSTANCE_ROOT;
@@ -42,7 +43,7 @@ test('only enabled frame screens bind Family previews and cannot change the brow
   assert.equal(familyFrameTurn(principal, 'kidx_nestor', 'personal'), false);
   assert.equal(familyFrameTurn(principal, 'personal_operator', 'family'), false);
   const receipts = createFamilyFrameReceipts();
-  const receipt = receipts.issue(principal, 'family-session', 'asset').split('/').at(-2);
+  const receipt = receipts.issue(principal, 'family-session', 'asset', GRANT).split('/').at(-2);
   const value = req.cookies.agentx_frame_screen;
   const forged = (value.startsWith('A') ? 'B' : 'A') + value.slice(1);
   for (const device of [framePrincipal(req, false),
@@ -50,12 +51,12 @@ test('only enabled frame screens bind Family previews and cannot change the brow
     framePrincipal({ cookies:{ agentx_frame_screen:forged } }, true),
     framePrincipal({ ...req, familyDevice:{ tokenHash:'pin', unverified:true } }, true),
     framePrincipal({ ...req, familyDevice:{ tokenHash:'pin', unlockedUntil:new Date() } }, true)]) {
-    assert.equal(receipts.issue(device, 'family-session', 'asset'), null);
+    assert.equal(receipts.issue(device, 'family-session', 'asset', GRANT), null);
     assert.equal(receipts.claim(device, receipt), null);
   }
   assert.equal(receipts.claim(framePrincipal({ ...req, familyDevice:{ tokenHash:'pin' } }, true), receipt), null);
-  assert.deepEqual(receipts.claim(framePrincipal(req, true), receipt), { sessionId:'family-session', assetId:'asset' });
+  assert.deepEqual(receipts.claim(framePrincipal(req, true), receipt), { sessionId:'family-session', assetId:'asset', grantKey:GRANT });
   config({conversationLookupScreens:false});
   assert.equal(receipts.claim(principal, receipt), null);
-  assert.equal(receipts.issue(principal, 'family-session', 'asset'), null);
+  assert.equal(receipts.issue(principal, 'family-session', 'asset', GRANT), null);
 });

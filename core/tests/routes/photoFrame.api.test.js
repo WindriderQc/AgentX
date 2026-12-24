@@ -192,7 +192,7 @@ test.each([
     return { assets: { items: [row] } };
   });
   const frame = createPhotoFrameService({ client: { settings: () => ({ enabled: true }), json }, config: () => ({ ...config, conversationLookupEnabled: true }) });
-  expect(await frame.lookup('triangle')).toEqual({ id: ID });
+  expect(await frame.lookup('triangle')).toEqual({ id: ID, grantKey: expect.stringMatching(/^[a-f0-9]{64}$/) });
   current.originalFileName = 'other.png';
   expect(await frame.lookup('triangle')).toBeNull();
 });
@@ -228,7 +228,7 @@ test.each([
     return { assets:{ items:[row] } };
   });
   const frame = createPhotoFrameService({ client:{ settings:() => ({ enabled:true }), json }, config:() => config });
-  expect(await frame.lookup('randonnée en montagne')).toEqual({ id:ID, ranked:true });
+  expect(await frame.lookup('randonnée en montagne')).toEqual({ id:ID, ranked:true, grantKey:expect.stringMatching(/^[a-f0-9]{64}$/) });
   current = { ...row, visibility:'locked' };
   expect(await frame.lookup('randonnée en montagne')).toBeNull();
   current = { ...row, originalPath:source+'-sibling/a.jpg' };
@@ -263,7 +263,7 @@ test('another frame result excludes the prior image in both searches and rejects
     return { assets:{ items:path === '/search/smart' ? [result] : [] } };
   });
   const frame = createPhotoFrameService({client:{settings:()=>({enabled:true}),json},config:()=>value});
-  expect(await frame.lookup('lake', undefined, 'en', previous)).toEqual({ id:ID, ranked:true });
+  expect(await frame.lookup('lake', undefined, 'en', previous)).toEqual({ id:ID, ranked:true, grantKey:expect.stringMatching(/^[a-f0-9]{64}$/) });
   expect(json.mock.calls.map(([path]) => path)).toEqual(['/search/metadata','/search/smart','/assets/'+ID]);
   result = { ...asset(), id:previous.toUpperCase() };
   expect(await frame.lookup('lake', undefined, 'en', previous)).toBeNull();

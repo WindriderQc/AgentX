@@ -30,7 +30,8 @@ function fixture(t, { ranked = true, hermes = false, visuals } = {}) {
   const lookups = [], effects = [];
   t.mock.method(service, 'createPhotoFrameService', () => ({ async lookup(query, signal, language, exclude) {
     lookups.push({ query, exclude });
-    return { id: exclude ? second : first, ranked };
+    // The real lookup always returns the grant that selected the photo (family-curated lookup).
+    return { id: exclude ? second : first, ranked, grantKey: 'f'.repeat(64) };
   } }));
   const h = harness({ packId: 'kidx_nestor', backend: hermes ? 'hermes' : 'agentx',
     onReview: () => effects.push('review'), validClientTurnId: Boolean,
