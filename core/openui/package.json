@@ -1,0 +1,11 @@
+{
+  "name": "agentx-openui-layouts",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local parser for reviewed, read-only display layouts",
+  "scripts": { "test": "node --test *.test.js" },
+  "dependencies": {
+    "@openuidev/lang-core": "1.3.0",
+    "zod": "4.6.7"
+  }
+}

@@ -101,6 +101,35 @@
       </article>`;
     }
 
+    function routing(routes) {
+      if (!routes) return '';
+      const engines = { agentx: 'AgentX', hermes: 'Hermes', openclaw: 'OpenClaw', opencode: 'OpenCode' };
+      const entry = (name, route) => {
+        const engine = engines[route?.runtime];
+        const profile = route?.profile && route.profile !== name ? ` · profile ${esc(route.profile)}` : '';
+        const readOnly = route?.runtime === 'hermes' && route.configured === true && route.access === 'read'
+          && typeof name === 'string' && name.length > 0 && route.member === name && route.profile === name;
+        const familyProfile = name === 'Family' && route?.runtime === 'hermes' && route.configured === true;
+        return `<li>${esc(name)} <strong>${esc(engine || 'No valid default')}</strong>${profile}
+          ${familyProfile ? '<small>Dedicated family profile</small>' : ''}
+          ${readOnly ? '<small>Read-only</small>' : ''}
+          ${engine && !route.configured ? '<span>Setup incomplete</span>' : ''}</li>`;
+      };
+      const consultations = Array.isArray(routes.consultations) && routes.consultations.length
+        ? routes.consultations.map((route) => entry(route.member, route)).join('')
+        : '<li>Configuration unavailable</li>';
+      return `
+        <section class="agent-ops-team-group agent-ops-routing" aria-labelledby="agentOpsRoutingTitle">
+          <header><h3 id="agentOpsRoutingTitle"><i class="fas fa-route" aria-hidden="true"></i>Configured engines</h3>
+            <p>The engine manages tools and sessions. The model and provider are chosen separately. Styles change presentation.
+              Existing chats keep their engine. Overview shows runtime health.</p></header>
+          <dl>
+            <div><dt>New conversations</dt><dd><ul>${entry('Personal', routes.personal)}${entry('Family', routes.family)}</ul></dd></div>
+            <div><dt>Team consultations</dt><dd><ul>${consultations}</ul></dd></div>
+          </dl>
+        </section>`;
+    }
+
     function styles(team) {
       const rows = Array.isArray(team?.styles) ? team.styles : [];
       if (!rows.length) return '';
@@ -126,10 +155,11 @@
 
     // agents: the filtered roster. team: the projection's team block.
     function render(agents, team) {
-      if (!agents.length) return empty('No agents match this filter.', 'fa-users-slash');
+      const overview = routing(team?.routing) + notices(team);
+      if (!agents.length) return overview + empty('No agents match this filter.', 'fa-users-slash');
       const groups = GROUPS.map((group) => ({ ...group, agents: agents.filter((agent) => (agent.group || 'role') === group.id) }))
         .filter((group) => group.agents.length);
-      return notices(team) + groups.map((group) => `
+      return overview + groups.map((group) => `
         <section class="agent-ops-team-group" data-agent-group="${group.id}">
           <header><h3><i class="fas ${group.icon}"></i>${esc(group.title)} <small>${group.agents.length}</small></h3><p>${esc(group.note)}</p>
             ${group.id === 'team' ? '<button type="button" class="agent-ops-chip link" data-agent-guide><i class="fas fa-user-plus"></i>New member</button>' : ''}</header>

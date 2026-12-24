@@ -216,7 +216,7 @@
       prompts: '/nerve-center',
       alerts: '/nerve-center',
       pipeline: '/pipeline',
-      schedules: '/automations?view=calendar',
+      schedules: '/automations?view=calendar', operations: '/automations', hermesProfiles: hermesBase || '/agent-ops',
       openclaw: openclawControlUrl('/overview'),
       rag: ragBase || '/nerve-center',
       hermes: hermesBase || '/nerve-center',
@@ -479,7 +479,7 @@
 
   function agentIcon(agent) {
     if (agent.isLead) return 'fa-crown';
-    if (agent.runtime === 'openclaw') return 'fa-robot';
+    if (['hermes', 'openclaw'].includes(agent.runtime)) return 'fa-robot';
     if (agent.type === 'coding_agent') return 'fa-code';
     if (agent.type === 'operations_role') return 'fa-terminal';
     if (agent.type === 'pipeline_manager') return 'fa-shield-halved';
@@ -543,8 +543,8 @@
             ${badge(humanize(item.confidence), item.confidence, 'fa-signal')}
           </span>
           <button type="button" data-automation-inspect="${esc(item.id)}"><i class="fas fa-circle-info"></i>Inspect</button>
-          <a ${item.confidence === 'live' ? nativeControlAttributes('/cron') : 'href="/automations?view=calendar"'}>
-            ${item.confidence === 'live' ? 'Open live cron' : 'Open schedule'} <i class="fas fa-arrow-right"></i>
+          <a ${item.source === 'official-openclaw-cli' ? nativeControlAttributes('/cron') : item.source === 'agentx-operations' ? 'href="/automations"' : 'href="/automations?view=calendar"'}>
+            ${item.source === 'official-openclaw-cli' ? 'Open live cron' : 'Open schedule'} <i class="fas fa-arrow-right"></i>
           </a>
         </div>
       </article>
@@ -750,7 +750,7 @@
     const item = asArray(state.data.automations).find((automation) => automation.id === automationId);
     if (!item) return;
     const owner = asArray(state.data.agents).find((agent) => agentKey(agent.registryId || agent.id) === agentKey(item.ownerId));
-    const liveLink = item.confidence === 'live' ? openclawControlUrl('/cron') : '/automations?view=calendar';
+    const liveLink = item.source === 'agentx-operations' ? '/automations' : '/automations?view=calendar';
     const recentHistory = asArray(item.history);
     const body = `
       <section class="agent-ops-drawer-lead">
@@ -807,7 +807,7 @@
           </div>
         </section>` : ''}
       <footer class="agent-ops-drawer-actions">
-        <a class="agent-ops-button primary" ${item.confidence === 'live' ? nativeControlAttributes('/cron') : `href="${esc(liveLink)}"`}><i class="fas fa-arrow-up-right"></i>${item.confidence === 'live' ? 'Open native cron history' : 'Open schedule'}</a>
+        <a class="agent-ops-button primary" ${item.source === 'official-openclaw-cli' ? nativeControlAttributes('/cron') : `href="${esc(liveLink)}"`}><i class="fas fa-arrow-up-right"></i>${item.source === 'official-openclaw-cli' ? 'Open native cron history' : 'Open schedule'}</a>
         <a class="agent-ops-button" href="${esc(nerveContextHref({ focus: 'health', source: item.source, agent: item.ownerId, automation: item.id }))}" title="Carry this automation context into Nerve Center"><i class="fas fa-brain"></i>Trace evidence</a>
       </footer>`;
 

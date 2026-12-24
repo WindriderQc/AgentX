@@ -28,11 +28,13 @@ def check_deadline(deadline) -> None:
 
 
 def file_hash(path: Path, *, deadline=None) -> str:
+    check_deadline(deadline)
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             check_deadline(deadline)
             digest.update(block)
+    check_deadline(deadline)
     return digest.hexdigest()
 
 
@@ -51,7 +53,7 @@ def bundle_hash(directory: Path, root: Path, *, deadline=None) -> str:
             for child in sorted(actual.iterdir(), key=lambda value: value.name):
                 visit(child, name + "/" + child.name, parents | {actual})
         elif actual.is_file():
-            digest.update((name + "\0" + file_hash(actual) + "\0").encode())
+            digest.update((name + "\0" + file_hash(actual, deadline=deadline) + "\0").encode())
         else:
             raise RuntimeUnavailable("Unsupported npm distribution entry")
 

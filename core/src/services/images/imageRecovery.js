@@ -5,7 +5,7 @@ const coordination = require('../runtimeCoordinationService');
 const { restoreSnapshots, releasePrepared, PRINCIPAL } = require('./gpuReservation');
 
 // Explicit recovery observes the original job. It never submits another prompt.
-async function recoverOperation(op, client, persist, archive) {
+async function recoverOperation(op, recovery, persist, archive) {
   if (op.state !== 'unknown') throw Object.assign(new Error('Only uncertain operations need runtime recovery'), { statusCode: 409 });
   await coordination.reapExpired();
   const failedBeforeSubmission = () => persist({ state: 'failed', runtimeRestored: true,
@@ -39,9 +39,8 @@ async function recoverOperation(op, client, persist, archive) {
   }
   // A timeout or an empty queue cannot prove that a pending Ollama unload ended.
   if (!op.dispatchStarted || !op.snapshot) throw new Error('Pre-generation mutation requires native runtime reconciliation');
-  const history = await client.json(`/history/${op.jobId}`);
-  const terminal = history[op.jobId];
-  if (!['success', 'error'].includes(terminal?.status?.status_str)) throw Object.assign(new Error('Original image job is not proven terminal. Recovery waits for its outcome.'), { statusCode: 409 });
+  const terminal = await recovery.terminal(op.jobId);
+  if (!terminal) throw Object.assign(new Error('Original image job is not proven terminal. Recovery waits for its outcome.'), { statusCode: 409 });
   const ownerId = `image-recovery:${crypto.randomUUID()}`;
   const lease = await coordination.adoptWorkloadRecovery({ recoveryId: old.recoveryId, principal: PRINCIPAL,
     recoveryRequestId: old.recoveryRequestId, ownerId, ttl: 120000 });
@@ -67,15 +66,15 @@ async function recoverOperation(op, client, persist, archive) {
     if (lease.recoveryState !== 'RESTORED') {
       // Some captured residents may already have been restored before the crash.
       // Observe Comfy's allocation, then verify the complete resident set below.
-      await client.free(assertOwned, false);
+      await recovery.release(assertOwned);
       await restoreSnapshots(op.snapshot, assertOwned);
       await transition('RESTORED');
     }
     const released = await coordination.resolveWorkloadRecovery(proof);
     if (!released.released) throw new Error('Recovery release is unverified');
-    const output = terminal.outputs?.save?.images?.[0];
+    const { output } = terminal;
     let artifact = op.artifact;
-    if (terminal.status.status_str === 'success' && terminal.status.completed && output) {
+    if (output) {
       await persist({ runtimeRestored: true, output }, { workerSlot: 1, references: 1 });
       if (!artifact) {
         try { artifact = await archive(output); }

@@ -67,6 +67,7 @@ function productSpaces(link) {
       ] },
     { id: 'system-group', label: 'System', icon: 'fa-sliders', secondary: true, children: [
       item('nerve-center', 'Nerve Center', '/nerve-center', 'fa-brain'),
+      item('station', 'Station', '/station', 'fa-vr-cardboard', 'core', { homeLabel: 'Entrer dans la station' }),
       item('agent-ops', 'Agent Ops', '/agent-ops', 'fa-users-gear'),
       item('automations', 'Automations', '/automations', 'fa-gears'),
       item('analytics', 'AI activity', '/analytics', 'fa-chart-line'),
@@ -74,6 +75,7 @@ function productSpaces(link) {
       item('performance', 'Server performance', '/performance', 'fa-tachometer-alt'),
       item('backup', 'Backup', '/backup', 'fa-box-archive'),
       item('iot', 'IoT devices', '/data-toolbox#iot', 'fa-microchip'),
+      item('network-genius', 'Network Genius', '/network-genius', 'fa-network-wired'),
       item('data-toolbox', 'Data Toolbox', '/data-toolbox', 'fa-database'),
       item('operator-skill', 'Operator skill (zip)', '/api/operator-skill/download', 'fa-file-zipper', 'core', {
         description: 'The skill that teaches an assistant to operate this instance, matching the running version.'

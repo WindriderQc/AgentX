@@ -2,9 +2,7 @@
 
 const mockModelRegistry = {
   find: jest.fn(),
-  schema: {
-    path: jest.fn(() => ({ caster: { enumValues: ['coding'] } }))
-  }
+  schema: jest.requireActual('../../models/ModelRegistry').schema
 };
 
 jest.mock('../../models/ModelRegistry', () => mockModelRegistry);

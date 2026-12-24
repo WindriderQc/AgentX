@@ -4,7 +4,7 @@
  * Multi-agent roundtable discussion: blind round → rebuttal rounds → synthesis.
  * Turns are appended as agents speak (crash-recovery by persistence).
  * Quality scoring (optional) runs after completion and stores per-agent and
- * synthesis scores plus an agreement index.
+ * synthesis scores plus an optional pairwise comparison of final positions.
  */
 
 const mongoose = require('mongoose');
@@ -14,7 +14,7 @@ const AgentTurnSchema = new mongoose.Schema({
   role: { type: String, required: true },
   round: { type: Number, required: true },
   model: { type: String, required: true },
-  runtime: { type: String, enum: ['model', 'codex', 'openclaw'], default: 'model' },
+  runtime: { type: String, enum: ['model', 'codex', 'openclaw', 'hermes'], default: 'model' },
   runtimeRef: { type: String, default: null },
   target: { type: String, default: null },
   hostName: { type: String, default: null },
@@ -44,7 +44,7 @@ const RuntimeConfigSchema = new mongoose.Schema({
 const PanelAgentConfigSchema = new mongoose.Schema({
   agentId: { type: String, required: true },
   role: { type: String, required: true },
-  runtime: { type: String, enum: ['model', 'codex', 'openclaw'], default: 'model' },
+  runtime: { type: String, enum: ['model', 'codex', 'openclaw', 'hermes'], default: 'model' },
   model: { type: String, default: 'runtime-managed' },
   runtimeConfig: { type: RuntimeConfigSchema, default: () => ({}) },
   systemPrompt: { type: String, required: true },
@@ -80,7 +80,7 @@ const GovernanceSchema = new mongoose.Schema({
 
 const SynthesizerConfigSchema = new mongoose.Schema({
   // A model gives the verdict, or an OpenClaw agent presiding as chair (agentId).
-  runtime: { type: String, enum: ['model', 'openclaw'], default: 'model' },
+  runtime: { type: String, enum: ['model', 'openclaw', 'hermes'], default: 'model' },
   agentId: { type: String, default: null },
   model: { type: String, required: true },
   systemPrompt: { type: String, required: true },
@@ -138,6 +138,11 @@ RoundtableSchema.virtual('turnsCount').get(function () {
 function stripPrivateReasoning(_doc, ret) {
   for (const turn of ret.turns || []) delete turn.thinking;
   if (ret.synthesis) delete ret.synthesis.thinking;
+  // Historical agreementIndex measured similarity of grades. It is not
+  // evidence about positions. Keep the original record untouched in storage.
+  if (ret.qualityScores && ret.qualityScores.version !== 2) {
+    ret.qualityScores = { ...ret.qualityScores, agreementIndex: null };
+  }
   return ret;
 }
 

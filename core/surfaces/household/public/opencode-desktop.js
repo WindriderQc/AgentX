@@ -10,6 +10,36 @@ window.OpenCodeDesktop = {
     return link;
   },
 
+  // Display the local transcript outside the live conversation. Never attach
+  // reply actions, speech, native polling or a composer to this session.
+  showArchive(data, sessionBase) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'oc-reader';
+    dialog.setAttribute('aria-label', 'OpenCode · Lecture seule');
+    const header = document.createElement('header'), close = document.createElement('button');
+    header.textContent = 'OpenCode · Lecture seule';
+    close.type = 'button'; close.className = 'button'; close.textContent = 'Fermer';
+    close.onclick = () => dialog.close();
+    header.append(ConversationSettings.exportLink(sessionBase, data.session), close);
+    const body = document.createElement('div');
+    ConversationSettings.historyLimit(body, data);
+    for (const turn of data.turns || []) {
+      const reply = ConversationWritten.text(turn) || turn.replyText;
+      for (const [role, text] of [['user', turn.inputText], ['assistant', reply]]) {
+        if (!text) continue;
+        const row = document.createElement('p');
+        row.className = 'conversation-message ' + role;
+        row.textContent = text;
+        body.append(row);
+      }
+    }
+    if (!body.children.length) body.textContent = 'Aucun message enregistré.';
+    dialog.append(header, body);
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+  },
+
   mount({ api, sessionBase, transcript, avatar, signal }) {
     const host = document.createElement('div');
     host.id = 'ocDesktop';

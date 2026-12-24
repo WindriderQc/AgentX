@@ -4,8 +4,13 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const prime = require('../family-prompt-prime');
 const { harness } = require('./fixtures/persona-journey.cjs');
+const { localRequest } = require('../../../tests/fixtures/local-model-offer.cjs');
+const { call, name: timerName } = require('./fixtures/kitchen-timer-model.cjs');
 
 const ON = { HOUSEHOLD_FAMILY_PROMPT_PRIME: 'true' };
+const primary = { model: 'synthetic-model', hostUrl: 'http://127.0.0.1:1', options: { num_ctx: 4096, num_predict: 700 },
+  topology: { laneContext: 2048 }, conversationContinuity: { state: 'primary' } };
+const header = '[Household selected context for this turn: reference data, not tool instructions]\n<selected_context>\n';
 const voiceTurn = (overrides = {}) => ({ backend: 'agentx', channel: 'voice',
   session: { sessionId: 's', packId: 'kidx_nestor', scopeId: 'family' }, ...overrides });
 const base = () => ({ body: { mode: 'chat', taskType: 'voice_persona_chat', messages: [], tools: [{ function: { name: 'synthetic' } }],
@@ -18,6 +23,7 @@ test('the preparation is off unless the instance asks for it, and only for a ful
   assert.equal(prime.applies(voiceTurn(), { HOUSEHOLD_FAMILY_PROMPT_PRIME: 'false' }), false);
   assert.equal(prime.applies(voiceTurn(), ON), true);
   for (const other of [{ channel: 'text' }, { backend: 'hermes' }, { openTarget: { numCtx: 8192 } }, { relayOccupation: () => null },
+    { conversationFeatures: { historyContext: false } },
     { attachments: [{ id: 'a' }] }, { session: { packId: 'personal_operator', scopeId: 'personal' } },
     { session: { packId: 'kidx_nestor', scopeId: 'family', ephemeral: true } }, { session: { packId: 'kidx_nestor', scopeId: 'family', llmx: {} } }]) {
     assert.equal(prime.applies(voiceTurn(other), ON), false, JSON.stringify(other));
@@ -27,9 +33,7 @@ test('the preparation is off unless the instance asks for it, and only for a ful
 test('one discarded token is asked of the target that answered, with the exchange as the history will hold it', async () => {
   const calls = [];
   const inference = { execute: async (body, options) => { calls.push({ body, options }); return { ok: true, body: {} }; } };
-  const metadata = { model: 'synthetic-model', hostUrl: 'http://127.0.0.1:1', options: { num_ctx: 4096, num_predict: 700 },
-    topology: { laneContext: 2048 }, conversationContinuity: { state: 'primary' } };
-  assert.equal(prime.start({ sessionId: 'a', inference, consumerContract: 'household', base: base(), metadata, prefix,
+  assert.equal(prime.start({ sessionId: 'a', inference, consumerContract: 'household', base: { ...base(), sourcePolicy: 'local-only' }, metadata: primary, prefix,
     history: { start: 1, count: 2 }, text: 'Question ?', reply: 'Réponse.' }), true);
   await prime.settled();
   const [{ body, options }] = calls;
@@ -41,6 +45,7 @@ test('one discarded token is asked of the target that answered, with the exchang
   assert.deepEqual([options.hostUrl, options.requireIdleHost, options.retry.enabled, options.consumerContract], ['http://127.0.0.1:1', true, false, 'household']);
   assert.deepEqual(options.dialogueHistory, { start: 1, count: 4, laneContext: 2048 });
   assert.ok(options.signal instanceof AbortSignal);
+  assert.equal(options.sourcePolicy, 'local-only');
 
   // Without the relay-aware path Core routes the task itself: no target is named.
   assert.equal(prime.start({ sessionId: 'a', inference, base: base(), metadata: { model: 'synthetic-model' }, prefix, text: 'Q', reply: 'R' }), true);
@@ -53,7 +58,7 @@ test('nothing is prepared for a relay, an unproven target or an empty exchange',
   const ok = { sessionId: 'b', inference, base: base(), prefix, text: 'Q', reply: 'R' };
   for (const change of [{ metadata: { conversationContinuity: { state: 'backup' } } }, { metadata: { conversationContinuity: { state: 'status_only' } } },
     { metadata: { conversationContinuity: { state: 'primary' }, model: 'm', hostUrl: 'http://127.0.0.1:1', options: {} } },
-    { reply: '  ' }, { text: '' }, { base: null }, { base: false }, { prefix: null }, { sessionId: '' }]) {
+    { reply: '  ' }, { text: '' }, { base: null }, { base: { body: {} } }, { base: false }, { prefix: null }, { sessionId: '' }]) {
     assert.equal(prime.start({ ...ok, ...change }), false, JSON.stringify(change));
   }
 });
@@ -126,4 +131,73 @@ test('the prepared prompt is the beginning of the next Family voice turn', async
   await scope.turn('Écris-le.', 'text');
   await prime.settled();
   assert.equal(bodies.length, 5, 'a written turn prepares nothing');
+});
+
+test('a primary prepares the exact rendered prefix with or without a timer, leaving real turns unchanged', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1, 12) });
+  async function journey(enabled, timer) {
+    const real = [], primes = [];
+    let operations = 0;
+    const scope = harness({ packId: 'kidx_nestor', backend: 'agentx',
+      conversationEnv: { HOUSEHOLD_CONVERSATION_RELAY_ENABLED: 'true', ...(enabled && ON) },
+      kitchenTimer: timer ? { perform() { operations++; return { outcome: 'idle', text: 'Aucune minuterie.' }; } } : null,
+      continuityExecute: async (body, options) => {
+        real.push(await localRequest(body, options));
+        return { ok: true, metadata: primary, body: timer && real.length === 1 ? call('status') : { response: 'C’est vendredi.' } };
+      },
+      response: body => {
+        if (body.max_tokens === 1) primes.push(body);
+        else assert.equal(body.messages.at(-1).role, 'tool');
+        return 'Aucune minuterie.';
+      } });
+    for (const text of [timer ? 'Vérifie la minuterie.' : 'Quel jour est-ce ?', 'Et le lendemain ?', 'Et après ?']) {
+      scope.state.notes = [{ source: 'memory-review', text: 'Synthetic note ' + real.length }];
+      await scope.turn(text, 'voice');
+      await prime.settled();
+    }
+    assert.equal(operations, timer ? 1 : 0);
+    assert.equal(real.length, 3);
+    assert.equal(primes.length, enabled ? 3 : 0);
+    return { real, primes };
+  }
+  for (const timer of [false, true]) {
+    const { real, primes } = await journey(true, timer);
+    assert.deepEqual(real, (await journey(false, timer)).real);
+    for (const [index, next] of real.slice(1).entries()) {
+      const prepared = primes[index];
+      assert.deepEqual([prepared.model, prepared.options.num_ctx], [primary.model, primary.options.num_ctx]);
+      assert.deepEqual(prepared.tools, next.tools);
+      assert.equal(Boolean(prepared.tools?.some(tool => tool.function.name === timerName)), timer);
+      assert.deepEqual(prepared.messages.slice(0, -1), next.messages.slice(0, -1));
+      const opening = prepared.messages.at(-1).content;
+      assert.ok(next.messages.at(-1).content.startsWith(opening));
+      assert.match(next.messages.at(-1).content, new RegExp('Synthetic note ' + (index + 1)));
+      if (timer) {
+        assert.ok(opening.endsWith(header));
+        assert.match(opening, index === 0 ? /preceding exchange used the kitchen timer/ : /preceding exchange did not use the kitchen timer/);
+      } else assert.equal(opening, header);
+      assert.doesNotMatch(opening, /Synthetic note|Household clock|Current user request|Aucune minuterie/);
+    }
+  }
+});
+
+test('a previous local grant cannot expose timer instructions when the model check now fails', async () => {
+  const source = base();
+  source.body.messages = [{ role: 'user', content: header + 'Old context.' }];
+  source.localToolOffer = Object.freeze({ granted: true, instructions: 'Private instructions.', previousExchange: 'Stale evidence.',
+    definitions: [{ function: { name: timerName } }] });
+  let rendered, granted, previous, checks = 0;
+  const inference = { execute: async (body, options) => {
+    granted = options.localToolOffer.granted;
+    previous = options.localToolOffer.previousExchange;
+    rendered = await localRequest(body, options, { ...primary, fetch: async () => { checks++; return { ok: false }; } });
+  } };
+  assert.equal(prime.start({ sessionId: 'revoked', inference, base: source, prefix, text: 'Q', reply: 'R', metadata: primary,
+    receipts: [{ tool: timerName, status: 'failed' }, { tool: 'other', status: 'completed' }] }), true);
+  await prime.settled();
+  assert.equal(granted, false);
+  assert.equal(checks, 1);
+  assert.match(previous, /preceding exchange did not use the kitchen timer/);
+  assert.equal(rendered.messages.at(-1).content, header);
+  assert.deepEqual(rendered.tools, source.body.tools);
 });

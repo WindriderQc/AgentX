@@ -176,6 +176,98 @@ describe('caller runtime compatibility', () => {
     expect((await prepareInferenceRuntime(request, policy, deps)).options).not.toHaveProperty('draft_num_predict');
   });
 
+  test('a reserved judge preserves explicit runner settings and inherits only missing values', async () => {
+    const deps = { ...makeDeps(), pinRunnerOptions: jest.fn(async () => ({ numThread: 6, draftNumPredict: 3, keepAlive: -1 })) };
+    const options = { num_ctx: 8192, draft_num_predict: 0, num_thread: 2, num_predict: 23 };
+    const request = { model: 'example', claimed: true, callerDetail: 'benchmark-judge', keepAlive: 0, options };
+    const explicit = await prepareInferenceRuntime(request, 'direct', deps);
+    expect(explicit.options).toEqual(options);
+    expect(explicit.keepAlive).toBe(0);
+    const partial = await prepareInferenceRuntime({
+      ...request, keepAlive: undefined, options: { num_ctx: 8192, keep_alive: 0 }
+    }, 'direct', deps);
+    expect(partial.options).toEqual({ num_ctx: 8192, keep_alive: 0, draft_num_predict: 3, num_thread: 6 });
+    expect(partial.keepAlive).toBeUndefined();
+  });
+
+  describe('direct Benchmark judge artifact resolution', () => {
+    const request = { model: 'example', host: 'http://ollama.test:11434', claimed: true, laneName: 'direct',
+      callerDetail: 'benchmark-judge', includeArtifactIdentity: true, options: { num_ctx: 8192 } };
+    const missing = { digest: null, registryDigest: 'registered', identitySource: 'unresolved',
+      registryQualified: false, identityQualified: false };
+    const judgeDeps = () => ({ ...makeDeps(), pinNumThread: async () => 0, pinRunnerOptions: async () => ({}) });
+
+    test.each(['benchmark-judge', 'benchmark-decomposed-judge',
+      'benchmark-ref-keypoint', 'benchmark-ref-contradictions', 'benchmark-ref-overall'])(
+      '%s replaces the entire unresolved contract before inference', async callerDetail => {
+        const deps = judgeDeps();
+        const signal = new AbortController().signal;
+        const first = { artifact: missing, contextBudget: { windowTokens: 4096 }, qualification: { stale: true } };
+        const second = { artifact: { digest: 'registered', registryDigest: 'registered',
+          registryQualified: true, identityQualified: true }, contextBudget: { windowTokens: 8192 } };
+        deps.resolveInferenceContract.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+        const result = await prepareInferenceRuntime({ ...request, callerDetail, signal }, 'direct', deps);
+        expect(deps.resolveInferenceContract).toHaveBeenCalledTimes(2);
+        const options = { includeArtifactIdentity: true, signal };
+        expect(deps.resolveInferenceContract).toHaveBeenNthCalledWith(1, expect.any(Object), options);
+        expect(deps.resolveInferenceContract).toHaveBeenNthCalledWith(2, deps.resolveInferenceContract.mock.calls[0][0], options);
+        expect(result.inferenceContract).toBe(second);
+        expect(deps.resolveThinkingPolicy).toHaveBeenCalledTimes(1);
+        expect(deps.resolveThinkingPolicy.mock.calls[0][0].capabilityContract).toBe(second);
+      }
+    );
+
+    test.each([null, 'different'])('a second live digest of %s stays unqualified and ends the lookup', async digest => {
+      const deps = judgeDeps();
+      const second = { artifact: { ...missing, digest } };
+      deps.resolveInferenceContract.mockResolvedValueOnce({ artifact: missing }).mockResolvedValue(second);
+      const result = await prepareInferenceRuntime({ ...request, claimed: false }, 'direct', deps);
+      expect(deps.resolveInferenceContract).toHaveBeenCalledTimes(2);
+      expect(result.inferenceContract).toBe(second);
+      expect(result.inferenceContract.artifact).toMatchObject({ digest, identityQualified: false });
+    });
+
+    test('cancellation during the first inventory read prevents a second read', async () => {
+      const deps = judgeDeps();
+      const controller = new AbortController();
+      deps.resolveInferenceContract.mockImplementation(async () => {
+        controller.abort();
+        return { artifact: missing };
+      });
+      await prepareInferenceRuntime({ ...request, signal: controller.signal }, 'direct', deps);
+      expect(deps.resolveInferenceContract).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([
+      ['a real digest mismatch', {}, { digest: 'different' }],
+      ['missing registry evidence', {}, { registryDigest: null }],
+      ['unknown identity source', {}, { identitySource: null }],
+      ['routed request', { laneName: 'automated' }, {}, 'generate'],
+      ['no identity request', { includeArtifactIdentity: false }, {}],
+      ['candidate', { callerDetail: 'benchmark' }, {}],
+      ['validation', { callerDetail: 'benchmark-judge-validation' }, {}],
+      ['unknown reference caller', { callerDetail: 'benchmark-ref-other' }, {}],
+      ['profiler', { callerDetail: 'profiler' }, {}]
+    ])('does not retry %s', async (_name, overrides, artifact, policy = 'direct') => {
+      const deps = judgeDeps();
+      deps.resolveInferenceContract.mockResolvedValue({ artifact: { ...missing, ...artifact }, contextBudget: {} });
+      await prepareInferenceRuntime({ ...request, ...overrides }, policy, deps);
+      expect(deps.resolveInferenceContract).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  test.each(['benchmark', 'profiler', 'benchmark-judge-validation'])(
+    'direct %s keeps its pinned thread count without judge overrides', async callerDetail => {
+      const deps = { ...makeDeps(), pinNumThread: async () => 4, pinRunnerOptions: jest.fn() };
+      const result = await prepareInferenceRuntime({
+        model: 'example', claimed: true, callerDetail, options: { num_ctx: 8192 }
+      }, 'direct', deps);
+      expect(result.options).toEqual({ num_ctx: 8192, num_thread: 4 });
+      expect(result.keepAlive).toBeUndefined();
+      expect(deps.pinRunnerOptions).not.toHaveBeenCalled();
+    }
+  );
+
   test('claimed direct evaluation runs at the CPU threads of the pin and keeps every other option exact', async () => {
     const deps = { ...makeDeps(), pinNumThread: jest.fn(async () => 4) };
     const options = { num_ctx: 2048, num_predict: 13, temperature: 0 };

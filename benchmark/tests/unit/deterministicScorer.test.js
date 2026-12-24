@@ -149,6 +149,38 @@ describe('Deterministic Scorer', () => {
     });
 
     describe('numericEval', () => {
+        test.each([
+            ['P = 800. The growth factor is 1.14.\n\n912.45', 912.45],
+            ['The total is $80 - 28 = 52.\r\n\r\n  **52**  \r\n', 52],
+            ['The result is 4 - 7.\n-3', -3],
+            ['Subtotal = 4.\n0', 0],
+            ['x = 2 + 3.\n1,050.25', 1050.25],
+            ['Count = 2.\n1/4', 0.25],
+            ['Total = 100.\n25%', 0.25],
+            ['The final answer is 42.\nCheck:\n99', 42],
+            ['\\boxed{42}\n99', 42],
+            ['x = 42.\n99 days elapsed.', 42],
+            ['x = 42.\n1. 99', 42],
+            ['x = 42.\n99,12', 42],
+            ['x = 42.\n42\n42', 42]
+        ])('selects the stated result independently of the key in %s', (response, selected) => {
+            expect(numericEval(response, selected).extracted.response).toBe(selected);
+            expect(numericEval(response, 123).extracted.response).toBe(selected);
+        });
+
+        it('fails a wrong final line even when the working contains the key', () => {
+            const result = numericEval('x = 42\n\n43', '42. Check:\n43');
+            expect(result.matched).toBe(false);
+            expect(result.extracted).toMatchObject({ response: 43, expected: 42 });
+        });
+
+        test.each([
+            '42\n43', '42 or\n43', 'The answer is not:\n43', 'The result is at most\n43',
+            'These answers are wrong:\n43', '42 -\n43'
+        ])('does not promote a rejected or ambiguous final line in %s', response => {
+            expect(numericEval(response, 43).matched).toBe(false);
+        });
+
         it('preserves a leading numeric reference before its derivation', () => {
             const result = numericEval('5050', '5050. Pair terms from the ends: (1+100) + (2+99) + ... + (50+51) = 50 pairs each summing to 101, so sum = 50 * 101 = 5050.');
             expect(result.matched).toBe(true);

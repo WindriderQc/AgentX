@@ -260,11 +260,12 @@
 
 .tb-columns {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: 0.65rem;
 }
 
 .tb-host {
+  min-width: 0;
   background: var(--r-bg-inner);
   border: 1px solid var(--r-border);
   border-radius: 10px;
@@ -312,7 +313,7 @@
 .tb-host-tone-1 .tb-host-ring { border-color: rgba(239, 83, 80, 0.35); color: var(--r-error); background: rgba(239, 83, 80, 0.08); }
 .tb-host-tone-2 .tb-host-ring { border-color: rgba(167, 139, 250, 0.35); color: var(--r-judge); background: rgba(167, 139, 250, 0.08); }
 
-.tb-host-ident { min-width: 0; }
+.tb-host-ident { min-width: 0; overflow-wrap: anywhere; }
 .tb-host-name  { font-size: 0.92rem; font-weight: 700; color: var(--r-text); }
 .tb-host-url   { font-size: 0.7rem;  color: var(--r-text-dim); font-family: monospace; }
 
@@ -353,7 +354,7 @@
 
 .tb-cand {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
     "top    action"
     "meta   action";
@@ -380,7 +381,8 @@
   grid-area: top;
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.4rem;
   min-width: 0;
 }
 
@@ -388,16 +390,15 @@
   font-size: 0.86rem;
   font-weight: 700;
   color: var(--r-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
+  overflow-wrap: anywhere;
+  flex: 1 0 100%;
   min-width: 0;
 }
 
 .tb-cand-meta {
   grid-area: meta;
   display: flex;
+  flex-wrap: wrap;
   gap: 0.25rem;
   font-size: 0.72rem;
   color: var(--r-text-dim);
@@ -450,8 +451,21 @@
   font-weight: 700;
   padding: 0.1rem 0.35rem;
   border-radius: 4px;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
+
+.tb-pin { color: var(--r-active); background: rgba(79, 195, 247, 0.10); }
+
+.tb-more > summary {
+  padding: 0.45rem;
+  cursor: pointer;
+  color: var(--r-active);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.tb-more > summary:focus-visible { outline: 2px solid var(--r-active); }
 
 .tb-cal-ok   { color: var(--r-good);    background: rgba(102, 187, 106, 0.10); }
 .tb-cal-warn { color: var(--r-anomaly); background: rgba(255, 167, 38, 0.10); }

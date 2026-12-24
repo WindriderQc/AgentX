@@ -45,6 +45,13 @@ class VerificationCommandTest(unittest.TestCase):
             with self.subTest(profile=profile, targets=targets), self.assertRaises(verification.VerificationError):
                 verification.focused_command(self.root, profile, targets)
 
+    def test_missing_target_error_names_the_relative_path(self):
+        with self.assertRaises(verification.VerificationError) as ctx:
+            verification.focused_command(self.root, 'agentx-core-runner-tests/v1',
+                                         ['core/tests/unit/missing.test.js'])
+        self.assertIn('core/tests/unit/missing.test.js', str(ctx.exception))
+        self.assertIn('does not exist', str(ctx.exception))
+
     def test_plan_preflight_accepts_a_profile_compatible_test_created_by_its_step(self):
         target = 'core/tests/unit/new.test.js'
         command = verification.focused_command(self.root, 'agentx-core-runner-tests/v1', [target],

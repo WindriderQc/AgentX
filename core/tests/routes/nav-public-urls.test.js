@@ -37,6 +37,7 @@ describe('shared navigation public URL contract', () => {
     expect(hrefFor(html, 'Chat')).toBe('/playground');
     expect(hrefFor(html, 'Nerve Center')).toBe('/nerve-center');
     expect(hrefFor(html, 'Agent Ops')).toBe('/agent-ops');
+    expect(hrefFor(html, 'Station')).toBe('/station');
     expect(hrefFor(html, 'Compare models')).toBe('https://core.example/benchmark/');
     expect(hrefFor(html, 'Knowledge overview')).toBe('https://core.example/rag/');
     expect(new URL(hrefFor(html, 'Nerve Center'), 'https://192.0.2.99').href)
@@ -280,6 +281,7 @@ describe('shared navigation public URL contract', () => {
     expect(hrefFor(html, 'Leaderboard')).toBe('https://core.example/benchmark/leaderboard');
     expect(html).toContain('https://core.example/rag/documents');
     expect(html).not.toContain('host-home-link');
+    expect(hrefFor(html, 'Entrer dans la station')).toBe('/station');
   });
 
   test.each(['/', '/portal/', '/ecosystem', '/ECOSYSTEM/', '/ecosystem?from=portal#top', '/old/../portal'])(

@@ -288,9 +288,10 @@
         ? `<strong>${escapeHtml(run.message || formatStatus(run.phase))}</strong>${controller?.reconcileError ? `<p class="pipeline-error" role="alert">${escapeHtml(controller.reconcileError)}</p>` : ''}${window.PipelineEvidenceReferences?.launchMarkup(run) || ''}${run.task ? `<span>Task ${escapeHtml(run.task.pipelineId)}: ${escapeHtml(formatStatus(run.task.status))} · ${escapeHtml(run.task.automationAttemptCount || 0)} recorded attempt(s).</span>` : ''}${run.pipelineId ? `<button type="button" class="pipeline-btn compact" data-pipeline-task="${escapeHtml(run.pipelineId)}">Open task dossier</button>` : ''}`
         : pending ? `<strong>Checking request for task ${escapeHtml(pending.pipelineId)}. Acknowledgement does not prove that the task has been claimed.</strong>` : '';
     }
+    const changedHarness = controller?.changedHarness?.();
     const retry = $('pipelineTeamLaunchRetry');
     if (retry) {
-      retry.hidden = !pending || !(run?.phase === 'not_received' || run?.canRetry === true);
+      retry.hidden = !pending || changedHarness || !(run?.phase === 'not_received' || run?.canRetry === true);
       retry.disabled = !controller?.canRetry();
     }
     let reconcile = $('pipelineTeamLaunchReconcile');
@@ -305,11 +306,14 @@
     if (!cancel && retry) {
       cancel = document.createElement('button');
       cancel.id = 'pipelineTeamLaunchCancel'; cancel.type = 'button'; cancel.className = 'pipeline-btn compact';
-      cancel.textContent = 'Cancel capacity wait';
       cancel.addEventListener('click', () => state.launchController?.cancel());
       retry.after(cancel);
     }
-    if (cancel) { cancel.hidden = run?.phase !== 'waiting'; cancel.disabled = !controller?.canCancel(); }
+    if (cancel) {
+      cancel.hidden = !changedHarness && run?.phase !== 'waiting';
+      cancel.textContent = changedHarness ? 'Worker engine changed · cancel original request' : 'Cancel capacity wait';
+      cancel.disabled = !controller?.canCancel();
+    }
     const reasons = $('pipelineTeamEligibilityReasons');
     if (reasons) reasons.innerHTML = !control || controller?.error
       ? '<p>Admission conditions are unavailable. Refresh execution to check again.</p>'

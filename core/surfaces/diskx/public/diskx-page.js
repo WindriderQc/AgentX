@@ -10,6 +10,7 @@
   let scene = null;
   const content = (state, detail = {}) => {
     window.AgentXPresentedContent = { contract: 'agentx.presentation/v1', state, ...detail };
+    window.dispatchEvent?.(new Event('agentx-screen-read'));
   };
   content('loading');
   const say = (text, error = false) => { status.textContent = text; status.classList.toggle('error', error); status.hidden = false; };

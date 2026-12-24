@@ -34,6 +34,13 @@ choose Receipts, Newsletters, FYI or Review; Urgent, Needs Reply and Waiting
 need the model and an email-action card. When Core is unreachable, every
 message goes to the model. Rules only look at the sender and subject.
 
+Oldest-first triage searches from the saved month through the end of the
+current UTC month. On an empty result it rechecks earlier mail without an
+`after:` filter. Nonpositive Unix timestamps can hide valid matches. Both
+searches retain the mailbox exclusions and upper time bound. When updating
+an existing installation, expect previously missed mail to become eligible
+for the normal classification and labelling rules.
+
 A message the model classifies must be read to its last page: `backlog_next`
 returns 20,000-character pages, and `continue {id, sourceHash, offset}` reads the
 next page. Direct `read(kind=message)` uses the same sequential reading guard.
@@ -97,6 +104,11 @@ background triage.
 
 The triage digest searches and records the exact message identity in Core; an
 existing digest for another member or only the thread cannot hide the message.
+The pinned message's Gmail `internalDate` in milliseconds sets the journal
+timestamp across pages and delivery retries. If unavailable, triage uses the
+message's Date header with a time zone, then an explicit zoned `occurredAt`.
+A calendar day alone cannot establish the time. If all three sources are
+missing, triage stops before changing labels.
 Journal retention and failed delivery remain explicit in the returned/audited
 receipt. Historical preservation uses the archive and source-assertion review;
 it does not extend the short journal's retention. Deploy the Core message filter
@@ -128,9 +140,11 @@ catch-up cadence while deliveries wait. An interrupted prepared intent first
 rechecks its exact message labels. Core's journal identity reconciles a lost
 acknowledgement without creating duplicate digests. The desk reports pending
 deliveries separately from classified mail. No extra scheduler is installed.
-Delivery uses Core's atomic `preserveExisting` insertion, so a fuller digest
-recorded after the lookup also survives a delayed triage delivery. Install this
-Core contract before loading the updated adapter.
+Delivery uses Core's atomic `preserveExisting` write, so a fuller live digest
+recorded after the lookup survives a delayed triage delivery. A retry within
+retention can replace an expired digest awaiting TTL cleanup. If Core reports
+an existing digest after a lookup missed it, the outbox requires a second
+successful lookup of that exact message before releasing the delivery.
 
 Gmail hooks record the trusted native session origin and hashed session/run/call
 references in the existing private audit log, without input or output content.

@@ -200,3 +200,37 @@ test('the fallback keeps decimals, sign and the requested wind measurement in th
   assert.equal(wind(normal), normal);
   assert.match(projectionFor({ temperatureC: 0, condition: 'Pluie', windKmh: 0 }, 'fr')(''), /0 degré Celsius\. Pluie\. Le vent souffle à 0 kilomètre à l’heure/);
 });
+
+test('a combined weather reply keeps the local observation time across speech repairs and busy fallback', () => {
+  const { projectionFor, busyReply } = require('../family-weather-speech');
+  const now = new Date('2026-02-04T03:15:00Z');
+  const { coveredWeather } = familyWeatherReading({
+    temperatureC: -2, condition: 'Nuageux', observedAt: '2026-02-04T02:07:00Z', fetchedAt: now.toISOString()
+  }, { now, timeZone: 'America/New_York', currentQuestion: 'quel temps fait il', includeTime: true });
+  const project = projectionFor({ ...coveredWeather, prepared: true }, 'fr');
+  const expected = 'Il fait moins 2 degrés Celsius. Nuageux. Le relevé date de 21 h 07.';
+  for (const missing of ['Il fait moins 2 degrés.', 'Le relevé date de 21 h 07.', 'Il fait moins 2 degrés à 22 h 15.']) {
+    assert.equal(project(missing), expected);
+  }
+  const answer = 'À 21:07, il faisait moins deux degrés avec un ciel couvert.';
+  assert.equal(project(answer), answer);
+  assert.equal(busyReply({ observation: coveredWeather }, null, 'fr'), expected);
+});
+
+test('prepared weather repairs refusals and contradictory measurements without replacing the principal’s own answer', () => {
+  const { projectionFor } = require('../family-weather-speech');
+  const reading = { temperatureC: 14, condition: 'Nuageux', prepared: true };
+  const french = projectionFor(reading, 'fr');
+  const english = projectionFor(reading, 'en');
+  for (const text of ['Le ciel est couvert. Pense à ta veste !', 'Il fait quatorze degrés, bonne sortie !']) {
+    assert.equal(french(text), text);
+  }
+  for (const text of ['', 'Je ne peux pas accéder à la météo.', 'Je n’ai pas le relevé.', 'La météo est indisponible.',
+    'Il fait moins quatorze degrés.', 'Je vois 99 °C sur l’écran.']) {
+    assert.equal(french(text), 'Il fait 14 degrés Celsius. Nuageux.');
+  }
+  assert.equal(english('Cloudy skies. Bring a jacket.'), 'Cloudy skies. Bring a jacket.');
+  for (const text of ['I can’t check that right now.', 'Weather is unavailable.', 'It is 14 degrees Fahrenheit.']) {
+    assert.match(english(text), /^It is 14 degrees Celsius\./);
+  }
+});

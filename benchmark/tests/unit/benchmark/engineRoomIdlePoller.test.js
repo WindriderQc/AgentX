@@ -480,6 +480,23 @@ function setupTracking(stubs = {}) {
 describe('benchmark-v2 persistent tracking', () => {
     afterEach(() => jest.useRealTimers());
 
+    test('confirms a stop on another caller’s batch and displays the recorded origin', async () => {
+        const page = setupTracking();
+        page.context.window.confirm = jest.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+        page.engineRoom._enterLive({ _id: 'batch-b', status: 'running', control_caller: 'runner-a' });
+        expect(await page.engineRoom._handleStop()).toBe(false);
+        expect(page.context.stopBatch).not.toHaveBeenCalled();
+        expect(page.context.window.confirm).toHaveBeenCalledWith(expect.stringContaining('runner-a'));
+        page.context.stopBatch.mockResolvedValue({ status: 'success', data: {
+            status: 'stopped', stop_request: { caller: 'benchmark-ui', reason: 'ui_stop' },
+            judge_total: 2, judge_completed: 1
+        } });
+        expect(await page.engineRoom._handleStop()).toBe(true);
+        expect(page.context.stopBatch).toHaveBeenCalledWith('batch-b', 'runner-a');
+        expect(page.detail.textContent).toContain('Declared caller: benchmark-ui');
+        expect(page.detail.textContent).toContain('Awaiting grading: 1');
+    });
+
     test('enters tracking from the launch response and keeps an immediate startup failure visible', async () => {
         const page = setupTracking();
         page.context.startBatch.mockResolvedValue({ data: { batch_id: 'launched-batch', status: 'pending' } });

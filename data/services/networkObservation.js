@@ -60,13 +60,18 @@ function classifyDevice(device, { now = Date.now(), rules = observationRules() }
   const lastSeenAt = lastSeenMs ? new Date(lastSeenMs).toISOString() : null;
   const ageMs = lastSeenMs ? Math.max(0, nowMs - lastSeenMs) : null;
   const reportedOnline = device?.status === 'online' || device?.online === true;
+  // A collector which has missed the device cannot confirm an alert.
+  const witnesses = (device.sightings || []).filter(s => !s.misses && s.ip === device.ip &&
+    nowMs - toTime(s.lastSeen) <= rules.onlineTtlMs && s.confirmations > 0);
   let state;
   if (ageMs === null) state = OBSERVATION_STATES.NEVER_CONFIRMED;
-  else if (reportedOnline && ageMs <= rules.onlineTtlMs) state = OBSERVATION_STATES.ONLINE;
+  else if (reportedOnline && !device.identityConflict && ageMs <= rules.onlineTtlMs) state = OBSERVATION_STATES.ONLINE;
   else if (ageMs <= rules.recentTtlMs) state = OBSERVATION_STATES.RECENT;
   else state = OBSERVATION_STATES.HISTORICAL;
+  const confirmed = state === 'online' && !device.identityConflict &&
+    (!device.sightings || witnesses.length >= 2 || witnesses.some(s => s.confirmations >= 2));
   return {
-    state,
+    state, confirmed,
     lastSeenAt,
     ageMs,
     reportedStatus: device?.status || null,

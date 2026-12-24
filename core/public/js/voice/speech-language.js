@@ -33,6 +33,7 @@
   // child's "quel bruit fait la vache?" as 0-0, which fell through to English
   // and spoke French text in an English voice.
   const FRENCH_WORDS = new Set([
+    'consulte', 'consulter', 'demande', 'demander',
     'alors', 'aide', 'au', 'aux', 'avec', 'bonjour', 'ce', 'ceci', 'cet', 'cette',
     'comment', 'dans', 'des', 'dit', 'du', 'elle', 'elles', 'est', 'et', 'faire',
     'fais', 'fait', 'font', 'français', 'ils', 'je', 'la', 'le', 'les', 'lui',
@@ -111,6 +112,9 @@
   // reply, translate technical identifiers, or remove ordinary words (e.g. chouette).
   function speechText(text, { readAloud = false } = {}) {
     const source = withoutMediaReferences(text);
+    // A lone signed value is also valid Markdown. Keep its sign, while
+    // retaining normal list cleanup for prose and multi-line bullet lists.
+    if (loneNegative.test(source)) return source.replace(/^-[ \t]+/, '-');
     return (readAloud ? source.replace(/^[ \t]*(?:```|~~~)[^\n]*$/gm, '') : source.replace(/(```|~~~)[\s\S]*?(?:\1|$)/g, ''))
       .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
       .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
@@ -140,6 +144,57 @@
       .trim();
   }
 
+  // Only the final audio projection expands these case-sensitive symbols.
+  // Each (s) marks a word that agrees with the absolute value in French.
+  const frenchUnits = {
+    '%': 'pour cent', '°': 'degré(s)', '°C': 'degré(s) Celsius', '°F': 'degré(s) Fahrenheit',
+    '℃': 'degré(s) Celsius', '℉': 'degré(s) Fahrenheit',
+    'km/h': 'kilomètre(s) par heure', 'm/s': 'mètre(s) par seconde', 'mm/h': 'millimètre(s) par heure',
+    km: 'kilomètre(s)', m: 'mètre(s)', cm: 'centimètre(s)', mm: 'millimètre(s)',
+    'm²': 'mètre(s) carré(s)', 'km²': 'kilomètre(s) carré(s)', 'm³': 'mètre(s) cube(s)',
+    kg: 'kilogramme(s)', g: 'gramme(s)', mg: 'milligramme(s)', 'µg': 'microgramme(s)',
+    L: 'litre(s)', l: 'litre(s)', mL: 'millilitre(s)', ml: 'millilitre(s)', cL: 'centilitre(s)', cl: 'centilitre(s)',
+    h: 'heure(s)', min: 'minute(s)', s: 'seconde(s)', ms: 'milliseconde(s)',
+    W: 'watt(s)', kW: 'kilowatt(s)', Wh: 'wattheure(s)', kWh: 'kilowattheure(s)',
+    V: 'volt(s)', A: 'ampère(s)', mA: 'milliampère(s)', Hz: 'hertz', kHz: 'kilohertz',
+    Pa: 'pascal(s)', hPa: 'hectopascal(s)', kPa: 'kilopascal(s)'
+  };
+  const unitSpace = /[ \t\u00a0\u202f]*/.source;
+  const symbols = Object.keys(frenchUnits).sort((a, b) => b.length - a.length).join('|');
+  // Bound both ends so a component of a date, version, IP, range or an
+  // unsupported compound unit cannot become a separate measurement.
+  const measurement = new RegExp(
+    /(?<![\p{L}\p{N}_@/#\\.+−-])(?<!\d[,:])/.source +
+    '(?:([+−-])' + unitSpace + ')?' +
+    /(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,](\d+))?/.source +
+    '(?:' + unitSpace + '(°' + unitSpace + '[CcFf]|' + symbols + '))?' +
+    /(?![\p{L}\p{N}_@/\\+−'’-]|[,:]\d|\.[\p{L}\p{N}])/.source, 'gu'
+  );
+  const loneNegative = new RegExp('^(?=-[ \\t]+[0-9])' + measurement.source + '[.!?]?$', 'u');
+
+  function frenchSynthesisText(text) {
+    const timed = frenchClockText(text);
+    const number = spokenTime?.frenchNumber;
+    if (!number) return timed;
+    return timed.replace(measurement, (raw, sign, integer, fraction, symbol, offset) => {
+      if (!sign && !fraction && !symbol) return raw;
+      const before = timed.slice(Math.max(0, offset - 24), offset);
+      if (/\b(?:version|code|identifiant|référence|ip)[ :]*$/iu.test(before)) return raw;
+      if (symbol?.startsWith('°')) symbol = symbol.replace(/\s/g, '').toUpperCase();
+      const digits = integer.replace(/\s/g, '');
+      if (digits.length > 6 || /^0\d/.test(digits)) return raw;
+      const value = Number(digits);
+      let whole = number(value);
+      if (['h', 'min', 's', 'ms'].includes(symbol)) whole = whole.replace(/\bun$/, 'une');
+      let prefix = sign ? (sign === '+' ? 'plus ' : 'moins ') : '';
+      if (prefix && before.toLowerCase().endsWith(prefix)) prefix = '';
+      // Never round or trim a trailing zero through a floating-point conversion.
+      const decimals = fraction ? ' virgule ' + Array.from(fraction, digit => number(Number(digit))).join(' ') : '';
+      const unit = symbol ? ' ' + frenchUnits[symbol].replaceAll('(s)', value < 2 ? '' : 's') : '';
+      return prefix + whole + decimals + unit;
+    });
+  }
+
   function transcriptionLanguage(value) {
     return explicitSpeechLanguage(value) || 'fr-en';
   }
@@ -152,6 +207,16 @@
     return text.replace(/([.!?\n])(?:[ \t]*[»”"])+(?=\s|$|[.!?,;:])/g, '$1').trim();
   }
 
+  // A unit may still be in the next streaming delta. Keep the preceding
+  // numeric word with it whenever there is an earlier space to split at.
+  const trailingValue = new RegExp(' (?:[+−-]|' + measurement.source + ')$', 'u');
+  function speechWordBoundary(text, limit = text.length) {
+    const space = text.lastIndexOf(' ', limit);
+    if (space <= 0) return space;
+    const tail = trailingValue.exec(text.slice(0, space).trimEnd());
+    return tail?.index > 0 ? tail.index : space;
+  }
+
   // Lossless transport segmentation. This chooses request boundaries, never a summary.
   function splitSpeechText(value, maxLength = 4000) {
     if (!Number.isInteger(maxLength) || maxLength < 2) throw new TypeError('Invalid speech segment size');
@@ -161,7 +226,7 @@
       let end = Math.min(start + maxLength, text.length);
       if (end < text.length) {
         const candidate = text.slice(start, end);
-        const boundary = candidate.lastIndexOf(' ');
+        const boundary = speechWordBoundary(candidate);
         if (boundary >= maxLength / 2) end = start + boundary + 1;
         // A UTF-16 surrogate pair belongs to the same request.
         if (/[\uD800-\uDBFF]/.test(text[end - 1]) && /[\uDC00-\uDFFF]/.test(text[end])) end--;
@@ -176,16 +241,18 @@
     if (!expected) return null;
     const matches = Array.from(voices || []).filter(voice => normalizeSpeechLanguage(voice.lang) === expected);
     // A network voice can match the region even when the service is unreachable.
-    // Prefer installed voices in the requested language, then rank by locale.
+    // Prefer a named higher-quality local voice over a basic synthesizer,
+    // even if only the latter advertises the exact regional locale.
     const local = matches.filter(voice => voice.localService === true);
-    const candidates = local.length || localOnly ? local : matches;
+    const enhanced = local.filter(voice => /\b(?:natural|neural|enhanced|premium|piper)\b/i.test(voice.name));
+    const candidates = enhanced.length ? enhanced : local.length || localOnly ? local : matches;
     const locale = String(profile.locale || '').toLowerCase().replace('_', '-');
     return candidates.find(voice => String(voice.lang || '').toLowerCase().replace('_', '-') === locale)
       || candidates[0] || null;
   }
 
   return Object.freeze({
-    frenchDateTimeText, frenchClockText,
+    frenchDateTimeText, frenchClockText, frenchSynthesisText,
     DEFAULT_LANGUAGE, PROFILES,
     detectSpeechLanguage,
     normalizeSpeechLanguage,
@@ -195,6 +262,7 @@
     turnSpeechLanguage,
     speechText,
     synthesisText,
+    speechWordBoundary,
     splitSpeechText,
     withoutMediaReferences,
     transcriptionLanguage,

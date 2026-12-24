@@ -184,6 +184,7 @@ test('manifest owns the complete AIOps bridge surface and registers every route 
   assert.deepEqual(mounts, [
     ['/mcp', '/api/mcp'],
     '/api/openclaw-ollama',
+    '/api/llm/benchmark/native',
     '/api/llm',
     '/api/openclaw',
     '/api/dsh',

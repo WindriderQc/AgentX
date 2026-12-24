@@ -6,7 +6,7 @@ const { loadRepoTasks } = require('../../../src/services/qualification/repoTaskF
 const args = { core: 'http://core:3080', host: 'http://ollama:11434', claimId: 'repo-test', modelTimeoutMs: 1000, gradeTimeoutMs: 1000 };
 function setup() {
   const events = [], signal = new AbortController().signal;
-  const workload = { signal, assertActive: jest.fn(), complete: jest.fn(async () => events.push('complete')),
+  const workload = { signal, assertActive: jest.fn(), complete: jest.fn(async () => { events.push('complete'); return { released: true }; }),
     retainForRecovery: jest.fn(async () => events.push('retain')) };
   const deps = { configuredCoreOrigin: () => args.core, connectDB: jest.fn(async () => events.push('connect')),
     disconnectDB: jest.fn(async () => events.push('disconnect')),

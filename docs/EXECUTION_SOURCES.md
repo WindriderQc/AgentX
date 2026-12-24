@@ -28,6 +28,74 @@ flowchart LR
   Native -->|execution receipt| Core
 ```
 
+## Conversation destinations across consumers
+
+| Destination | Requested identity and owner | Evidence returned |
+| --- | --- | --- |
+| AgentX-routed model | Existing routing mode and optional task lane. Core selects the eligible host and model. | The routing receipt identifies the served host and model when observed, including a fallback. |
+| Explicit model on a host | Existing host inventory identity and model identifier. The consumer checks the catalogue and the runtime enforces admission. | The execution receipt records the actual target and measurements available for that call. |
+| External agent profile | Existing execution descriptor with source, agent mode and native agent ID. The instance supplies allowed profiles. | The requested agent and native run identify the turn. Provider, served model, usage and tools come from native evidence when available. |
+
+These are destination choices, independent of the avatar, voice and optional
+surface persona. The source catalogue, host inventory and routing policy remain
+authoritative for their own entries. AgentX-Home supplies private profile IDs,
+credentials, allowed surfaces and connection configuration. A model subscription
+or agent label alone cannot establish which model answered. An unobserved model
+or cost stays unknown.
+
+Playground is the reference consumer. Other AgentX surfaces can offer a subset.
+Profiler and Benchmark hardware workflows share explicit host/model identities
+and qualified measurements. A native model-only SDK benchmark requires its own
+isolation evidence. A profile with memory, tools and fallback belongs to an
+agent conversation and cannot establish that hardware measurement.
+
+### Hermes surface boundary
+
+The existing Hermes Runs transport owns native submission, idempotency, event
+filtering, status, stop and durable reconciliation. Household retains its
+personal-space access checks, private-source policy and existing session key.
+The server-side trusted-extension capability `hermesProfiles.createSource`
+accepts an instance-supplied catalogue and authorization callback. It journals
+runs and archives receipts through the existing surface conversation store.
+Each enabled profile names a separately configured native endpoint.
+`list(actor)` returns authorized display names and execution descriptors only.
+
+The hosting surface must resolve the actor from its trusted access boundary.
+The source binds a new canonical conversation to the surface, owner, endpoint
+and native profile at creation. Journal reads, conditional writes and
+idempotent archival must use that binding. The native session key also binds the
+endpoint. Switching profile requires another conversation. A native turn sends
+the current typed or dictated text and reads the native terminal receipt. It
+leaves instructions, native history and model selection to Hermes.
+
+A trusted instance extension calls
+`runtimeServices.hermesProfiles.installPlayground({ app, profiles, resolveOwner, authorize })`
+while registering with Core. Supply only explicitly approved Runs endpoints.
+`resolveOwner(req)` verifies the incoming browser session against the instance's
+identity authority and returns `{ ownerId, role: 'owner', verified: true }`.
+The resolver must validate credentials on every request. A browser-provided
+name, a LAN address and a runtime service credential cannot establish ownership.
+`authorize(actor, execution, surface)` checks each profile for this owner.
+Family-pinned devices and the shared default identity are refused.
+
+The Playground requests `GET /api/playground/hermes/profiles` on its own origin.
+Without an installed extension it receives an empty list. An admitted user can
+start a native thread, continue it through the ordinary composer or its voice
+button, and reopen it from History. Each operation rechecks the owner and the
+bound profile. Only the current text is sent. Private conversations live in
+their own canonical surface namespace. The browser keeps pending turns in the
+current view and sends the same turn ID on retry. Runtime endpoints, secrets
+and private profile definitions belong to the instance.
+
+### Contract checks
+
+| Boundary | Executable coverage |
+| --- | --- |
+| Routed and explicitly selected models | Core's `tests/unit/routeDecision.test.js` checks requested, selected and actual model/host identities, including fallback. |
+| External agents and model-only workloads | The broker's `test/execution-sources.test.js` checks native source isolation and unknown model/cost. Its `test/openclaw-executor.test.js` exercises the hardware/model isolation boundary. |
+| Native profiles across consumers | Core's `tests/integration/hermesProfileSource.test.js` runs two synthetic profiles against loopback Runs and the canonical store. It checks owner, endpoint and profile binding, restart, duplicate turns and unknown or observed model. |
+| Household surface policy | The Household `hermes-transport`, `native-explicit-input` and `protected-native-sources` tests exercise the existing personal-access and source-transfer rules against the extracted transport. |
+
 ## Selection and ownership
 
 `execution: { source: "openclaw", mode: "model", model: "provider/model" }`
@@ -143,14 +211,35 @@ dependency change or provider credential map in AgentX.
 | `azure-openai-responses` (pinned client code, model-configured route) | output limit, temperature, thinking settings where natively applied | seed, topP, JSON, numeric reasoning budget, unsupported thinking off, environment route overrides |
 | `mistral-conversations` (pinned client code, non-reasoning model) | output limit and temperature through native Chat streaming | seed, topP, JSON, reasoning models and requests |
 
-A target without JSON and seed cannot be a judge. `openai-chatgpt-responses`
-(subscription) stays unavailable in model mode: its native payload carries no
-output limit, so the requested bound cannot be applied. Other Google APIs remain
+A target without JSON and seed cannot be a judge. The general gateway excludes
+`openai-chatgpt-responses` because that transport cannot set an output
+limit in the request. The [subscription candidate](../integrations/benchmark-harness-broker/README.md#publish-an-isolated-subscription-candidate)
+uses a separate acceptance rule within the Benchmark broker. Other Google APIs remain
 unavailable in model mode. Google qualification uses a
 synthetic native provider configuration and intercepts the actual SDK network;
 it does not install a provider, enable instance targets or make a live call.
 Configured native agents on these APIs remain accessible. This is a runtime capability gate, with
 no AgentX provider client.
+
+The subscription adapter uses an isolated OpenClaw SDK and its own native
+account discovery. The selected agent supplies only its OAuth scope.
+Discovery must return the exact model and the same account before every
+question. A cached fallback catalogue, an API key or a changed account
+stops execution. No user session, agent instructions, tools or conversation
+are sent. The SDK handles provider authentication and transport. The child
+process checks the outgoing request and permits one streaming call without
+redirects, retries or provider substitution.
+
+The provider sets its generation ceiling. Benchmark checks the returned
+output usage, including reasoning, against the campaign's answer budget.
+An overrun consumes subscription quota and fails the cell.
+The receipt distinguishes this check (`verified-usage`) from configuring
+the limit before generation. It records the native ceiling and the verified
+`low` reasoning effort. Use the production sampling profile with reasoning
+enabled. No temperature, top-p, seed or numeric reasoning limit is sent.
+The reported marginal charge for included usage is zero. This says nothing
+about subscription price or remaining quota. Prior results without a matching
+receipt retain their previous reasoning classification.
 
 The SDK parameter wrapper is an internal generic OpenClaw function. The
 loader checks its named export and records its file fingerprint. Existing

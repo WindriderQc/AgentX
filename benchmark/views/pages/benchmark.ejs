@@ -110,4 +110,48 @@
       </div>
     </div>
   </details>
+
+  <details id="benchmark-collaboration" class="evaluation-cockpit">
+    <summary>
+      <span class="evaluation-action-icon" aria-hidden="true"><i class="fas fa-people-group"></i></span>
+      <span><strong>Measure collaboration</strong><small>Compare one solver, independent attempts, Council and a shared note board on the same tasks.</small></span>
+      <span class="evaluation-expert-badge">Experiment</span>
+    </summary>
+    <div class="evaluation-cockpit-surface collaboration-content">
+      <section aria-labelledby="collab-plan-title">
+        <h2 id="collab-plan-title">Plan a comparison</h2>
+        <p>All three teams start from the same blind drafts. Members revise once. For code, the first applicable revision passing the public test wins. Otherwise a chair answers. Independent members review their own draft, Council reads full peer drafts and the board shares short notes. Solo gets the same total output allowance in one call.</p>
+        <form id="collab-controls" class="collaboration-controls">
+          <label>Task set<select name="suite">
+            <option value="math">Exact arithmetic</option><option value="repo">Repository repairs</option>
+          </select></label>
+          <label>Team size<select name="seats"><option>2</option><option>3</option><option>4</option></select></label>
+          <label>Base tokens per team call<select name="tokens">
+            <option>256</option><option>512</option><option selected>1024</option><option>2048</option><option>4096</option>
+          </select></label>
+          <label>Repetitions<select name="repeats">
+            <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
+          </select></label>
+          <label>First seed<input name="seed" type="number" min="1" max="2147000000" value="101" required></label>
+          <button type="submit" class="r-nav-btn">Update plan</button>
+        </form>
+        <div id="collab-estimate" role="status"></div>
+        <details id="collab-check" hidden>
+          <summary>Check reference answers offline</summary>
+          <p>Run this from the AgentX checkout. It uses no model and creates no campaign. Repository tests require Linux, Git and Bubblewrap.</p>
+          <code id="collab-command"></code>
+        </details>
+        <p>Schedule approved live runs through the heavy-work queue. These experiments stay separate from model rankings.</p>
+      </section>
+      <section aria-labelledby="collab-history-title">
+        <h2 id="collab-history-title">Recent comparisons</h2>
+        <div class="collaboration-controls">
+          <label hidden>Experiment<select id="collab-runs"></select></label>
+          <button type="button" class="r-nav-btn" id="collab-refresh">Refresh history</button>
+        </div>
+        <p id="collab-status" role="status"></p>
+        <div id="collab-report"></div>
+      </section>
+    </div>
+  </details>
 </main>

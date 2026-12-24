@@ -92,3 +92,38 @@ primary recovery and measured CPU/RAM limits remain separate instance work.
 The image uses Kokoro voices. It does not clone a primary Pocket voice or provide
 Windows SAPI. Qualify the consumer's actual voice choices and degraded ladder,
 including a primary returning during a turn, before claiming continuity.
+
+### Socket-activated recognition only
+
+Use `python -B -m app.standby` from this directory as a single-worker
+systemd service with one inherited TCP listening socket. The socket unit
+keeps the listener open between invocations. Install
+`requirements-standby.txt` in an isolated environment. This profile has no
+CUDA or synthesis dependency. Set these variables in the instance service.
+
+| Setting | Value |
+| --- | --- |
+| `VOIX_STT_CLIENT_IP` | Exact IP address of the trusted Core caller as seen by the receiver |
+| `WHISPER_MODEL` | Preinstalled local recognition directory with model, configuration, tokenizer and vocabulary |
+| `WHISPER_CPU_THREADS` | CPU thread budget for the decoder |
+| `VOIX_STT_IDLE_SECONDS` | Idle period from 10 through 3600 seconds, default 90 |
+
+Bind the socket to the private interface and restrict incoming traffic to
+Core. The listener checks the actual TCP peer, ignoring proxy headers.
+Only the two recognition POST paths are accepted. Both use the ordinary
+transcription handler with its bounded admission and cancellation. The
+controls path decodes the entire upload without a separate command grammar.
+Do not use the dedicated endpoint for a general speech backup or a health
+check. An HTTP probe would start an otherwise idle worker.
+
+The worker uses CPU int8, offline loading, no startup warmup and a single
+decode pass at zero temperature. The standby blocks repeated five-token
+sequences to bound loops on unclear audio. Check intentional repetition as part
+of voice qualification. The normal speech service retains its previous decoding
+settings. Validate recognition with representative short and ambiguous
+utterances before use. When the idle interval elapses with no connections
+or outstanding requests, the worker exits and the socket remains available.
+An inactive service next to a listening socket is the intended resting state.
+
+Set Core's `VOIX_STT_FALLBACK_URL` only after verifying the peer from Core.
+See [speech routing](../../../docs/AGENTS_AND_VOICE.md) for recovery probes.

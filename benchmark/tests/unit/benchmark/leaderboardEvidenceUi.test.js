@@ -219,9 +219,11 @@ describe('leaderboard evidence-honesty UI', () => {
         expect(source).not.toContain('leaderboard-evidence-notice');
         expect(source).not.toContain("id = 'trust-onboard-banner'");
         expect(source).not.toContain("id = 'hard-coverage-banner'");
-        // The filters sit in a flex body: a <details> is not a flex container itself.
+        // One explicit disclosure works at every width and restores focus on Escape.
         expect(source).toContain('<div class="r-filter-body">');
-        expect(source).toContain("narrow.addEventListener?.('change'");
+        expect(source).toContain('aria-controls="filter-bar" aria-expanded="false"');
+        expect(source).toContain("toggle.setAttribute('aria-expanded', String(_filtersOpen))");
+        expect(source).toContain("if (e.key === 'Escape')");
         expect(source).toContain("let _challengeScope = 'all';");
         expect(leaderboard).toBeGreaterThan(-1);
         expect(cohortDoor).toBeGreaterThan(leaderboard);

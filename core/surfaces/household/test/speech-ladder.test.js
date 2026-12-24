@@ -145,6 +145,27 @@ test('a private surface can allow only local device speech in the chosen languag
 });
 
 for (const [language, region] of [['fr', 'FR'], ['en', 'US']]) {
+  test('the ' + language + ' maintenance notice reaches synthesis intact and only once', async () => {
+    const { maintenanceMessages } = require('../../../src/services/conversations/familyHandoff');
+    const reply = { text: maintenanceMessages[language], language };
+    const requests = [];
+    let utterance;
+    const audio = { quiet() {}, close() {}, listen(callback) { utterance = callback; }, async play() {} };
+    const conversation = new Conversation({ naturalFamilySpeech: true, openAudio: async () => audio,
+      createSession: async () => ({ sessionId: 'synthetic', defaultLanguage: language }),
+      transcribe: async () => language === 'fr' ? 'What is the color of the lamp?' : 'De quelle couleur est la lampe ?',
+      message() {}, turn: async (_session, _text, _signal, delta, { onSayEnd }) => {
+        delta(reply.text, language);
+        onSayEnd();
+        return reply;
+      },
+      synthesize: async request => { requests.push(request); return new Response('audio'); } });
+    await conversation.start({ language: 'fr-en' });
+    await utterance(new Blob(['synthetic']));
+    assert.deepEqual(requests, [reply]);
+    conversation.stop();
+  });
+
   test('device speech prefers a local ' + language + ' voice even when the network voice has the exact locale', () => {
     const { pickBrowserVoice, PROFILES } = require('../../../public/js/voice/speech-language');
     const profile = PROFILES[language];
@@ -158,5 +179,18 @@ for (const [language, region] of [['fr', 'FR'], ['en', 'US']]) {
     assert.equal(pickBrowserVoice([other, remote], profile), remote);
     assert.equal(pickBrowserVoice([other, remote, unknown], profile, { localOnly: true }), null);
     assert.equal(pickBrowserVoice([other], profile), null);
+  });
+
+  test('device speech prefers installed enhanced ' + language + ' voices and keeps the basic fallback', () => {
+    const { pickBrowserVoice, PROFILES } = require('../../../public/js/voice/speech-language');
+    const profile = PROFILES[language];
+    const basic = { name: 'eSpeak NG', lang: profile.locale, localService: true };
+    const enhanced = { name: 'Example (Enhanced)', lang: language + '-' + region, localService: true };
+    const remote = { name: 'Example Natural', lang: profile.locale, localService: false };
+    const neural = { name: 'Piper Example', lang: profile.locale, localService: true };
+    assert.equal(pickBrowserVoice([basic, remote, enhanced], profile, { localOnly: true }), enhanced);
+    assert.equal(pickBrowserVoice([basic, remote, enhanced, neural], profile), neural);
+    assert.equal(pickBrowserVoice([basic, remote], profile), basic);
+    assert.equal(pickBrowserVoice([remote], profile, { localOnly: true }), null);
   });
 }

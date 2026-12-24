@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="fr-CA">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AutoResearch · Comparaison de recherche · Nestor</title>
+  <link rel="stylesheet" href="/assets/household/experiment-review.css?v=1">
+</head>
+<body data-layout="<%= layout %>">
+<main>
+  <header>
+    <div class="identity">
+      <% if (!embedded) { %><a href="/dad">← Nestor</a><span aria-hidden="true">/</span><% } %>
+      <strong>AutoResearch</strong><span>Contrôle synthétique · <%= report.total %> cas</span>
+    </div>
+    <nav aria-label="Présentation">
+      <% for (const tab of tabs) { %>
+        <a href="<%= tab.href %>" <% if (tab.id === layout) { %>aria-current="page"<% } %>><%= tab.label %></a>
+      <% } %>
+    </nav>
+  </header>
+  <% if (fallback) { %><p role="status">Disposition indisponible. Le tableau contient tous les résultats.</p><% } %>
+  <div class="lead">
+    <div>
+      <p class="kicker">Fusion des résultats de recherche</p>
+      <h1>Variante rejetée</h1>
+    </div>
+    <p>Le score moyen monte, mais <strong>la preuve critique du cas <%= report.criticalLosses.join(', ') %> sort du top 5</strong>.
+      La couverture passe de <%= report.baseline.hits5 %> à <%= report.candidate.hits5 %> cas sur <%= report.total %>.</p>
+  </div>
+  <% if (layout !== 'text') { %>
+    <div class="panels">
+    <% for (const panel of panels) { %>
+      <% if (panel === 'scores') { %>
+      <section class="scores">
+        <h2>Mesures</h2>
+        <% if (layout === 'table') { %>
+        <table aria-label="Mesures des deux réglages">
+          <thead><tr><th scope="col">Indicateur</th><th scope="col">Référence</th><th scope="col">Variante</th></tr></thead>
+          <tbody><% for (const m of metrics) { %>
+            <tr><th scope="row"><%= m.label %></th><td><%= m.before %></td><td><%= m.after %></td></tr>
+          <% } %></tbody>
+        </table>
+        <% } else { %>
+        <div class="legend"><span>Référence</span><span>Variante</span></div>
+        <% for (const m of metrics) { %>
+          <div class="metric">
+            <strong><%= m.label %></strong>
+            <div><meter aria-hidden="true" min="0" max="<%= m.max %>" value="<%= m.a %>"></meter><span class="sr">Référence</span><%= m.before %></div>
+            <div><meter aria-hidden="true" min="0" max="<%= m.max %>" value="<%= m.b %>"></meter><span class="sr">Variante</span><%= m.after %></div>
+          </div>
+        <% } %>
+        <% } %>
+        <p>Le MRR@5 récompense les preuves trouvées en tête. Le top 5 compte les cas où la preuve apparaît parmi les cinq premiers résultats.</p>
+      </section>
+      <% } else if (panel === 'cas') { %>
+      <section class="cas">
+        <h2>Rang de la preuve</h2>
+        <table aria-label="Rang par cas">
+          <thead><tr><th scope="col">Cas</th><th scope="col">Référence</th><th scope="col">Variante</th><th scope="col">Bilan</th></tr></thead>
+          <tbody>
+          <% for (const row of report.cases) { %>
+            <tr <% if (row.critical) { %>class="loss"<% } %>>
+              <th scope="row"><%= row.id %></th>
+              <% if (row.inPool) { %>
+                <td><%= row.baselineRank %></td><td><%= row.candidateRank || 'Hors top 5' %></td>
+                <td><%= row.critical ? 'Perte critique' : row.baselineRank === row.candidateRank ? 'Stable' : 'Gain' %></td>
+              <% } else { %>
+                <td colspan="2">Absente des deux listes</td><td>Non classée</td>
+              <% } %>
+            </tr>
+          <% } %>
+          </tbody>
+        </table>
+        <p>Pour le cas D, la preuve manque dès le départ. Aucun changement de classement ne peut la faire apparaître.</p>
+      </section>
+      <% } else if (panel === 'verdict') { %>
+      <section class="verdict">
+        <h2>Décision</h2>
+        <p class="decision">Garder la référence</p>
+        <dl>
+          <div><dt>Référence</dt><dd>k = <%= report.baseline.k %></dd></div>
+          <div><dt>Variante</dt><dd>k = <%= report.candidate.k %></dd></div>
+        </dl>
+        <p>Le gain du cas A ne compense pas la perte du cas B. Ces quatre exemples servent à vérifier la méthode.</p>
+        <strong>Aucun réglage actif ne change.</strong>
+      </section>
+      <% } %>
+    <% } %>
+    </div>
+  <% } else { %>
+    <pre><%= text %></pre>
+  <% } %>
+  <footer>
+    <details>
+      <summary>Vérifier les empreintes du contrôle</summary>
+      <dl>
+        <% for (const [label, key] of [['Entrées','inputSha256'],['Évaluateur','evaluatorSha256'],['Résultat','resultSha256']]) { %>
+          <div><dt><%= label %></dt><dd><code><%= report[key] %></code></dd></div>
+        <% } %>
+      </dl>
+    </details>
+    <span><%= report.protocol %> · Lecture seule</span>
+  </footer>
+</main>
+</body>
+</html>

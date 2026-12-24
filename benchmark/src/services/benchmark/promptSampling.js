@@ -3,7 +3,7 @@
  * Selection and sampling of benchmark prompts by depth and category
  */
 
-const { isQualificationPrompt } = require('../../../../shared/benchmarkQualification');
+const { isGeneralPrompt } = require('../../../../shared/benchmarkQualification');
 
 /**
  * Group an array by a key function
@@ -41,7 +41,7 @@ function randomPick(arr, n) {
  *   full   — all prompts
  */
 function samplePromptsByDepth(prompts, depthConfig) {
-    const byLevel = groupBy(prompts.filter(prompt => !isQualificationPrompt(prompt)), 'level');
+    const byLevel = groupBy(prompts.filter(isGeneralPrompt), 'level');
     const sampled = [];
 
     for (const [level, levelPrompts] of Object.entries(byLevel)) {

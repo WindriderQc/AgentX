@@ -1,0 +1,3 @@
+name: agentx-stream-delivery
+version: "1.0.0"
+description: "Stop a partially delivered AgentX API stream before Hermes requests a synthetic continuation."

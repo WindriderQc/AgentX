@@ -34,6 +34,34 @@ function cli(instance, args, cwd = os.tmpdir()) {
   });
 }
 
+test('estimates never revoke an active lease, and timeout leaves ownership unchanged', async t => {
+  const fixture = instance(t);
+  const holder = actions.acquireLead(fixture.file, 'busy', 'Work', new Date('2020-01-01'), ['gmail'], 1);
+  const before = fs.readFileSync(fixture.file, 'utf8');
+  const own = await cli(fixture, ['--dry-run', '--actor', 'busy']);
+  assert.equal(own.receipt.result.blockers[0].leaseId, holder.leaseId);
+  assert.equal(own.receipt.result.blockers[0].estimatedEnd, '2020-01-01T00:01:00.000Z');
+  const blocked = await cli(fixture, ['--actor', 'second', '--claim', 'Another', '--resources', 'gmail', '--queue-minutes', '0.001']);
+  assert.equal(blocked.code, 4);
+  assert.equal(blocked.receipt.details.blockers[0].leaseId, undefined);
+  assert.equal(fs.readFileSync(fixture.file, 'utf8'), before);
+  assert.equal(fs.readdirSync(fixture.env.AGENTX_ACTION_RECEIPTS_DIR).length, 1);
+});
+
+test('malformed, orphaned or duplicate grants fail closed and a typo never creates a new scope', async t => {
+  const fixture = instance(t);
+  const args = ['--actor', 'second', '--claim', 'Another', '--resources', 'hermes:beta'];
+  assert.equal((await cli(fixture, [...args.slice(0, -1), 'service:cor'])).code, 2);
+  actions.acquireLead(fixture.file, 'first', 'Work', new Date(), ['hermes:alpha']);
+  const before = fs.readFileSync(fixture.file, 'utf8');
+  for (const bad of [before.replace(/^resource_leases: .*$/m, 'resource_leases: ['),
+    before.replace(/^held_by: .*$/m, 'held_by: none'), before.replace(/^resource_leases: .*$/m, '$&\n$&')]) {
+    fs.writeFileSync(fixture.file, bad);
+    assert.equal((await cli(fixture, args)).code, 4);
+    assert.equal(fs.readFileSync(fixture.file, 'utf8'), bad);
+  }
+});
+
 test('claim persists across processes and release uses the configured instance path from any directory', async t => {
   const fixture = instance(t);
   const claimed = await cli(fixture, ['--actor', 'operator-one', '--claim', 'Synthetic maintenance']);

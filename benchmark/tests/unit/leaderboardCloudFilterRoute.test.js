@@ -44,10 +44,24 @@ describe('leaderboard cloud filter route', () => {
     expect(mockGetGeneralistLeaderboard.mock.calls[2][0]).toMatchObject({ series: 'all', includeUnavailableModels: false });
   });
 
+  test.each(['on', 'off', 'mixed', 'unknown'])('requests the %s reasoning ranking', async reasoningMode => {
+    await harness.request.get('/api/benchmark/generalist-leaderboard').query({ series: 'all', reasoningMode }).expect(200);
+    expect(mockGetGeneralistLeaderboard.mock.calls[0][0]).toMatchObject({
+      series: 'all', includeUnavailableModels: true, reasoningMode
+    });
+  });
+
   test('passes includeCloud=false to server-side ranking and statistics', async () => {
     await harness.request.get('/api/benchmark/generalist-leaderboard?includeCloud=false').expect(200);
     expect(mockGetGeneralistLeaderboard).toHaveBeenCalledWith(expect.objectContaining({ includeCloud: false }));
     await harness.request.get('/api/benchmark/dashboard?includeCloud=false').expect(200);
     expect(mockGetDashboard).toHaveBeenCalledWith(expect.objectContaining({ includeCloud: false }));
   });
+});
+
+test('only the explicit generation ledger request opts out of current grades', () => {
+  const { generalistLeaderboardOptions } = require('../../routes/benchmark/leaderboardOptions');
+  expect(generalistLeaderboardOptions({ evidence: 'generations' }).evidence).toBe('generations');
+  expect(generalistLeaderboardOptions({ evidence: 'other' })).not.toHaveProperty('evidence');
+  expect(generalistLeaderboardOptions({})).not.toHaveProperty('evidence');
 });

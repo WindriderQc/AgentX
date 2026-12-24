@@ -19,6 +19,31 @@ const ACTIONS = {
 };
 const QUALIFIED = new Set(['balances', 'transactions', 'monthly', 'yearly', 'insights', 'categories', 'coverage', 'goals', 'review']);
 
+// Keep the native plugin and an isolated MCP reader on the same question vocabulary.
+export function ledgerInputSchema() {
+  return {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: Object.keys(ACTIONS) },
+      ledger: { type: "string", enum: ["perso", "corp"] },
+      account: { type: "string", maxLength: 80 },
+      from: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+      to: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+      q: { type: "string", maxLength: 80 },
+      category: { type: "string", maxLength: 60 },
+      tag: { type: "string", maxLength: 60 },
+      excludeCategory: { type: "string", maxLength: 60 },
+      excludeTag: { type: "string", maxLength: 500 },
+      minCents: { type: "integer", minimum: 1 },
+      months: { type: "integer", minimum: 3, maximum: 60 },
+      limit: { type: "integer", minimum: 1, maximum: 200 },
+      status: { type: "string", enum: ["reconciled", "needs_review"] },
+    },
+    required: ["action"],
+    additionalProperties: false,
+  };
+}
+
 // Formats integer cents the Quebec way: 1 234,56 $ (narrow no-break space
 // avoided so Telegram renders a plain space).
 export function formatCents(cents) {
@@ -159,11 +184,14 @@ export function createCoreStatementDepositClient({ baseUrl, fetchImpl = fetch } 
 
 // Deterministic alerts from Core. `report` returns the pending ones and marks
 // them reported, so a delivery job never repeats a fact.
-export function createCoreAlertsClient({ baseUrl, fetchImpl = fetch } = {}) {
+export function createCoreAlertsClient({ baseUrl, fetchImpl = fetch, storedOnly = false } = {}) {
   if (!baseUrl) throw new Error('Configure the canonical AgentX URL for this OpenClaw instance');
   return async (input = {}) => {
     const report = input.report === true;
+    if (storedOnly && report) throw new Error('This reader cannot report alerts.');
     const url = new URL(report ? '/api/finance/alerts/report' : '/api/finance/alerts', baseUrl);
+    // The default GET refreshes and stores alerts. Only the all view reads the existing records.
+    if (storedOnly) url.searchParams.set('all', 'true');
     const response = await fetchImpl(url, { method: report ? 'POST' : 'GET', redirect: 'error',
       signal: AbortSignal.timeout(20000), headers: { 'content-type': 'application/json' }, ...(report && { body: '{}' }) });
     const body = await response.json().catch(() => null);

@@ -120,6 +120,18 @@ describe('role resolution through the cache', () => {
 });
 
 describe('refusal shapes for each unresolved reason', () => {
+  it('separates missing pins from a temporary lack of resident models, including the pooled principal', async () => {
+    const inactive = description({ state: 'none_active', lanesPins: [] });
+    const { instance } = resolver({ description: inactive });
+    const missing = await instance.resolve({ role: 'background' });
+    expect(missing).toMatchObject({ ok: false, reason: 'none_active', configuredModeAvailable: false });
+    expect(await instance.resolve({ role: 'conversation' })).not.toHaveProperty('configuredModeAvailable', false);
+    inactive.groups[0].modes[1].endpoints[0].pins[0].contextSize = null;
+    expect(await instance.resolve({ role: 'conversation' })).toMatchObject({
+      ok: false, reason: 'none_active', configuredModeAvailable: false
+    });
+  });
+
   const cases = [
     ['topology_not_declared', { raw: '' }, { role: 'conversation' }],
     ['topology_invalid', { raw: '{' }, { role: 'conversation' }],

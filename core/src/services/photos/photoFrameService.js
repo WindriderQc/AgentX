@@ -30,7 +30,10 @@ function loadFrameConfig(env = process.env) {
   if (raw.albumId !== undefined && !UUID.test(raw.albumId)) throw fail();
   if (raw.source !== undefined && !['directory-and-album', 'album'].includes(raw.source)) throw fail();
   if (raw.source === 'album' && !raw.albumId) throw fail();
-  return { prefix, ...(raw.albumId ? { albumId: raw.albumId } : {}),
+  return { prefix, ...(raw.conversationLookupEnabled === true && { conversationLookupEnabled: true }),
+    ...(raw.conversationLookupScreens === true && { conversationLookupScreens: true }),
+    ...(raw.conversationLookupMode === 'frame-only' && { conversationLookupMode: 'frame-only' }),
+    ...(raw.albumId ? { albumId: raw.albumId } : {}),
     ...(raw.source ? { source: raw.source } : {}),
     idleSeconds: seconds(raw.idleSeconds, 120, 30), intervalSeconds: seconds(raw.intervalSeconds, 30, 5) };
 }
@@ -39,6 +42,11 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
   function settings() {
     const value = config();
     if (!value || !client.settings().enabled) throw fail();
+    return value;
+  }
+  function conversationSettings() {
+    const value = settings();
+    if (value.conversationLookupEnabled !== true) throw fail();
     return value;
   }
   // Also verify upstream results: a prefix without its slash must not match a sibling.
@@ -57,8 +65,14 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
     const items = result?.assets?.items;
     return Array.isArray(items) && items.length === 1 && items[0].id === asset.id && eligible(items[0]);
   }
-  async function reference(id) {
-    const value = settings();
+  function frameFilter(value) {
+    const scope = value.source === 'album' ? { albumIds: { any: [value.albumId] } }
+      : value.albumId ? { or: [{ originalPath: { startsWith: value.prefix + '/' } }, { albumIds: { any: [value.albumId] } }] }
+      : { originalPath: { startsWith: value.prefix + '/' } };
+    return { ...scope, type: { eq: 'IMAGE' },
+      visibility: { eq: 'timeline' }, isOffline: { eq: false }, trashedAt: { eq: null } };
+  }
+  async function reference(id, value) {
     if (typeof id !== 'string' || !UUID.test(id)) throw photoError(400, 'PHOTOS_BAD_REQUEST', 'Invalid image');
     const asset = await client.json('/assets/' + id);
     if (String(asset?.id).toLowerCase() !== id.toLowerCase() || !await allowed(asset, value)) {
@@ -67,7 +81,7 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
     return { id, src: '/api/photos/frame/' + id + '/image' };
   }
   return {
-    reference,
+    reference: id => reference(id, settings()),
     status() {
       try {
         const value = settings();
@@ -86,11 +100,7 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
       // A native random sample larger than the recent set contains an unseen
       // candidate when one exists. Exhausted small pools use least-recently seen.
       const size = ordered.length + 1;
-      const scope = value.source === 'album' ? { albumIds: { any: [value.albumId] } }
-        : value.albumId ? { or: [{ originalPath: { startsWith: value.prefix + '/' } }, { albumIds: { any: [value.albumId] } }] }
-        : { originalPath: { startsWith: value.prefix + '/' } };
-      const filter = { ...scope, type: { eq: 'IMAGE' },
-        visibility: { eq: 'timeline' }, isOffline: { eq: false }, trashedAt: { eq: null } };
+      const filter = frameFilter(value);
       if (exclude) filter.id = { ne: exclude };
       const rows = await client.json('/search/random', { method: 'POST', body: { size, filter } });
       if (!Array.isArray(rows) || rows.length > size || rows.some(row => !eligible(row))
@@ -106,9 +116,55 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
       }
       return asset ? { id: asset.id, src: '/api/photos/frame/' + asset.id + '/image' } : null;
     },
+    async lookup(query, signal, language = 'fr', exclude) {
+      const value = conversationSettings();
+      if (exclude !== undefined && (value.conversationLookupMode !== 'frame-only'
+        || typeof exclude !== 'string' || !UUID.test(exclude))) throw fail();
+      const scope = settings => ({ ...frameFilter(settings), ...(exclude && { id: { ne: exclude } }) });
+      if (typeof query !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N} '\-]{0,79}$/u.test(query)) {
+        throw photoError(400, 'PHOTOS_BAD_REQUEST', 'Invalid photo search');
+      }
+      signal?.throwIfAborted();
+      const filter = { ...scope(value), originalFileName: { like: query } };
+      const result = await client.json('/search/metadata', { method: 'POST', body: { size: 1, filter } });
+      let rows = result?.assets?.items;
+      // Only a clean filename miss can start a similarity search. Never
+      // search the whole library and then filter its best result locally.
+      const ranked = value.conversationLookupMode === 'frame-only' && Array.isArray(rows) && rows.length === 0;
+      if (ranked) {
+        signal?.throwIfAborted();
+        const active = conversationSettings();
+        if (active.conversationLookupMode !== 'frame-only') throw fail();
+        const answer = await client.json('/search/smart', { method: 'POST', body: {
+          size: 1, filter: scope(active), query, language: language === 'en' ? 'en' : 'fr'
+        } });
+        rows = answer?.assets?.items;
+      }
+      if (!Array.isArray(rows) || rows.length > 1) {
+        throw photoError(502, 'PHOTO_FRAME_INVALID_RESULT', 'Photo frame received an invalid result');
+      }
+      if (!rows.length || !eligible(rows[0]) || rows[0].id.toLowerCase() === exclude?.toLowerCase()) return null;
+      signal?.throwIfAborted();
+      const current = await client.json('/assets/' + rows[0].id);
+      signal?.throwIfAborted();
+      const active = conversationSettings();
+      if (current?.id !== rows[0].id || ((ranked || exclude) && active.conversationLookupMode !== 'frame-only')
+        || (!ranked && (typeof current.originalFileName !== 'string'
+          || !current.originalFileName.toLowerCase().includes(query.toLowerCase())))
+        || !await allowed(current, active)) return null;
+      return { id: current.id, ...(ranked && { ranked: true }) };
+    },
     async image(id) {
-      await reference(id);
+      await reference(id, settings());
       return client.image('/assets/' + id + '/thumbnail?size=preview');
+    },
+    async conversationImage(id) {
+      await reference(id, conversationSettings());
+      const preview = await client.image('/assets/' + id + '/thumbnail?size=preview');
+      const clean = await require('./conversationPreview').encode(preview);
+      // The image may have left the frame during download or conversion.
+      await reference(id, conversationSettings());
+      return clean;
     },
   };
 }

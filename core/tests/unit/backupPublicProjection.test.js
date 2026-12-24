@@ -63,6 +63,13 @@ describe('backup API public projection', () => {
     expectNoPrivateTopology(projected);
   });
 
+  test.each([null, undefined, '', false, 'not a time'])(
+    'does not turn missing or invalid completion %p into a backup timestamp', value => {
+      const { projectPolicyEvidence } = require('../../src/services/backupPublicProjection');
+      expect(projectPolicyEvidence({ schedule: { lastSuccessAt: value } }).schedule.lastSuccessAt).toBeNull();
+    }
+  );
+
   test('policy evidence keeps the cron schedule fields and drops hostile schedule values', () => {
     const { projectPolicyEvidence } = require('../../src/services/backupPublicProjection');
     const evidence = projectPolicyEvidence({

@@ -21,6 +21,24 @@
   const BUSY_STATES = new Set(['starting', 'hearing', 'transcribing', 'waiting', 'thinking', 'preparing', 'speaking', 'reviewing', 'resuming', 'recovering']);
   const storageKey = space => 'household.avatar.' + space + '.layout';
 
+  // A software WebGL context can start successfully but stall microphone
+  // delivery for seconds. Test the same low-power preference as the portrait
+  // before assembling it. Keep the result local and release this tiny context.
+  function softwareRendering(doc) {
+    let gl;
+    try {
+      const canvas = doc.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      gl = canvas.getContext?.('webgl2', { powerPreference: 'low-power' });
+      const info = gl?.getExtension('WEBGL_debug_renderer_info');
+      return !!info && /\b(?:swiftshader|llvmpipe|softpipe|microsoft basic render driver|software rasterizer)\b/i
+        .test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
+    } catch { return false; }
+    finally {
+      try { gl?.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* Optional extension. */ }
+    }
+  }
+
   // Conversation states (browser-conversation.js) → the face's observable phases.
   // Nestor rests with his eyes closed until he is activated (idle, starting,
   // resuming) and while he waits for "Hey Nestor"; he opens them on the first
@@ -198,8 +216,7 @@
       available: () => dock.dataset.renderer === 'face' && mode !== 'cache'
         && !doc.querySelector?.('.nestor-idle-photos:not([hidden])') });
     // A slow 3D face must not hold Nestor's first words: the orb stands in meanwhile, and the
-    // face still replaces it when it arrives (a phone often needs more than 7 s). Only a
-    // missing module or a face error removes the face for the visit.
+    // face still replaces it when it arrives (a phone often needs more than 7 s).
     const readyTimer = setTimeout(() => finishReady('orb'), 7000);
 
     function setMode(next, remember = true) {
@@ -227,6 +244,12 @@
       sceneClose.hidden = view !== 'montre';
       sceneBar.querySelector('.avatar-scene-actions').hidden = !onSend && sceneClose.hidden;
       clock.hidden = !scene || view !== 'plein';
+      // In the phone conversation, keep the return button beside the mic.
+      // The full-screen presentation hides those controls, so keep its own exit reachable.
+      const compact = family && (!scene || view === 'menu')
+        && root.matchMedia?.('(max-width: 760px), (orientation: landscape) and (max-height: 500px) and (max-width: 860px)').matches;
+      const controlsHost = compact && doc.querySelector?.('[data-family-conversation] .conversation-actions') || doc.body;
+      if (returnFull.parentElement !== controlsHost) controlsHost.append(returnFull);
       // On a phone, the face sits beside the heading. A fixed bottom corner
       // would cover the composer and its Send button.
       const heading = scene && view === 'menu' && root.matchMedia?.('(max-width: 700px)').matches
@@ -299,10 +322,30 @@
       const level = phase === 'speaking' ? speech?.amplitude || 0 : phase === 'listening' ? sample?.input?.() || 0 : 0;
       return { phase, level, brightness: speech?.brightness || 0, tokenRate: meter.rate(), toolPulses };
     }
+    let previousTick;
+    const delays = [];
+    function adaptFace(visible) {
+      // Reuse the presence clock. Ignore isolated stalls and long gaps due to
+      // sleep. Change density only once per mount, without rebuilding the dock.
+      const active = visible && family && !useCloud && faceStatus === 'ready' && face && !motion?.active
+        && (state === 'listening' || BUSY_STATES.has(state)) && face.getAttribute('level') !== 'mobile';
+      const now = active ? nowMs() : undefined;
+      const elapsed = now - previousTick;
+      previousTick = now;
+      if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed >= 5000) {
+        if (delays.length) delays.length = 0;
+        return;
+      }
+      delays.push(elapsed >= 150);
+      if (delays.length > 8) delays.shift();
+      if (elapsed >= 150 && delays.filter(Boolean).length >= 6) face.setAttribute('level', 'mobile');
+    }
     const tick = setInterval(() => {
       // Photos cover the scene without hiding the document. Do not sample audio or
       // mutate the concealed face/orb; the renderer's visibility observer pauses it.
-      if (doc.hidden || mode === 'cache' || doc.querySelector?.('.nestor-idle-photos:not([hidden])')) return;
+      const visible = !doc.hidden && mode !== 'cache' && !photosShowing();
+      adaptFace(visible);
+      if (!visible) return;
       const value = presence();
       // The face keeps animating on its own; an identical host sample adds no signal.
       if (!useCloud && face && (!lastFacePresence || Object.keys(value).some(key => value[key] !== lastFacePresence[key]))) {
@@ -391,7 +434,8 @@
         // The portrait signals readiness after its first assembled frame.
         element.setAttribute('intro', 'off');
         // Density follows the device as the dock changes size.
-        if (root.matchMedia?.('(pointer: coarse)').matches) element.setAttribute('level', 'balanced');
+        if (family && softwareRendering(doc)) element.setAttribute('level', 'mobile');
+        else if (root.matchMedia?.('(pointer: coarse)').matches) element.setAttribute('level', 'balanced');
         element.addEventListener('llmx-face-ready', () => {
           faceStatus = 'ready';
           if (!useCloud) showRenderer('face');

@@ -5,6 +5,7 @@
 
 const FinanceStatement = require('../../../models/FinanceStatement');
 const FinanceTransaction = require('../../../models/FinanceTransaction');
+const { keyOf } = require('./financeTransactionIdentity');
 const { ledgerFilter } = require('./ledgers');
 const { coverageContext, assessCoverage, monthsBetween: expectedMonths, lastDayOf, validDate } = require('./financeCompleteness');
 const { monthlyAverage, periodTotal } = require('./financeMeasures');
@@ -75,6 +76,36 @@ async function transactions(query = {}) {
   }), totals: summary, truncated: summary.count > rows.length, coverage: await assessCoverage(query),
   amountConvention: { amountCents: 'Change in account balance; a positive card or loan amount increases the amount owed.',
     flowCents: 'Owner cash flow; negative is outgoing, positive is incoming. A bank-channel label does not identify its beneficiary.' } };
+}
+
+// Date evidence for the private Accountant brief. Keep the same tie-break as
+// transactions() without computing account totals or reading merchant text.
+// The journal's import time and a linked purchase receipt are separate claims.
+async function latestPersonalEvidence() {
+  const row = await FinanceTransaction.findOne(ledgerFilter('perso')).sort({ date:-1, _id:-1 })
+    .select('statementId accountKey date fingerprint occurrence ledger').maxTimeMS(2000).lean();
+  const result = { latestTransactionDate:validDate(row?.date) ? row.date : null,
+    latestTransactionSource:{ status:row ? 'unverified' : 'empty' } };
+  if (!row || !result.latestTransactionDate || !row.statementId || !row.accountKey ||
+      (row.ledger !== undefined && row.ledger !== 'perso')) return result;
+  const statement = await FinanceStatement.findOne({
+    _id:row.statementId, ...ledgerFilter('perso'), status:'reconciled', 'accounts.accountKey':row.accountKey,
+  }).select('ledger periodStart periodEnd fileSha256 rowKeys').maxTimeMS(2000).lean();
+  if (!statement || (statement.ledger !== undefined && statement.ledger !== 'perso') ||
+      !validDate(statement.periodStart) || !validDate(statement.periodEnd) ||
+      statement.periodStart > row.date || statement.periodEnd < row.date ||
+      !/^[a-f0-9]{64}$/i.test(statement.fileSha256 || '')) return result;
+  // Older imports rely on statementId. Never fall back to that relationship
+  // when an explicit membership list contradicts the row or is malformed.
+  const legacy = statement.rowKeys === undefined;
+  if (!legacy) {
+    if (!Array.isArray(statement.rowKeys) || !row.fingerprint || !Number.isSafeInteger(row.occurrence)) return result;
+    const key = keyOf(row);
+    if (!statement.rowKeys.includes(key) || statement.rowKeys.indexOf(key) !== statement.rowKeys.lastIndexOf(key)) return result;
+  }
+  result.latestTransactionSource = { status:'reconciled', membership:legacy ? 'statementId' : 'rowKeys',
+    statementId:String(statement._id), periodStart:statement.periodStart, periodEnd:statement.periodEnd };
+  return result;
 }
 
 // Expected calendar months come from the requested period, never from the
@@ -205,6 +236,6 @@ async function tags({ ledger } = {}) {
   return { tags: rows.map((row) => ({ tag: row._id, count: row.count })) };
 }
 
-module.exports = { transactions, monthly, merchants, byCategory, coverage, tags, balances, statements, transactionFilter, FinanceQueryError };
+module.exports = { latestPersonalEvidence, transactions, monthly, merchants, byCategory, coverage, tags, balances, statements, transactionFilter, FinanceQueryError };
 
-require('./financeAccess').guard(module.exports, ['transactions', 'monthly', 'merchants', 'byCategory', 'coverage', 'tags', 'balances', 'statements']);
+require('./financeAccess').guard(module.exports, ['latestPersonalEvidence', 'transactions', 'monthly', 'merchants', 'byCategory', 'coverage', 'tags', 'balances', 'statements']);

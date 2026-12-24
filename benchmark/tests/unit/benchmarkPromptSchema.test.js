@@ -289,8 +289,23 @@ describe('Ranking and qualification suites on the persisted library', () => {
 
     test('binds prompt IDs for this installation and verifies the exact grading contracts', async () => {
         await seedPrompts();
-        const { prompts, qualification_prompts: qualification, prompt_suites: suites, by_level: byLevel } = await getPrompts();
-        const [core, nestor] = suites;
+        const { prompts, qualification_prompts: qualification, challenge_prompts: challenges,
+            prompt_suites: suites, by_level: byLevel } = await getPrompts();
+        const [core, nestor, challenge] = suites;
+        expect(challenge).toMatchObject({ id: 'challenge-v1', count: 12, available: true, levels: [5] });
+        expect(challenges.map(p => String(p._id)).sort()).toEqual([...challenge.prompt_ids].sort());
+        expect([...prompts, ...qualification, ...Object.values(byLevel).flat()]
+            .some(p => challenge.prompt_ids.includes(String(p._id)))).toBe(false);
+        const challengeRequest = { prompt_suite: challenge.id, prompt_ids: challenge.prompt_ids, levels: [5] };
+        await expect(validatePromptSuite(challengeRequest)).resolves.toBeUndefined();
+        await expect(validatePromptSuite({ ...challengeRequest, prompt_ids: [...challenge.prompt_ids].reverse() }))
+            .rejects.toMatchObject({ statusCode: 409 });
+        for (const other of [core, nestor]) {
+            await expect(validatePromptSuite({ prompt_ids: [challenge.prompt_ids[0], other.prompt_ids[0]] }))
+                .rejects.toMatchObject({ statusCode: 400 });
+        }
+        challenges[0].expected_answer = '{}';
+        await expect(validatePromptSuite(challengeRequest, challenges)).rejects.toMatchObject({ statusCode: 409 });
         expect(core).toMatchObject({ id: 'ranking-v2', count: 64, available: true, levels: [1, 2, 3, 4, 5] });
         expect(nestor).toMatchObject({ id: 'nestor-v1', count: 10, available: true, levels: [3, 4, 5] });
         expect(qualification.map(p => String(p._id)).sort()).toEqual([...nestor.prompt_ids].sort());

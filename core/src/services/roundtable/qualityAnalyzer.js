@@ -8,6 +8,8 @@
  */
 
 const logger = require('../../../config/logger');
+const { answered, panelEvidence } = require('../../../../shared/councilProtocol');
+const { buildJudgePrompt, readScores, planComparisons, compareConclusions } = require('./qualityEvidence');
 const Roundtable = require('../../../models/Roundtable');
 const { getTargetForModel } = require('../modelRouter');
 const { executeAdmittedOllamaAttempt } = require('../routing/inferenceAttemptExecutor');
@@ -28,50 +30,6 @@ const SYNTHESIS_DIMENSIONS = [
   { name: 'actionability', desc: 'How actionable and useful is the final verdict/recommendation?' }
 ];
 
-function buildJudgePrompt(dimensions, context, criteria, response) {
-  const dimList = dimensions.map((d) => `- "${d.name}" (0-10): ${d.desc}`).join('\n');
-  return `You are an impartial evaluator.
-
-${context}
-
-Evaluate the response below against these criteria:
-${dimList}
-
-Also provide an "overall" score (0-10) reflecting combined quality.
-
-Criteria benchmark: ${criteria}
-
-Response to evaluate:
----
-${response}
----
-
-Return STRICT JSON only (no prose, no markdown fences):
-{${dimensions.map((d) => `"${d.name}": <0-10>`).join(', ')}, "overall": <0-10>}`;
-}
-
-function extractJson(text) {
-  if (!text) return null;
-  // Try to extract first balanced JSON object
-  const firstBrace = text.indexOf('{');
-  if (firstBrace < 0) return null;
-  let depth = 0;
-  for (let i = firstBrace; i < text.length; i += 1) {
-    if (text[i] === '{') depth += 1;
-    else if (text[i] === '}') {
-      depth -= 1;
-      if (depth === 0) {
-        try {
-          return JSON.parse(text.substring(firstBrace, i + 1));
-        } catch {
-          return null;
-        }
-      }
-    }
-  }
-  return null;
-}
-
 async function callJudge(prompt) {
   const target = getTargetForModel(JUDGE_MODEL);
   if (!target) {
@@ -84,6 +42,7 @@ async function callJudge(prompt) {
       payload: {
         model: JUDGE_MODEL,
         prompt,
+        format: 'json',
         stream: false,
         options: { temperature: 0.2 }
       },
@@ -98,8 +57,12 @@ async function callJudge(prompt) {
       return { success: false, error: `Judge ${attempt.status}` };
     }
     const data = attempt.data;
-    const scores = extractJson(data.response || '');
-    if (!scores) return { success: false, error: 'Failed to parse judge JSON' };
+    if (data?.done !== true || data.done_reason === 'length') {
+      return { success: false, error: 'Judge output incomplete' };
+    }
+    let scores;
+    try { scores = JSON.parse(data.response); } catch { /* Reject partial judge output. */ }
+    if (!scores || typeof scores !== 'object' || Array.isArray(scores)) return { success: false, error: 'Failed to parse judge JSON' };
     return { success: true, scores };
   } catch (err) {
     return {
@@ -119,88 +82,57 @@ async function analyzeQuality(roundtableId) {
 
   logger.info('Starting roundtable quality analysis', { roundtableId, turnsCount: turns.length });
 
-  const agentScores = {};
   const errors = [];
-  const agentIds = [...new Set(turns.map((t) => t.agentId))];
+  const agentScores = Object.create(null);
+  const finalRound = doc.rounds || Math.max(...turns.map(turn => turn.round));
+  const agentIds = [...new Set([...(doc.panelConfig || []), ...turns].map(t => t.agentId))];
+  const finalTurns = agentIds.map(id => turns.find(t => t.agentId === id && t.round === finalRound));
 
-  for (const agentId of agentIds) {
-    const turn = turns.filter((t) => t.agentId === agentId).sort((a, b) => b.round - a.round)[0];
-    if (!turn || !turn.response || turn.error) {
-      agentScores[agentId] = { clarity: 0, evidence_quality: 0, logical_coherence: 0, overall: 0, error: turn?.error || 'No response' };
-      continue;
-    }
-    const prompt = buildJudgePrompt(
-      AGENT_DIMENSIONS,
-      `Evaluate this roundtable agent response (${turn.role}) to the question: "${doc.question}"`,
-      "A well-reasoned, clear, evidence-based analysis from the agent's perspective",
-      turn.response
-    );
-    const result = await callJudge(prompt);
-    if (result.success && result.scores) {
-      agentScores[agentId] = {
-        clarity: result.scores.clarity ?? null,
-        evidence_quality: result.scores.evidence_quality ?? null,
-        logical_coherence: result.scores.logical_coherence ?? null,
-        overall: result.scores.overall ?? null,
-        role: turn.role,
-        round: turn.round
-      };
-    } else {
-      agentScores[agentId] = { clarity: 0, evidence_quality: 0, logical_coherence: 0, overall: 0, error: result.error };
-      errors.push({ agentId, error: result.error });
-    }
+  for (const [index, agentId] of agentIds.entries()) {
+    const turn = finalTurns[index];
+    const result = answered(turn)
+      ? await callJudge(buildJudgePrompt(AGENT_DIMENSIONS, {
+        question: doc.question, role: turn.role, answer: turn.response
+      }))
+      : { success: false, error: 'No complete final answer' };
+    const score = readScores(result, AGENT_DIMENSIONS);
+    agentScores[agentId] = { ...score, role: turn?.role || agentId, round: finalRound };
+    if (score.error) errors.push({ agentId, error: score.error });
   }
 
+  const plan = planComparisons(finalTurns);
   let synthesisScores = null;
-  if (doc.synthesis?.response) {
-    const prompt = buildJudgePrompt(
-      SYNTHESIS_DIMENSIONS,
-      `Evaluate this roundtable synthesis for the question: "${doc.question}"`,
-      'A comprehensive, fair, and actionable synthesis of multiple agent perspectives',
-      doc.synthesis.response
-    );
-    const result = await callJudge(prompt);
-    if (result.success && result.scores) {
-      synthesisScores = {
-        coverage: result.scores.coverage ?? null,
-        fairness: result.scores.fairness ?? null,
-        actionability: result.scores.actionability ?? null,
-        overall: result.scores.overall ?? null
-      };
-    } else {
-      synthesisScores = { coverage: 0, fairness: 0, actionability: 0, overall: 0, error: result.error };
-      errors.push({ agentId: 'synthesizer', error: result.error });
-    }
+  let relations;
+  if (answered(doc.synthesis) && turns.some(answered)) {
+    const result = await callJudge(buildJudgePrompt(SYNTHESIS_DIMENSIONS, {
+      question: doc.question,
+      chair: (doc.interjections || []).filter(item => item.status === 'applied')
+        .map(item => ({ round: item.appliedRound, text: item.text })),
+      panel: panelEvidence(turns),
+      finalRound,
+      synthesis: doc.synthesis.response
+    }, plan));
+    synthesisScores = readScores(result, SYNTHESIS_DIMENSIONS);
+    if (synthesisScores.error) errors.push({ agentId: 'synthesizer', error: synthesisScores.error });
+    if (result.success) relations = result.scores.relations;
   }
 
-  // Agreement index — how much agents converge on their overall score.
-  const overallScores = Object.values(agentScores).map((s) => s.overall).filter((s) => typeof s === 'number' && s > 0);
-  let agreementIndex = null;
-  if (overallScores.length >= 2) {
-    const mean = overallScores.reduce((a, b) => a + b, 0) / overallScores.length;
-    const variance = overallScores.reduce((sum, s) => sum + ((s - mean) ** 2), 0) / overallScores.length;
-    agreementIndex = Math.max(0, 1 - Math.sqrt(variance) / 10);
-  }
-
+  const agreement = compareConclusions(plan, relations);
   const qualityScores = {
+    version: 2,
     agents: agentScores,
     synthesis: synthesisScores,
-    agreementIndex,
+    agreement,
+    agreementIndex: agreement.index,
     analyzedAt: new Date(),
     judgeModel: JUDGE_MODEL,
     errors: errors.length > 0 ? errors : undefined
   };
 
   await Roundtable.updateOne({ _id: roundtableId }, { $set: { qualityScores } });
-
   logger.info('Roundtable quality analysis completed', {
-    roundtableId,
-    agentCount: Object.keys(agentScores).length,
-    synthesisScored: !!synthesisScores,
-    agreementIndex,
-    errorCount: errors.length
+    roundtableId, agents: agentIds.length, agreementStatus: agreement.status, errorCount: errors.length
   });
-
   return qualityScores;
 }
 

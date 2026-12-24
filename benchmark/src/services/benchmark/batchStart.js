@@ -35,6 +35,7 @@ const { freezeJudgeConfig } = require('./judgeExecutionContract');
 
 async function startBatch({
     completion = null,
+    controlCaller = null,
     coverage_request_id,
     coverageBatchId,
     host,
@@ -71,15 +72,17 @@ async function startBatch({
     const plannedBatchId = new mongoose.Types.ObjectId(coverageBatchId);
     const plannedBatchKey = plannedBatchId.toString();
     const workloadTtlMs = execution_config?.estimated_duration_ms || null;
-    await acquireWorkloadAdmission(plannedBatchId.toString(), {
-        requestId: `benchmark:${plannedBatchId}`,
-        ...await resolveBatchAdmissionScope(normalizedTargets, { ...judge_config, target: judgeTarget, host: judgeTarget.host }),
-        batchId: plannedBatchId.toString(),
-        ttlMs: workloadTtlMs
-    }).catch(error => {
+    try {
+        await acquireWorkloadAdmission(plannedBatchId.toString(), {
+            requestId: `benchmark:${plannedBatchId}`,
+            ...await resolveBatchAdmissionScope(normalizedTargets, { ...judge_config, target: judgeTarget, host: judgeTarget.host }),
+            batchId: plannedBatchId.toString(),
+            ttlMs: workloadTtlMs
+        });
+    } catch (error) {
         if (coverage_request_id && error.admissionRefused === true) error.coverageCreationRefused = true;
         throw error;
-    });
+    }
     const creationAbort = new AbortController();
     const creationHeartbeat = startBenchmarkClaimHeartbeat([], plannedBatchKey, workloadTtlMs, {
         source: 'benchmark',
@@ -176,6 +179,7 @@ async function startBatch({
     const batch = new BenchmarkBatch({
         ...(coverage_request_id && { coverage_request_id }),
         _id: plannedBatchId,
+        control_caller: controlCaller,
         host: defaultHost,
         models: displayModels,
         targets: normalizedTargets,

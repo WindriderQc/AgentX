@@ -293,3 +293,49 @@ test('waiting cancellation carries the task identity to the selected executor', 
   assert.equal((await control.cancel(request)).cancelledBeforeLaunch, true);
   await assert.rejects(control.cancel({ requestId: request.requestId }), error => error.statusCode === 400);
 });
+
+test('migrated executor keeps the original receipt harness and offers new work to Hermes', async () => {
+  const commands = [];
+  const control = new CodingDispatchControl({ executors: [
+    { id: 'same-host', harness: 'hermes', sshTarget: 'worker@same' },
+  ], sshRunner: async (target, command) => {
+    commands.push(command);
+    if (command.includes(' status ')) return envelope({ available: true, busy: false, harness: 'hermes',
+      candidates: [{ pipelineId: '0701', expectedAttemptCount: 0 }],
+      run: { ...request, harness: 'opencode', phase: 'finished' } });
+    return envelope({ ...accepted, run: { ...accepted.run, harness: 'hermes' } });
+  } });
+  const status = await control.status({ requestId: request.requestId });
+  assert.equal(status.run.harness, 'opencode');
+  assert.equal(status.executor.harness, 'hermes');
+  assert.equal(status.candidates[0].harness, 'hermes');
+  await assert.rejects(control.launch({ ...request, executorId: 'same-host', harness: 'opencode' }),
+    error => error.code === 'CODING_EXECUTOR_HARNESS_MISMATCH');
+  assert.equal(commands.length, 1);
+  const launch = await control.launch({ ...request, requestId: '20000000-0000-4000-8000-000000000002',
+    pipelineId: '0701', executorId: 'same-host', harness: 'hermes' });
+  assert.equal(launch.run.harness, 'hermes');
+  assert.match(commands[1], / launch 0701 .* 0 --expected-harness hermes$/);
+});
+
+test('Hermes launches pin the host harness for reports, autonomy and distributed work', () => {
+  const dag = { graphId: 'graph-0700', manifestFingerprint: 'a'.repeat(64) };
+  for (const options of [{ reportName: 'REVIEW.md', modelCallLimit: 128 }, { autonomous: true },
+    { ...dag, distributedRole: 'step', stepId: 'step-01' }, { ...dag, distributedRole: 'assembly' }]) {
+    assert.match(launchCommand({ ...request, root: '/srv/product', executorId: 'same-host',
+      harness: 'hermes', ...options }), / --expected-harness hermes$/);
+  }
+});
+
+test('untagged past receipts stay unknown on a migrated host and unreceived IDs can be cancelled in place', async () => {
+  let phase = 'finished';
+  const control = new CodingDispatchControl({ executors: [
+    { id: 'same-host', harness: 'hermes', sshTarget: 'worker@same' },
+  ], sshRunner: async () => envelope({ harness: 'hermes', run: { requestId: request.requestId, phase } }) });
+  const selection = { requestId: request.requestId, executorId: 'same-host' };
+  assert.equal((await control.status(selection)).run.harness, 'unknown');
+  phase = 'not_received';
+  const { run } = await control.status(selection);
+  assert.equal(run.canCancel, true);
+  assert.equal(run.harness, 'hermes');
+});

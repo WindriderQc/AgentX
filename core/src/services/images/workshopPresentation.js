@@ -19,22 +19,26 @@ function workerInfo(workerUrl, config) {
     source: sameWorker ? 'current-worker-configuration' : 'recorded-worker-address' };
 }
 function recipeInfo(id, profile = {}) {
-  const precision = profile.weightDtype || (/int8/i.test(profile.diffusion || '') ? 'INT8 (declared file)' : null);
+  const fileType = /(?:^|[._-])(int8|bf16|fp16|fp8)(?=[._-]|$)/i.exec(profile.diffusion || '')?.[1]?.toUpperCase();
+  const precision = profile.weightDtype || (fileType ? `${fileType} (declared file)` : null);
   let declaration;
   try { declaration = declaredRecipe(profile.recipe); } catch { /* Legacy profile metadata is not a recipe declaration. */ }
   return { id, label: profile.label || id, family: profile.family || null,
     ...(profile.sampling && { sampling: profile.sampling }),
     ...(declaration && { declaredIdentity: declaration }),
+    ...(profile.creationOnly && { creationOnly: true, qualifiedSizes: profile.qualifiedSizes, captioner: profile.captioner }),
     diffusion: profile.diffusion || null, encoder: profile.encoder || null, vae: profile.vae || null,
-    precision, steps: profile.steps ?? null, maxPixels: profile.maxPixels ?? null,
+    precision, ...(fileType && { fileType }), ...(profile.weightDtype && { loaderType: profile.weightDtype }),
+    steps: profile.steps ?? null, maxPixels: profile.maxPixels ?? null,
     maxEdge: limits(profile.family).maxEdge, sizes: recommended(profile),
     description: text(profile.presentation?.description),
     editingFraming: profile.family === 'qwen21' ? 'first-reference' : 'requested-format' };
 }
 function describe(config) {
-  const profiles = Object.entries(config?.profiles || {}).map(([id, profile]) => recipeInfo(id, profile));
+  const profiles = Object.entries(config?.profiles || {}).map(([id, profile]) => ({ ...recipeInfo(id, profile), license: text(profile.license) }));
   const workers = workersOf(config).map(w => ({ id: w.id, ...workerInfo(w.url, config), ...(w.profiles && { profiles: w.profiles }) }));
   return { worker: workers[0] || null, workers, profiles,
+    ...(config?.creationProfile && { creationProfile: config.creationProfile }),
     dimensions: { minEdge: MIN_EDGE, maxEdge: Math.max(limits().maxEdge, ...profiles.map(p => p.maxEdge)), multiple: MULTIPLE }, maxReferences: 2 };
 }
 function overview() { return describe(loadConfig()); }

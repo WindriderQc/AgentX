@@ -77,4 +77,4 @@ function prepareTimerReply(text, session, entry, service) {
   };
 }
 
-module.exports = { prepareTimerReply };
+module.exports = { prepareTimerReply, asksStatus: text => commandFor(text)?.action === 'status' };

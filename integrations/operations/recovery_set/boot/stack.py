@@ -25,10 +25,12 @@ def wait(check, seconds=120):
     raise TimeoutError('Readiness deadline reached')
 
 
-def health_ok(report):
-    return (all(item.get('http') == 200 for key, item in report.items() if key != 'runner')
+def health_ok(report, legacy=True):
+    return (('openclaw' in report) == legacy
+            and (not legacy or report['openclaw'].get('ok'))
+            and all(item.get('http') == 200 for key, item in report.items() if key != 'runner')
             and all(report[key].get('ok') for key in
-                    (*PORTS, 'runner', 'nestor', 'general', 'openclaw', 'catalog'))
+                    (*PORTS, 'runner', 'nestor', 'general', 'catalog'))
             and report['rag']['vector'] and report['web']['page']
             and report['catalog']['backend'] == 'hermes' and report['profile']['available']
             and report['ragStatus']['ready'] and report['ragProxy']['ready']
@@ -209,9 +211,12 @@ class Stack:
         """))
 
     def probe(self):
+        legacy = 'claw' in read(self.homes / 'mounts.json')
+        script = ('const checkLegacy = ' + json.dumps(legacy) + ';\n' + (HERE / 'probe.js').read_text())
+
         def health():
-            report = json.loads(self.node((HERE / 'probe.js').read_text(), 50))
-            return report if health_ok(report) else None
+            report = json.loads(self.node(script, 50))
+            return report if health_ok(report, legacy) else None
         report = wait(health)
         for key in self.identity:
             meta = self.inspect(key)

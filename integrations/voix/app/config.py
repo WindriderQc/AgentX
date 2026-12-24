@@ -76,6 +76,7 @@ class Settings:
     whisper_queue_timeout_seconds: float = 120.0
     # CPU decoding only; zero preserves faster-whisper's thread default.
     whisper_cpu_threads: int = 0
+    whisper_single_pass: bool = False
 
     def validate(self) -> None:
         if self.whisper_cpu_threads < 0:
@@ -108,6 +109,7 @@ def load_settings() -> Settings:
         whisper_model=os.getenv("WHISPER_MODEL", "large-v3-turbo"),
         whisper_device=os.getenv("WHISPER_DEVICE", "cuda"),
         whisper_compute_type=os.getenv("WHISPER_COMPUTE_TYPE", "float16"),
+        whisper_single_pass=_get_bool("WHISPER_SINGLE_PASS", False),
         whisper_cpu_threads=_get_int("WHISPER_CPU_THREADS", 0),
         whisper_queue_timeout_seconds=_get_float("WHISPER_QUEUE_TIMEOUT_SECONDS", 120.0),
         whisper_cpu_fallback=_get_bool("WHISPER_CPU_FALLBACK", True),

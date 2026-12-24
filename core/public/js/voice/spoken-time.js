@@ -9,7 +9,7 @@
   if(n<80)return 'soixante'+(n===71?' et onze':'-'+number(n-60));
   if(n<100)return 'quatre-vingt'+(n===80?'s':'-'+number(n-80));
   if(n<1000){const hundreds=Math.floor(n/100),rest=n%100;return (hundreds===1?'cent':number(hundreds)+' cent')+(!rest&&hundreds>1?'s':rest?' '+number(rest):'');}
-  const thousands=Math.floor(n/1000),rest=n%1000;return (thousands===1?'mille':number(thousands)+' mille')+(rest?' '+number(rest):'');
+  const thousands=Math.floor(n/1000),rest=n%1000;return (thousands===1?'mille':number(thousands).replace(/(cent|vingt)s$/, '$1')+' mille')+(rest?' '+number(rest):'');
  }
  function validDate(y,m,d){const date=new Date(Date.UTC(y,m-1,d));return date.getUTCFullYear()===y&&date.getUTCMonth()===m-1&&date.getUTCDate()===d;}
  function day(n){return n===1?'premier':number(n);}
@@ -22,7 +22,7 @@
   return text;
  }
  function clockText(part) {
-  const clock = /(?<![\p{L}\p{N}_:/-])(?<!\d[.,])(\d{1,2})(?:[ \u00a0\u202f]*h(?:[ \u00a0\u202f]*(\d{1,2}))?|:(\d{2}))(?::(\d{2}))?(?![\p{L}\p{N}_:/-]|\.[\p{L}\p{N}_])/giu;
+  const clock = /(?<![\p{L}\p{N}_:/+−-])(?<![+−-][ \u00a0\u202f])(?<!\d[.,])(\d{1,2})(?:[ \u00a0\u202f]*h(?:[ \u00a0\u202f]*(\d{1,2}))?|:(\d{2}))(?::(\d{2}))?(?![\p{L}\p{N}_:/-]|\.[\p{L}\p{N}_])/giu;
   return part.replace(clock, (raw, hour, hMinutes, colonMinutes, seconds, offset) => {
    const minutes = hMinutes ?? colonMinutes;
    if (!minutes && (seconds || /^[ \u00a0\u202f]*[\d:]/.test(part.slice(offset + raw.length)))) return raw;
@@ -44,6 +44,6 @@
    return clockText(part);
   }).join('');
  }
- const api = { frenchClockText: value => projection(value, false), frenchDateTimeText: value => projection(value, true) };
+ const api = { frenchNumber: number, frenchClockText: value => projection(value, false), frenchDateTimeText: value => projection(value, true) };
  if(typeof module==='object'&&module.exports)module.exports=api;else root.AgentXSpokenTime=api;
 })(typeof globalThis==='undefined'?this:globalThis);

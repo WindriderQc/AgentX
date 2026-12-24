@@ -1,0 +1,14 @@
+# Recognition on a Linux CPU. No GPU wheels, speech synthesis or voice clones.
+faster-whisper
+# The decoder passes metadata_errors to av.open, removed in PyAV 19.
+av>=11,<19
+fastapi
+httpx
+certifi
+numpy
+onnxruntime==1.24.4
+python-multipart
+python-dotenv
+requests
+soundfile
+uvicorn

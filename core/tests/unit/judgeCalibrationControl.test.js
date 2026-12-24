@@ -247,3 +247,29 @@ test('deploy blockers advertise the exact cancel route then native recovery afte
   expect((await coordination.listDeployBlockers({ service: 'benchmark' })).blockers[0].cancel)
     .toContain('cancellation requested');
 });
+
+test('accuracy slices are discoverable and cancellable only with the original admission and workload', async () => {
+  const workloadId = 'judge-accuracy-calibration:slice-' + randomUUID().replaceAll('-', '');
+  const item = await acquire(A, { workloadId, requestId: workloadId });
+  const input = cancelInput(item);
+  const found = await control.operate({ action: 'list' });
+  expect(found.calibrations).toMatchObject([{ admissionId: item.admissionId, workloadId, state: 'owned' }]);
+  await expect(control.operate({ ...input, workloadId: workloadId.replace('slice-', 'other-') }))
+    .rejects.toHaveProperty('code', 'CALIBRATION_IDENTITY_CONFLICT');
+  await expect(control.operate({ ...input, id: workloadId })).rejects.toHaveProperty('code', 'INVALID_ARGUMENTS');
+  expect((await control.operate(input)).accepted).toBe(true);
+  expect((await control.operate(input)).idempotent).toBe(true);
+});
+
+test('the accuracy slice grammar cannot select quick, matrix, batch or malformed work', () => {
+  const id = 'slice-' + 'a'.repeat(32);
+  const prefix = 'judge-accuracy-calibration:';
+  const target = { principal: 'benchmark-service', kind: 'judge', workloadId: prefix + id };
+  expect(control.isJudgeCalibration(target)).toBe(true);
+  for (const change of [{ batchId: 'batch' }, { kind: 'benchmark' }, { principal: 'other' },
+    ...['judge-calibration:' + id, 'judge-matrix-calibration:' + id, prefix + id.toUpperCase(),
+      prefix + id.slice(0, -1), prefix + id + '0', prefix + 'q'.repeat(49) + '-' + '0'.repeat(32),
+      prefix + id + '/more', prefix + '0'.repeat(32), [prefix + id]].map(workloadId => ({ workloadId }))]) {
+    expect(control.isJudgeCalibration({ ...target, ...change })).toBe(false);
+  }
+});

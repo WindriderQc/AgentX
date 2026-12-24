@@ -3,14 +3,23 @@ import { readFile, readdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { privateDirectory, privateJson } from './private-state.js';
 import { journalTriage } from './triage-journal.js';
+import { zonedInstant } from './backlog-reading.js';
 import { buildReadCommand, runGog, unwrapExternalText } from './gmail.js';
 
 const directory = config => path.join(config.evidenceRoot || path.dirname(config.triageStateFile), 'transport-state', 'gmail-journal-outbox');
-const terminal = value => value.recorded === true || ['already journaled', 'older than the journal retention'].includes(value.reason);
+const terminal = value => value.recorded === true ||
+  (!value.retryable && ['already journaled', 'older than the journal retention'].includes(value.reason));
 
-export async function stageJournal(config, params) {
+export async function stageJournal(config, params, reading) {
+  if (reading && (reading.messageId !== params.messageId || reading.threadId !== params.threadId)) {
+    throw new Error('Journal time must come from the selected message');
+  }
+  // Resolve once before labelling so retries keep the pinned source time.
+  const occurredAt = zonedInstant(reading?.occurredAt) || zonedInstant(params.occurredAt);
+  if (!occurredAt) throw new Error('Read the message again or supply its exact timestamp with a time zone before triage');
+  const input = { ...params, occurredAt };
   const entry = Object.fromEntries(['threadId', 'messageId', 'category', 'occurredAt', 'summary', 'subject', 'counterpart']
-    .filter(key => params[key] !== undefined).map(key => [key, params[key]]));
+    .filter(key => input[key] !== undefined).map(key => [key, input[key]]));
   const id = createHash('sha256').update(JSON.stringify([config.account, config.coreUrl, entry])).digest('hex');
   const root = directory(config), file = path.join(root, `${id}.json`);
   await privateDirectory(root);

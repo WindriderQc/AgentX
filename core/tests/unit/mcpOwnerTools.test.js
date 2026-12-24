@@ -15,6 +15,24 @@ test('services preserve structured results and validate fields before effects', 
   expect((await call('team_brief', { member: 'arbitrary-agent' }, { team_brief })).result.isError).toBe(true);
   expect(team_brief).toHaveBeenCalledTimes(1);
 });
+test('mail_journal exposes exact digests and continuation only to search', async () => {
+  const mail_journal = jest.fn(async input => input);
+  const search = { action: 'search', entryId: 'a'.repeat(24), offset: 0 };
+  for (const args of [search, { action: 'search', limit: 50, offset: 50 }, { action: 'record', threadId: 'synthetic',
+    summary: 'Synthetic receipt', occurredAt: '2026-12-01', preserveExisting: true }]) {
+    expect((await call('mail_journal', args, { mail_journal })).result).toMatchObject({ isError: false, structuredContent: args });
+  }
+  for (const extra of [{ entryId: 'a'.repeat(23) }, { entryId: 'g'.repeat(24) }, { entryId: null },
+    { offset: -1 }, { offset: Number.MAX_SAFE_INTEGER + 1 }, { offset: '1' }, { offset: 0.1 }, { id: search.entryId }]) {
+    expect((await call('mail_journal', { ...search, ...extra }, { mail_journal })).result.isError).toBe(true);
+  }
+  expect(mail_journal).toHaveBeenCalledTimes(3);
+  for (const extra of [{ entryId: search.entryId }, { offset: 0 }]) {
+    const result = await call('mail_journal', { action: 'record', threadId: 'synthetic', summary: 'Synthetic invalid',
+      occurredAt: new Date().toISOString(), ...extra });
+    expect(result.result).toMatchObject({ isError: true, structuredContent: { error: 'MAIL_JOURNAL_INVALID' } });
+  }
+});
 test('the Home Assistant device tool validates each action before any effect', async () => {
   const service = require('../../src/services/homeAssistantDevices');
   const spies = ['list', 'read', 'command'].map(name => jest.spyOn(service, name).mockResolvedValue({ status: 'available' }));
@@ -135,4 +153,20 @@ test('living source tools bind owner authority and cannot accept a client audien
   expect((await call('source_read', { source: 'secretary' }, { source_read })).result.isError).toBe(false);
   expect((await call('source_read', { source: 'secretary', audience: 'owner' }, { source_read })).result.isError).toBe(true);
   expect(source_read).toHaveBeenCalledTimes(1);
+});
+
+test('owner discovery pages call the existing readers only by reference', async () => {
+  const get = async args => (await call('source_catalogue', args)).result;
+  const normal = (await get({})).structuredContent;
+  expect(normal.kind).toBe('living_source_catalogue');
+  const first = (await get({ view: 'discovery', domain: 'mail', limit: 1 })).structuredContent;
+  expect(first.entries[0].reader.arguments).toEqual({ source: 'secretary' });
+  expect(first.nextCatalogueArgs).toEqual({ view: 'discovery', domain: 'mail', offset: 1, limit: 1 });
+  const second = (await get(first.nextCatalogueArgs)).structuredContent;
+  expect(second.entries[0].reader).toMatchObject({ tool: 'mail_recall', requires: ['query'] });
+  expect(second.nextCatalogueArgs).toBeNull();
+  for (const invalid of [{ domain: 'mail' }, { view: 'discovery', audience: 'owner' },
+    { view: 'discovery', limit: 11 }, { view: 'discovery', offset: 1001 }]) {
+    expect((await get(invalid)).isError).toBe(true);
+  }
 });

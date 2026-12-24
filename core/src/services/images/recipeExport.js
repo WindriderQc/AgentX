@@ -87,7 +87,9 @@ async function bundle(id, requestedName) {
       && textPolicy.matchesSavedPrompt(op.request.prompt, op.request.visualPrompt, protectedItems, policy));
   } catch { throw invalid(); }
   const { entries, lineage } = references(op);
-  const graph = (op.execution.builder?.version === 2 ? validateTurboGraph : validateGraph)(op, entries.length);
+  const version = op.execution.builder?.version;
+  const validate = version === 3 ? require('./exportGraphV3').validateGraph : version === 2 ? validateTurboGraph : validateGraph;
+  const graph = validate(op, entries.length);
   let declaration;
   if (op.profile.recipe !== undefined) {
     try { declaration = declaredRecipe(op.profile.recipe); } catch { throw invalid(); }

@@ -46,8 +46,9 @@ coverage and explicit continuation independently of producer update schedules.
 
 Native operational jobs use one server supervisor for recurrence and effect
 receipts. Core provides bounded status and controls through its existing SSH
-bridge. The Automations catalogue reads each native scheduler directly; its Calendar
-view reuses Cluster Schedule and the existing resource projections.
+bridge. The Automations catalogue combines supervisor observations and declarations
+with the Core backup schedule. The orbit view projects enabled jobs from this
+catalogue. The Calendar view reuses Cluster Schedule and its resource projections.
 Calendar recurrence is a read-only projection of its native owner. Local collectors and
 verified off-host transfers execute beside their data. A lost launch/result
 retains its identity and blocks replacement. See [operational jobs](OPERATIONS_JOBS.md).
@@ -88,7 +89,9 @@ agentx skill and qualification of existing API/MCP connections.
 Personal Nestor can also select the optional Hermes native runtime while keeping
 the same local voice and avatar surface. Core retains its session dispatch fence,
 visible transcript and terminal receipts; Hermes retains its native execution
-session. Family does not select this backend. See [Hermes conversation](HERMES_CONVERSATION.md).
+session. Family can select its own Hermes API and turn-bound local provider.
+Core keeps the family context, grants, guardian and tool execution. See
+[Hermes conversation](HERMES_CONVERSATION.md#dedicated-local-family-profile).
 
 A capability (ledger, mail triage rules, tasks) lives in Core. An agent is an
 isolation boundary in the harness: its own tools and permissions, memory,
@@ -128,7 +131,7 @@ has request-scoped admission; Coding Team freezes the native capacity model
 for each attempt. See [Studio setup](DSH_RESUMPTION.md).
 
 The Coding Team uses a Core-owned executor registry rather than treating its
-harness as the scheduler. Executors may use DSH or OpenCode behind the same
+harness as the scheduler. Executors may use DSH, Hermes or OpenCode behind the same
 host-control protocol; request receipts bind every follow-up to the original
 executor. For an approved autonomous task, Core persists a dependency-aware
 code-step DAG, fans independent non-overlapping steps out to other executors,
@@ -167,7 +170,7 @@ Cloud execution requires an explicitly configured and selected consumer lane.
 | Mechanism | Applies to | Trigger | Requested vs used | Replay of an executed request | Control |
 | --- | --- | --- | --- | --- | --- |
 | [Local conversation continuity](OPERATIONS.md#local-conversation-continuity) | Interactive text and voice, independent of the engine | Proven refusal before dispatch or a separate follow-up during verified native work | Principal, bounded resident backup or automatic notice without inference | Never moves an in-flight turn or repeats an action | Core policy and explicit surface, request or client opt-in |
-| Transport retry (`core/src/services/routing/inferenceRetry.js`) | Trusted-runtime inference (`runtimeServices.inference.execute`) whose caller opts in; today OpenClaw pipeline turns. Household turns and OpenClaw conversations only wait for a reserved host to yield. | Failure marked `retryable` and `safeToRetry`: workload reservation or transient admission conflict, request not sent, provider 429/503. Up to 6 attempts within 120 s, exponential backoff. | Same model and host; attempts and causes reported as `retry` progress. | No. An unknown outcome is not retryable, and a returned stream is never re-entered. | Caller option `retry.enabled`; interactive wait at most 60 s. |
+| Transport retry (`core/src/services/routing/inferenceRetry.js`) | Trusted-runtime inference (`runtimeServices.inference.execute`) for OpenClaw pipeline turns. Household turns, OpenClaw conversations and opted-in scheduled calls only wait for a reserved host to yield. | Failure marked `retryable` and `safeToRetry` for a workload reservation, transient admission conflict, request not sent or provider 429/503. Up to 6 attempts within 120 s, exponential backoff. | Same model and host. Attempts and causes reported as `retry` progress. | No. An unknown outcome is not retryable, and a returned stream is never re-entered. | Caller option `retry.enabled`. Interactive wait at most 60 s. Scheduled `agentx-primary` calls with `x-agentx-workload-yield: wait` wait up to 45 s. |
 | Task fallback ladder (`core/src/services/routing/taskFallbackLadder.js`) | Seven light tasks with a configured ladder; strict tasks never degrade. | Before dispatch: primary unconfigured, down, claimed, held, blocked, quarantined, busy or VRAM-spilled. After dispatch: one move to the next rung on a refusal proven before output. | `fallbackFrom` / `fallbackTo` marker, `X-AgentX-Degraded*` headers, `routing.degraded` on chat. | No. Only pre-dispatch refusal codes or `ollamaRequestNotSent` move the request (`refusedBeforeDispatch`). | `AGENTX_TASK_FALLBACKS_JSON`, `AGENTX_TASK_FALLBACK_WAIT_MS`. |
 | Degraded fallback (`core/src/services/routing/degradedFallback.js`) | `/api/inference/generate` and Core inference for `quick_chat`, `buddy_reaction`, `nestor_answer_light`, or a route-managed request with `allowCrossModelFallback`. | Connection failure, pre-response timeout, HTTP 502/503/504, verified missing model. Same model on another approved host, or an operator-pinned qualified model. | `agentx_degraded` (`requested`, `primary`, `actual`, `modelChanged`) and `X-AgentX-Degraded-Primary-Model` / `-Actual-Model`. | Possibly: a non-streamed request that timed out or lost its connection may have run on the first host. Nothing reached the client: streaming requests are never retried, and only one retry happens. | `DEGRADED_FALLBACK=true`. |
 | OpenClaw conversation opt-in (`core/integrations/runtime-bridges/openclaw/conversation-fallback.js`) | OpenClaw turns carrying `x-agentx-busy-reply: conversation` on a routed model; cron turns and pipelines never. | Primary busy, down, quarantined or spilled before dispatch (a claim first gets a yield wait), or a refusal before output. Uses the borrowed task's ladder, without tools or thinking. | `X-AgentX-Degraded-Primary-Model` / `-Actual-Model` / `-Primary-Host` / `-Actual-Host` and a one-line notice at the start of the reply. | No. Only `refusedBeforeOutput` errors move the turn, once. | `OPENCLAW_CONVERSATION_FALLBACK_TASK`; on `agentx-primary`, a `daily_operator` ladder (held or unavailable principal only, pinned rungs). |
@@ -545,6 +548,26 @@ models never load together on a pinned host. The launch pre-flight says which
 of the two applies. An exclusive handoff still waits for the batch, and Core
 does not share a host that sits on the same GPU as one the workload reserves.
 
+Instances may set `AGENTX_BENCHMARK_PROTECTED_HOSTS` to a comma-separated
+list of Ollama HTTP(S) origins, including ports, in Core and Benchmark. The
+empty default preserves normal scheduling. New benchmark batches cannot
+reserve a listed endpoint or an exclusive endpoint on the same configured
+physical resource. A separate judge can still share the protected endpoint
+when Core confirms its exact pinned model and context. An unspecified
+context inherits the pin. Missing pin evidence or malformed configuration
+blocks admission. Benchmark checks this before launch and resume, and Core
+enforces it after computing the effective sharing set. Existing admissions
+remain recoverable and release through their original owners. This setting
+does not stop a running batch or change a pin.
+
+The default `AGENTX_BENCHMARK_PROTECTED_MODE=pinned-judge` allows this
+sharing. For devices that also run real-time services such as speech,
+set `AGENTX_BENCHMARK_PROTECTED_MODE=reserved` in both services. New
+batches and grading replays must select other endpoints even when the
+judge matches the pin. Core includes shared endpoints in the physical
+resource check and applies this policy to separate judge workloads too.
+This keeps a gap between spoken questions from admitting a long generation.
+
 Content writes and erasure share a durable Mongo owner fence, including across
 Core workers. Erasure closes admission before waiting for an existing writer,
 then deletes the owner's pages, payload chunks and exchange packets. It leaves
@@ -616,12 +639,16 @@ messages. The guardian consumes the latest completed advice/results with their
 source-turn identities while new work proceeds. Model selection changes the
 execution route, not these role or context contracts.
 
-Execution selection distinguishes local direct inference from OpenClaw, whose
-model and agent modes are separate. Provider credentials and the native cloud
-catalogue belong to OpenClaw. Core keeps conversation/context persistence and
-inference events; isolated model benchmarks use a native SDK invocation without
-an agent loop. [Execution sources](EXECUTION_SOURCES.md) defines receipts,
-parameter observability, billing and migration validation.
+AgentX, AgentX-Home and other consumers share three conversation destinations:
+a Core-routed model, an explicit host/model pair, or a native external agent
+profile. Playground is the reference consumer. Each surface decides which
+destinations its caller may use and which context may leave the surface.
+A shared transport owns dispatch, replay and terminal evidence. The native
+runtime owns its instructions, tools, history and internal routing. AgentX-Home
+supplies private profile configuration. Hardware Profiler and Benchmark
+workflows reuse host/model identity and measurements for the capabilities they
+support. [Execution sources](EXECUTION_SOURCES.md) defines the selection and
+receipt contracts.
 
 The Household conversation executor selects Core inference or the configured
 OpenClaw native agent loop per session and never replays an uncertain turn on
@@ -675,6 +702,13 @@ reply for native conversations, otherwise `HOUSEHOLD_NESTOR_BUSY`. A request
 from OpenClaw's conversational provider (the one that asks for the busy reply,
 used by Telegram) gets the same priority and keeps the host through its agent
 loop; its wait stops at 45 s, under the gateway's provider timeout.
+
+An OpenClaw service provider can [wait for the principal](../core/integrations/runtime-bridges/README.md#scheduled-work-on-the-principal-model)
+without accepting a busy reply. Its successful calls extend the 20 s grace
+only for yielding workloads reserving that host. They leave the household's
+idle clock and busy notifications alone. The judge starts its call timeout
+after the yield point. Its queue drain subtracts the ongoing pause as well as
+completed pauses, including when the drain starts halfway through a pause.
 
 ### Voice
 
@@ -815,7 +849,9 @@ Private native Household creates use the same binding. ComfyUI only executes
 bounded server-owned graphs; callers cannot submit arbitrary workflows.
 
 The Atelier's optional imageX surface delegates bounded text advice and planning
-to Hermes through a gateway-authenticated OpenClaw plugin route. Core stores
+to Hermes through the private studio socket or a configured legacy relay.
+Core inspects explicitly selected references locally through the same pinned
+vision capability that supplies descriptions for text-only gateway models. Core stores
 sessions, transcript and operational evidence in its canonical Conversation
 capability under `image-workshop`; the harness is an execution adapter. The UI
 applies a validated proposal explicitly before normal image creation. Core
@@ -879,11 +915,21 @@ individual model decision; Core remains the owner of business data.
 Dated mail digests do not belong in notes. Core's mail journal
 (`MailJournalEntry`, `mailJournalService`) keeps one owner-only entry per thread
 or message: when it happened, who, a short summary and a reference to the
-private evidence. Recording the same thread again replaces its entry, and Mongo
-removes entries `MAIL_JOURNAL_RETENTION_DAYS` (default 365) after the mail's
-date. The mail assistant and owner Nestor reach it with the OpenClaw
-`mail_journal` tool through `/api/consumers/nestor/v1/mail-journal`; a lasting
-fact drawn from mail is still saved as one note. There is no household reader.
+private evidence. Recording the same thread and message replaces its entry
+unless `preserveExisting` is true and the previous digest is still readable.
+A retry within retention can replace an expired digest before Mongo removes
+it. Only one conditional delivery wins, even during concurrent retries.
+Retention starts at the mail's date
+(`MAIL_JOURNAL_RETENTION_DAYS`, default 365, zero disables expiry). Searches
+exclude expired digests immediately, even before Mongo removes them.
+
+The owner MCP tool `mail_journal` and OpenClaw's relay through
+`/api/consumers/nestor/v1/mail-journal` use the same Core service. To open
+a `mail_recall` link with `system: "mail_journal"`, pass its `id` as
+`entryId` with `action: "search"`. All filters apply together. A missing
+or expired digest returns an empty page. Continue a live search with the
+same filters and `pagination.nextOffset` as `offset` until it is null.
+Lasting facts from mail belong in notes. There is no household reader.
 
 Sensitive identifiers (NIQ, NAS, REEE, account numbers named as such, and card
 numbers that pass the Luhn check) never stay in a note or journal text when

@@ -110,9 +110,8 @@ ModelPricingConfigSchema.index({ isActive: 1, effectiveDate: -1 });
 ModelPricingConfigSchema.index({ provider: 1, isActive: 1 });
 
 // Update timestamp on save
-ModelPricingConfigSchema.pre('save', function(next) {
+ModelPricingConfigSchema.pre('save', function() {
   this.updatedAt = Date.now();
-  next();
 });
 
 // Static method: Find active pricing for a model

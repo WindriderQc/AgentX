@@ -2,13 +2,50 @@
 
 The operations supervisor composes complete private recovery generations with
 `integrations/operations/recovery-set.py`. Existing Core Mongo/config/Qdrant
-backups keep their own schedule. This additional adapter covers native Hermes
-and OpenClaw state, source revisions, private parameters and **all** Qdrant
+backups keep their own schedule. This adapter covers native Hermes homes,
+source revisions, private parameters and **all** Qdrant
 collections, including collections other than the active document index.
 
-Configuration is external; start from the synthetic
+Start the external configuration from the synthetic
 [example](../integrations/operations/recovery_set/config.example.json). No home
 paths, actual host inventory, credentials or private payloads belong in public Git.
+
+## Independent Hermes profiles
+
+Set `hermesRuntimeRoot` to a trusted, pinned installation on Linux with Python
+3.11+ and bubblewrap. Include that root in `privatePaths`. It contains a
+40-character Git `revision`, `workspace/hermes_cli/backup.py` and a relocatable
+`venv/bin/python` whose interpreter lives under that root. Keep its source
+revision and offline dependency kit aligned for standby. Omit `openclaw` and
+remove retired homes from private and consistency inputs.
+
+Give each physical Hermes root a distinct archive `id` and absolute `home`.
+List its physical child profiles under `nestedProfiles` by name. The parent
+ZIP already covers those children. Declare symlinked homes separately by
+their physical root. Include each external credential target as an explicit
+file in `privatePaths`, along with deployment configuration, private service
+units, provider state and the installed operations release. Keep recurring
+worker state needed to reconcile delivery and deduplication.
+
+Run the read-only preflight before switching both worker scripts.
+
+```sh
+python3 -B recovery-set.py inspect --config "$CONFIG"
+```
+
+It reports counts and the pinned revision. It checks declared roots,
+nested profiles, mandatory files, linked keys and consistency inputs.
+It neither discovers unconfigured independent roots nor verifies a backup.
+Compare the declared roots with the instance inventory.
+
+In this mode each native backup and import runs in a separate filesystem
+and network namespace. A fresh import gets one archive, the trusted runtime
+and an empty home. Gateway revival is disabled. No global launcher, installer,
+provider, external credential mount or delivery service is used for a drill.
+The sealed inventory ties profile instructions, configuration, native database
+snapshots, memories and external credential links to each generation.
+Validation also reads explicitly selected private files back from the private
+archive and checks their digests without following archived links.
 
 ## Native capture and validation
 
@@ -27,7 +64,7 @@ of its own temporary gateway heartbeat during the read. The rejected ZIP is
 discarded, both logs are retained and the replacement must pass all normal
 archive and import checks. Missing durable files still fail the capture.
 
-OpenClaw receives a
+For a legacy configuration only, OpenClaw receives a
 separate private source copy with coherent online SQLite snapshots, relocation
 metadata and separately preserved historical trees. Its own backup/verify/restore
 commands own cache and transient-state exclusions; originals remain untouched.
@@ -38,8 +75,8 @@ creates one full native storage snapshot. An ambiguous snapshot response is fenc
 Qdrant does not promise idempotent snapshot creation, so it is never replayed.
 
 Before publication, the adapter imports every Hermes archive into a fresh home
-and compares durable files and SQLite contents. It receives OpenClaw's native
-restore and compares workspace instruction/personality/memory files. Disposable
+and compares durable files and SQLite contents. Legacy generations additionally
+require OpenClaw's native restore and workspace comparisons. Disposable
 Mongo and Qdrant containers use `--network none`, no published ports and no live
 volume mounts. The Mongo critical owner/catalog collections must match; every RAG
 point, vector and payload must have the same canonical digest after restoration.
@@ -68,10 +105,12 @@ python3 -B -m recovery_set.drill --config "$TRUSTED_CONFIG" \
 The command verifies the generation, stages the required archives privately
 and recovers the comparison baselines from the sealed native receipts. It
 uses the locally configured native importers and Docker image references.
-Provision their dependencies before cutting network access. An empty Hermes
-home can trigger an installer even on a machine with a working gateway.
-For an offline rehearsal, supply an already provisioned native import command
-in the trusted rehearsal configuration and isolate its network separately.
+For independent generations retain the original profile IDs, home strings
+and nested profile lists as scope metadata, even during relocation. The drill
+requires a matching trusted runtime revision. It reads the sealed inventory
+and private archive without accessing live profiles. For historical generations
+use matching legacy scope and provision native commands fully offline before
+cutting network access. An empty home can trigger a global launcher's installer.
 Allow space for the archives and expanded databases. The database containers
 have no network access. Each receives only its own read-only archive.
 
@@ -87,7 +126,7 @@ and makes no claim about provider access or delivery of external messages.
 ## Starting a disposable full profile
 
 Use `recovery_set.boot` on a trusted Linux spare with an existing released
-replica, the offline Hermes dependency kit, the native runtime packages and
+replica, the archived offline Hermes dependency kit and
 local images for both databases. The host needs a local Docker daemon, Python
 3.11+, Node, bubblewrap, Git, tar and permission to enter the Docker network
 namespace using non-interactive sudo. Only the namespace transition is privileged.
@@ -118,10 +157,12 @@ a reused dispatch stops the exercise. Collect the private result under
 with the same identity after confirming removal. Reconcile an incomplete
 shutdown under that identity. Never repeat an ambiguous invocation.
 
-The exercise reconstructs the repositories, imports the two Hermes profiles
-and starts Mongo, Qdrant, Core, RAG, Data, Benchmark, its empty runner, two
-Hermes read APIs and an OpenClaw gateway. Only opaque session references enter
-the gateway. No production channels, scheduled workers or inference providers
+The exercise checks sealed coverage for all declared Hermes archives and
+reconstructs the repositories. It imports `hermes-nestor` and `hermes-default`
+as disposable read APIs for the history test. It starts Mongo, Qdrant, Core,
+RAG, Data, Benchmark and its empty runner. Only a historical generation with
+an explicit OpenClaw section also requires its packaged runtime and starts
+a disposable gateway with opaque session references. No production channels, scheduled workers or inference providers
 are enabled. The HTTP services use `AGENTX_ISOLATED_BOOT=1` inside a Docker
 network namespace with only loopback. This flag suppresses background recovery
 and schedules. The applications can write to their copies, so the launcher
@@ -168,9 +209,34 @@ and `stateRoot` options in the private worker configuration. `transport: "local"
 runs the named worker beside the server data; workstation jobs retain their existing
 SSH transport. The same private server recurrence appears in Automations.
 
-An hourly capture check can enforce `minimumCaptureIntervalSeconds` (for example
-six hours), with `refreshOnCriticalChange` also detecting changed instructions,
-local memories, owner notes or catalog records. Replication can retry hourly.
+Deploy `recovery-set.py`, `recovery_set/`, `host_jobs/`, `host_job_worker.py`
+and `host_jobs_control.py` together. Point the local recovery host's worker
+root and both jobs' script options at the same release. Preserve the existing
+authority, state root and cadence. A manual supervisor run uses that same path.
+For a one-off refresh outside cadence, an operator may use
+`python3 -B recovery-set.py capture --config "$CONFIG" --request-id "$UUID" --force-capture`.
+The flag retains locks, request identity, Core admission and release checks.
+Capture submits its own operator request. `queue.startWindowMinutes` sets its
+permitted dispatch window, ten minutes by default. Inspect `attemptState`,
+`attemptVerified`, the generated manifest and the terminal release receipt.
+The check's exit code alone cannot confirm publication.
+
+By default an hourly capture check uses `minimumCaptureIntervalSeconds`
+measured from the last completed capture. To keep fixed local hours, set
+`captureSchedule` on the recovery profile. For example,
+`{"timezone":"Europe/Paris","hours":[0,6,12,18],"acceptEarlyMinutes":45}`
+replaces the interval check with four local starts. Keep the existing
+supervisor check hourly. Each check considers only the latest elapsed slot.
+A deferred attempt retries on the next check. A completed capture covers
+the slot even if another attempt was missed. A repeated hour occurs once,
+and a skipped hour becomes due after the clock moves forward.
+
+The optional `acceptEarlyMinutes` (0–60, default 0) allows a recently
+completed backup to satisfy the upcoming slot. Choose the hours and early
+allowance with enough time for off-host transfer before the freshness
+threshold, including clock changes. In both modes `refreshOnCriticalChange`
+still checks for changed instructions, local memories, owner notes or catalog
+records when a scheduled capture is unnecessary. Replication can retry hourly.
 `staleAfterSeconds` measures the age of the **captured state** on the off-host copy,
 not the date of the latest attempted transfer. Choose all times in the instance.
 
@@ -186,7 +252,8 @@ before capture cleanup. The native [job protocol](OPERATIONS_JOBS.md) and
 Validate with synthetic tests:
 
 ```
-python3 -m unittest discover -s integrations/operations/tests -p 'test_recovery_set.py'
+python3 -m unittest discover -s integrations/operations/tests -p 'test_recovery*.py'
+python3 -m unittest discover -s integrations/operations/tests -p 'test_isolated_boot.py'
 python3 -m unittest discover -s integrations/operations/tests -p 'test_host_jobs.py'
 ```
 

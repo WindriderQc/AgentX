@@ -1,0 +1,77 @@
+<details id="image-visual-library" class="visual-library">
+  <summary>My visuals <span>· Private Workshop library</span></summary>
+  <p class="image-help">Anyone with access to this private Workshop can use these originals. Family sees only the copies you choose to share. Adding a visual to the editor does not send it to a model.</p>
+  <div class="visual-actions">
+    <label class="quiet-button visual-file" for="image-visual-file"><span id="image-visual-file-label">Import a file</span>
+      <input type="file" id="image-visual-file" accept="image/png,image/jpeg" aria-describedby="image-visual-limits">
+    </label>
+    <button class="quiet-button" id="image-visual-result" type="button" disabled>Keep the selected render</button>
+    <span class="image-help" id="image-visual-limits">Static PNG or JPEG · 8 MiB maximum · 16 MP</span>
+  </div>
+  <div id="image-visual-feedback">
+    <p id="image-visual-status" role="status" class="image-help"></p>
+    <p id="image-visual-error" role="alert" hidden></p>
+    <button type="button" class="quiet-button" id="image-visual-existing" hidden>View saved visual</button>
+    <button type="button" class="quiet-button" id="image-visual-retry" hidden>Retry the same request</button>
+  </div>
+  <div class="visual-columns">
+    <section aria-label="Browse saved visuals">
+      <div class="visual-actions">
+        <label class="visual-filter" for="image-visual-search">Find a visual
+          <input id="image-visual-search" type="search" placeholder="Name or alias" maxlength="100">
+        </label>
+        <label class="visual-archive-filter"><input type="checkbox" id="image-visual-archived"> Archived only</label>
+      </div>
+      <p id="image-visual-count" class="image-help" role="status"></p>
+      <div id="image-visual-list" role="group" aria-label="Select a visual"></div>
+      <div class="visual-actions" id="image-visual-pages" hidden>
+        <button type="button" class="quiet-button" id="image-visual-prev">Previous</button>
+        <button type="button" class="quiet-button" id="image-visual-next">Next</button>
+      </div>
+    </section>
+    <section class="visual-inspector" aria-labelledby="image-visual-heading">
+      <div class="visual-overview">
+        <img id="image-visual-preview" alt="" hidden>
+        <div>
+          <h3 id="image-visual-heading">Originals for your projects</h3>
+          <p class="image-help" id="image-visual-info">Import a file, keep a finished render or select a saved visual.</p>
+          <p class="image-help" id="image-visual-tags" hidden></p>
+        </div>
+      </div>
+      <div id="image-visual-actions" hidden>
+        <p class="image-help" id="image-visual-target"></p>
+        <div class="visual-actions">
+          <button type="button" class="quiet-button visual-primary" id="image-visual-layer">Add as layer</button>
+          <button type="button" class="quiet-button" id="image-visual-background">Use as background</button>
+          <button type="button" class="quiet-button" id="image-visual-replace">Edit or replace</button>
+          <button type="button" class="quiet-button" id="image-visual-archive">Archive</button>
+        </div>
+      </div>
+      <%- include('image-visual-sharing') %>
+      <fieldset id="image-visual-draft" hidden>
+        <legend>Visual details</legend>
+        <label for="image-visual-name">Name
+          <input id="image-visual-name" type="text" maxlength="100" required autocomplete="off">
+        </label>
+        <label for="image-visual-category">Category
+          <select id="image-visual-category">
+            <option value="logo">Logo</option>
+            <option value="photo">Photo</option>
+            <option value="character">Character</option>
+            <option value="background">Background</option>
+            <option value="other" selected>Other</option>
+          </select>
+        </label>
+        <label for="image-visual-aliases">Aliases · optional
+          <input id="image-visual-aliases" type="text" maxlength="526" placeholder="Up to 8, separated by commas" autocomplete="off">
+        </label>
+        <p id="image-visual-save-help" class="image-help"></p>
+        <div class="visual-actions">
+          <button type="button" class="quiet-button visual-primary" id="image-visual-save">Save visual</button>
+          <button type="button" class="quiet-button" id="image-visual-change" hidden>Choose replacement file</button>
+          <button type="button" class="quiet-button" id="image-visual-discard">Cancel</button>
+        </div>
+      </fieldset>
+    </section>
+  </div>
+</details>

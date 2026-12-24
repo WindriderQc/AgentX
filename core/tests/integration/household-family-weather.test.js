@@ -240,3 +240,70 @@ test('selecting a prepared Family weather excerpt supplies facts for a paraphras
     else process.env.HOUSEHOLD_FAMILY_TOOLS = previous;
   }
 });
+
+test.each([false, true].flatMap(prepared => [
+  { prepared, compound: false, questions: ['Y fait combien dehors ?', 'Et la météo que tu vois à l’écran ?'] },
+  { prepared, compound: true, questions: ['Quel temps fait-il ici et de quelle heure date le relevé ?',
+    'Puis, lis-moi celle affichée sur l’écran.'] }
+]))('Family voice answers local weather and an on-screen follow-up (prepared=$prepared, compound=$compound)', async ({ prepared, compound, questions }) => {
+  const savedTools = process.env.HOUSEHOLD_FAMILY_TOOLS;
+  const savedContext = process.env.HOUSEHOLD_FAMILY_PREPARED_WEATHER_CONTEXT;
+  process.env.HOUSEHOLD_FAMILY_TOOLS = 'iss_passes,web_search,network_devices' + (prepared ? ',source_read' : '');
+  process.env.HOUSEHOLD_FAMILY_PREPARED_WEATHER_CONTEXT = String(prepared);
+  const spies = [];
+  try {
+    const sessionId = await startSession();
+    const ambient = createFamilyAmbient.mock.results.at(-1).value;
+    const now = new Date();
+    const reading = { fetchedAt: now.toISOString(), observedAt: new Date(+now - 47 * 60000).toISOString(),
+      temperatureC: 14, condition: 'Nuageux' };
+    const current = require('../../src/services/livingSourceWeather').projectWeather(reading, now);
+    spies.push(jest.spyOn(ambient, 'weather').mockClear().mockResolvedValue(reading),
+      jest.spyOn(ambient, 'peekWeather').mockClear().mockReturnValue(reading),
+      jest.spyOn(ambient, 'preparedWeather').mockClear().mockResolvedValue({ current }));
+    const screen = [{ contract: 'agentx.presentation/v1', id: 'synthetic', revision: 'v1', kind: 'text', status: 'visible',
+      title: 'Météo — relevé de 47 minutes', text: 'Relevé synthétique' }];
+    const clock = require('../../surfaces/household/family-clock').familyClock({ now: new Date(reading.observedAt) });
+    const observationTime = clock.localTime.slice(0, 5).replace(':', ' h ');
+    for (const [index, text] of questions.entries()) {
+      const stream = (async function* () {
+        const content = compound && index ? 'L’écran est allumé.' : 'Je ne peux pas consulter la météo en ce moment.';
+        yield JSON.stringify({ message: { content }, done: false }) + '\n';
+        yield '{"done":true}\n';
+      })();
+      const before = executeForTest.mock.calls.length;
+      executeForTest.mockResolvedValueOnce({ ok: true, stream, completion: Promise.resolve({}), metadata: {} });
+      const response = await request(app).post(`${base}/${sessionId}/turns/text`)
+        .send({ text, screen, channel: 'voice', stream: true }).expect(200);
+      const events = response.text.trim().split('\n').map(line => JSON.parse(line));
+      const spoken = events.filter(row => row.type === 'delta').map(row => row.delta).join('').trim();
+      expect(spoken).toMatch(/14 degrés Celsius/);
+      expect(spoken).toMatch(/nuageux/i);
+      expect(spoken).not.toMatch(/ne peux|99/);
+      if (compound && !index) expect(spoken).toContain(observationTime);
+      else expect(spoken).not.toContain(observationTime);
+      expect(spoken).toBe(events.find(row => row.type === 'done').data.reply.text);
+      expect(events.filter(row => row.type === 'say_end')).toHaveLength(1);
+      expect(executeForTest.mock.calls).toHaveLength(before + 1);
+      const { messages, tools } = executeForTest.mock.calls.at(-1)[0];
+      expect(messages.at(-1).content).toContain(screen[0].title);
+      const evidence = prepared ? messages[1] : messages.at(-1);
+      expect(evidence.content).toContain('"temperatureC":14');
+      expect(evidence.content).toContain(reading.observedAt);
+      const names = tools.map(tool => tool.function.name);
+      expect(names).not.toContain('web_search');
+      expect(names).toEqual(expect.arrayContaining(['family_read_screen', 'iss_passes', 'network_devices']));
+      expect(names.includes('source_read')).toBe(prepared);
+      // The second turn carries a conflicting, untrusted browser label.
+      screen[0].title = 'Météo — 99 degrés';
+    }
+    expect(ambient.preparedWeather).toHaveBeenCalledTimes(prepared ? 2 : 0);
+    if (prepared) expect(ambient.weather).not.toHaveBeenCalled();
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+    if (savedContext === undefined) delete process.env.HOUSEHOLD_FAMILY_PREPARED_WEATHER_CONTEXT;
+    else process.env.HOUSEHOLD_FAMILY_PREPARED_WEATHER_CONTEXT = savedContext;
+    if (savedTools === undefined) delete process.env.HOUSEHOLD_FAMILY_TOOLS;
+    else process.env.HOUSEHOLD_FAMILY_TOOLS = savedTools;
+  }
+});

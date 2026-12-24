@@ -1,90 +1,68 @@
-<main class="image-studio image-guide">
+<%
+  const fr = typeof guideFrench !== 'undefined' && guideFrench;
+  const t = (en, french) => fr ? french : en;
+  const steps = [
+    [t('Queue', 'File d’attente'), t('Core assigns an eligible worker and records the request. Keep this receipt while you wait.', 'Core choisit une machine admissible et enregistre la demande. Conservez ce reçu pendant l’attente.')],
+    [t('Preparation', 'Préparation'), t('The worker reserves GPU memory. Services sharing the card may temporarily release resources.', 'La machine réserve la mémoire graphique. Les services qui partagent la carte peuvent libérer des ressources temporairement.')],
+    [t('Computation', 'Calcul'), t('The selected recipe runs with your brief and references.', 'La recette choisie utilise votre description et vos références.')],
+    [t('Archiving', 'Archivage'), t('Core saves the original and its recipe for review and reuse.', 'Core conserve l’original et sa recette pour consultation et réutilisation.')],
+    [t('Restoration', 'Restauration'), t('Core returns the resources. The result is ready once storage and restoration are confirmed.', 'Core restitue les ressources. Le résultat est prêt une fois le stockage et la restauration confirmés.')]
+  ];
+  const tips = [
+    [t('Your first edit', 'Votre première retouche'), t('Open a kept image and select “Attach this image to edit it”. Try “Change only the red pot to blue. Keep the people, table and lighting.” Check the framing, then choose “Create the edit”.', 'Ouvrez une création et choisissez « Attach this image to edit it ». Essayez « Change seulement le pot rouge en bleu. Conserve les personnes, la table et la lumière. » Vérifiez le cadrage, puis choisissez « Create the edit ».')],
+    [t('Two references', 'Deux références'), t('The archived parent comes first and keeps its original recipe limits. Uploaded files follow as JPEG copies up to 1,536 px, without transparency. A sketch goes last. Assign each image a role in your brief.', 'L’original archivé passe en premier et conserve les limites de sa recette. Les fichiers suivent en copies JPEG de 1 536 px au plus, sans transparence. Le croquis vient en dernier. Précisez le rôle de chaque image.')],
+    [t('Keep a composition', 'Conserver la composition'), t('A seed records a starting value. Attach a reference to preserve an arrangement, or draw named zones in “Composition sketch”. The sketch uses one slot. Save its JSON to change it later.', 'La graine fixe un point de départ. Joignez une référence pour conserver la disposition ou dessinez des zones dans « Composition sketch ». Le croquis occupe une place. Enregistrez son JSON pour le modifier plus tard.')],
+    [t('Exact text', 'Texte exact'), t('Leave space in the illustration, then place editable labels in the text editor. Download the PNG, SVG or JSON project to reuse them.', 'Réservez de l’espace dans l’illustration, puis placez les libellés dans l’éditeur de texte. Téléchargez le PNG, le SVG ou le projet JSON pour les réutiliser.')],
+    [t('Protect the brief', 'Préserver les consignes'), t('List required subjects, relationships and words in “Constraints to keep in the brief”. Review the proposed brief and verify the result visually.', 'Inscrivez les sujets, les relations et les mots essentiels dans « Constraints to keep in the brief ». Relisez la proposition et vérifiez visuellement le résultat.')],
+    [t('Check an edit', 'Vérifier la retouche'), t('Compare with the original side by side. Equal dimensions also allow a slider and copying pixels from the parent outside the chosen zones. Save the checklist as JSON.', 'Comparez les deux images côte à côte. À dimensions égales, utilisez le curseur ou récupérez les pixels de l’original hors des zones choisies. Conservez la vérification en JSON.')],
+    [t('Compare recipes', 'Comparer les recettes'), t('Try “Quick sketch” when available. Reuse the same brief and seed to test another recipe. Check the new size and the details that mattered. Use the Lab to review archived comparisons.', 'Essayez « Quick sketch » si disponible. Reprenez la description et la graine pour tester une autre recette. Vérifiez la taille et les détails importants. Consultez les comparaisons archivées au laboratoire.')],
+    [t('Logo or sticker', 'Logo ou autocollant'), t('In Compose, open a photo or use the selected result as the background. Choose Add images to place up to eight PNG or JPEG layers. Drag a logo or use the alignment grid. A transparent PNG keeps its edges. This step runs in the browser.', 'Dans Compose, ouvrez une photo ou choisissez le résultat comme fond. Add images ajoute jusqu’à huit calques PNG ou JPEG. Déplacez le logo ou utilisez la grille. Le PNG garde sa transparence. Cette étape se fait dans le navigateur.')],
+    [t('My visuals', 'Mes visuels'), t('Save an original on this server, then find it by name or alias. Anyone with Workshop access can use it. Editing or archiving a visual leaves existing projects unchanged. Save the JSON project to keep all layers, including hidden ones.', 'My visuals conserve un original sur ce serveur. Retrouvez-le par nom ou surnom. Toutes les personnes ayant accès à l’Atelier peuvent l’utiliser. Modifier ou archiver un visuel ne change pas les projets existants. Le projet JSON conserve les calques, même masqués.')],
+    [t('Share with Family', 'Partager avec Famille'), t('Choose Share with Family in My visuals. Set a separate name, allow sticker or background use, then preview and confirm the copy. Check what is visible in the picture. Archiving the original keeps the copy available. Choose Withdraw from Family to stop sharing.', 'Dans My visuals, sélectionnez Share with Family. Choisissez un nom distinct et autorisez la pose comme autocollant ou comme fond. Vérifiez le contenu de l’image avant de confirmer. Archiver l’original laisse la copie accessible. Utilisez Withdraw from Family pour retirer le partage.')],
+    [t('Place logos automatically', 'Placement automatique des logos'), t('Give each shared sticker a distinct nickname. Try “Draw a rink with Boréal vs Rive, with Mont and Vague on the boards”. Check the positions in My collage. If the boards are hard to locate, drag the logos into place before downloading.', 'Donnez un surnom distinct à chaque autocollant partagé. Essayez « Dessine une patinoire Boréal contre Rive avec Mont et Vague sur les bandes ». Vérifiez les positions dans Mon collage. Si les bandes sont difficiles à repérer, faites glisser les logos avant de télécharger le résultat.')],
+    [t('Family collage', 'Collage dans Famille'), t('Open a finished drawing or choose a shared background. Try “Add the club logo as a sticker”. Pick one if several match. Move and resize the stickers and download the PNG before closing. No image model receives these pictures.', 'Ouvrez un dessin terminé ou choisissez un fond partagé. Essayez « Ajoute le logo du club ». Si plusieurs logos correspondent, touchez celui que vous voulez. Déplacez et redimensionnez les autocollants, puis téléchargez le PNG avant de fermer. Aucun modèle d’image ne reçoit ces copies.')]
+  ];
+  const messages = [
+    ['Image queued', t('Your request is waiting for its slot. Follow the existing receipt.', 'La demande attend son tour. Suivez le reçu existant.')],
+    ['GPU busy', t('The GPU was in use at launch. Check the operation before trying again.', 'La carte était occupée au démarrage. Vérifiez la demande avant un nouvel essai.')],
+    ['The image PC is unavailable or the required model is missing', t('The worker cannot be reached or the recipe is missing. Check the configured machines.', 'La machine est inaccessible ou la recette manque. Vérifiez les machines configurées.')],
+    ['Check again', t('After a lost reply, reopen the Workshop in the same tab. Check for the original receipt. If it is still missing, set it aside only to work on a different image.', 'Après une réponse perdue, rouvrez l’atelier dans le même onglet. Recherchez le reçu initial. S’il manque toujours, mettez la demande de côté uniquement pour travailler sur une autre image.')],
+    ['Uncertain state', t('Select “Check and recover” to look for the result and restore resources without repeating the render.', 'Choisissez « Check and recover » pour rechercher le résultat et restituer les ressources sans relancer le rendu.')],
+    ['Its archiving must be resumed', t('The image exists. Use “Check and recover” to resume storage without recomputing it.', 'L’image existe. Choisissez « Check and recover » pour reprendre le stockage sans refaire le calcul.')]
+  ];
+%>
+<main class="image-studio image-guide" lang="<%= fr ? 'fr' : 'en' %>">
   <header class="ax-head studio-header">
-    <h1 class="ax-head__title"><i class="fas fa-route" aria-hidden="true"></i> The path of an image.</h1>
-    <div class="ax-head__meta"><p class="ax-head__eyebrow">Image Workshop · How it works</p>
-      <p class="ax-head__sub">From your request to the kept file, then a few tips to get what you want.</p></div>
-    <div class="ax-head__actions"><a class="quiet-button guide-back" href="/images">← Back to the workshop</a></div>
+    <h1 class="ax-head__title"><%= t('How the Workshop works', 'Le fonctionnement de l’atelier') %></h1>
+    <div class="ax-head__actions">
+      <a class="quiet-button guide-back" href="/images"><%= t('← Workshop', '← Atelier') %></a>
+      <a class="quiet-button guide-back" href="/images/labo/"><%= t('Comparison Lab', 'Laboratoire') %></a>
+      <a class="quiet-button guide-back" href="/images/guide?lang=<%= fr ? 'en' : 'fr' %>" lang="<%= fr ? 'en' : 'fr' %>"><%= fr ? 'English' : 'Français' %></a>
+    </div>
   </header>
-
   <section class="guide-section" aria-labelledby="guide-map-title">
-    <div class="ax-head ax-head--section"><h2 class="ax-head__title" id="guide-map-title">One image at a time, on a single PC</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">01 · The path</p></div></div>
-    <p class="guide-lede">The image PC has a single graphics card, shared with the language models. To draw, AgentX borrows the card from them, computes the image, keeps the original, then gives the card back in the state it found it.</p>
-    <figure class="guide-map">
-      <div class="guide-scroll">
-        <svg viewBox="0 0 1000 440" role="img" aria-labelledby="guide-map-desc">
-          <desc id="guide-map-desc">Three ways to request an image lead to AgentX Core. Core borrows the graphics card from the language models, sends the work to the image PC’s keeper, which starts ComfyUI for the time of one image, keeps the original in the archive, then serves the image to whoever requested it.</desc>
-          <defs><marker id="guide-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="guide-head" d="M0 0L10 5L0 10z"/></marker>
-            <marker id="guide-arrow-back" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="guide-head" d="M10 0L0 5L10 10z"/></marker></defs>
-
-          <text class="guide-label" x="12" y="24">WHO ASKS</text>
-          <rect class="guide-box" x="12" y="38" width="190" height="64" rx="8"/><text x="26" y="64">This page</text><text class="guide-sub" x="26" y="84">brief, format, 2 references</text>
-          <rect class="guide-box" x="12" y="116" width="190" height="64" rx="8"/><text x="26" y="142">Nestor</text><text class="guide-sub" x="26" y="162">in a private conversation</text>
-          <rect class="guide-box" x="12" y="194" width="190" height="64" rx="8"/><text x="26" y="220">Family conversations</text><text class="guide-sub" x="26" y="240">one quick drawing per turn</text>
-          <path class="guide-wire" d="M202 70H224V148M202 226H224V148"/><path class="guide-wire" d="M202 148H262" marker-end="url(#guide-arrow)"/>
-
-          <rect class="guide-box" x="264" y="38" width="300" height="220" rx="8"/>
-          <text class="guide-title" x="280" y="66">AgentX Core</text><text class="guide-sub" x="280" y="86">receives, tracks and keeps each request</text>
-          <rect class="guide-step" x="280" y="100" width="268" height="30" rx="5"/><text x="292" y="120">1 · Preparation</text><text class="guide-sub" x="412" y="120">borrows the card</text>
-          <rect class="guide-step" x="280" y="136" width="268" height="30" rx="5"/><text x="292" y="156">2 · Computation</text><text class="guide-sub" x="412" y="156">sends the recipe</text>
-          <rect class="guide-step" x="280" y="172" width="268" height="30" rx="5"/><text x="292" y="192">3 · Archiving</text><text class="guide-sub" x="412" y="192">keeps the original</text>
-          <rect class="guide-step" x="280" y="208" width="268" height="30" rx="5"/><text x="292" y="228">4 · Restoration</text><text class="guide-sub" x="412" y="228">gives the card back</text>
-
-          <rect class="guide-zone" x="606" y="14" width="382" height="252" rx="10"/>
-          <text class="guide-label" x="620" y="36" id="guide-host">IMAGE PC</text>
-          <rect class="guide-box" x="620" y="50" width="168" height="64" rx="8"/><text x="634" y="76">Keeper</text><text class="guide-sub" x="634" y="96">always listening</text>
-          <rect class="guide-box" x="806" y="50" width="168" height="64" rx="8"/><text x="820" y="76">ComfyUI</text><text class="guide-sub" x="820" y="96">for one image</text>
-          <path class="guide-wire" d="M564 70H618" marker-end="url(#guide-arrow)"/><text class="guide-label" x="570" y="62">recipe</text>
-          <path class="guide-wire" d="M618 96H566" marker-end="url(#guide-arrow)"/><text class="guide-label" x="570" y="116">image</text>
-          <path class="guide-wire" d="M788 82H804" marker-end="url(#guide-arrow)"/>
-          <path class="guide-wire" d="M890 114V142" marker-end="url(#guide-arrow)"/>
-          <rect class="guide-gpu" x="620" y="144" width="354" height="74" rx="8"/>
-          <circle class="guide-ink" cx="662" cy="181" r="24"/><circle class="guide-ink" cx="662" cy="181" r="6"/><path class="guide-ink" d="M662 157v18M662 187v18M638 181h18M668 181h18"/>
-          <text class="guide-card" x="702" y="178" id="guide-gpu">Graphics card</text><text class="guide-sub" x="702" y="198" id="guide-vram">only one, shared</text>
-          <text class="guide-sub" x="620" y="246">Nothing else runs on it during the computation.</text>
-
-          <rect class="guide-box" x="264" y="318" width="300" height="64" rx="8"/><text x="280" y="344">Language models</text><text class="guide-sub" x="280" y="364">unloaded, then reloaded as they were</text>
-          <path class="guide-wire" d="M414 258V316" marker-end="url(#guide-arrow)" marker-start="url(#guide-arrow-back)"/>
-          <rect class="guide-box" x="700" y="318" width="274" height="64" rx="8"/><text x="716" y="344">Archive</text><text class="guide-sub" x="716" y="364">the original, under its fingerprint</text>
-          <path class="guide-wire" d="M564 190H586V292H836V316" marker-end="url(#guide-arrow)"/>
-          <path class="guide-wire" d="M836 382V416H106V260" marker-end="url(#guide-arrow)"/><text class="guide-label" x="330" y="408">the image returns to whoever requested it, fingerprint rechecked</text>
-        </svg>
-      </div>
-      <figcaption>The request first waits its turn in the queue. The four stages then appear during generation.</figcaption>
-    </figure>
+    <h2 id="guide-map-title"><%= t('From request to result', 'De la demande au résultat') %></h2>
+    <ol class="guide-steps">
+      <% for (const [title, text] of steps) { %><li><strong><%= title %></strong><p><%= text %></p></li><% } %>
+    </ol>
+    <p class="image-help"><%= t('“Timing and memory” separates the wait from execution. Worker times overlap these stages. Sampled GPU memory gives a lower bound. Older receipts may only have a total.', '« Timing and memory » distingue l’attente de l’exécution. Les temps de la machine recouvrent ces étapes. La mémoire graphique échantillonnée indique un minimum observé. Certains anciens reçus ne donnent que le total.') %></p>
   </section>
-
   <section class="guide-section" aria-labelledby="guide-recipes-title">
-    <div class="ax-head ax-head--section"><h2 class="ax-head__title" id="guide-recipes-title">What is installed right now</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">02 · The recipes</p></div></div>
-    <p class="guide-lede">This list is read from the service configuration when you open the page.</p>
-    <p id="guide-recipes-status" class="image-help" role="status">Reading the recipes…</p>
+    <h2 id="guide-recipes-title"><%= t('Configured recipes and workers', 'Recettes et machines configurées') %></h2>
+    <p class="guide-lede"><%= t('The list shows eligible workers in selection order. Core checks availability when accepting a request. The result identifies the assigned worker.', 'La liste indique les machines admissibles dans l’ordre de sélection. Core vérifie leur disponibilité à l’acceptation. Le résultat indique la machine retenue.') %></p>
+    <p id="guide-recipes-status" class="image-help" role="status"><%= t('Reading recipes…', 'Lecture des recettes…') %></p>
     <div id="guide-recipes" class="guide-cards"></div>
   </section>
-
   <section class="guide-section" aria-labelledby="guide-tips-title">
-    <div class="ax-head ax-head--section"><h2 class="ax-head__title" id="guide-tips-title">To get what you want</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">03 · Tips</p></div></div>
+    <h2 id="guide-tips-title"><%= t('Making and checking an image', 'Créer et vérifier une image') %></h2>
     <div class="guide-cards">
-      <article><h3>Edit an image</h3><p>Attach the image, then write what changes <strong>and</strong> what must stay. “Only change the red pot to cobalt blue. Keep the characters, the table and the lighting.” works better than “make the pot blue”.</p></article>
-      <article><h3>Keep a composition</h3><p>A seed finds settings again, not an image. To start again from a creation you like, attach it as a reference from the library.</p></article>
-      <article><h3>Exact names and text</h3><p>For a diagram or a poster, prepare an illustration with empty slots. Then add the labels with “Exact, editable text”: you can correct them, move them and download a PNG, an SVG or the JSON project.</p></article>
-      <article><h3>Keep the brief’s intentions</h3><p>Add the required subjects, relations and important words in “Constraints to keep in the brief”. They stay word for word when Hermes rewrites the description. Then check that they are present in the result.</p></article>
-      <article><h3>Show the composition</h3><p>Place named zones in “Composition sketch”, then attach the guide as a reference. It takes one of the two available slots. Save its JSON project to change the placement later.</p></article>
-      <article><h3>Review an edit</h3><p>“Compare with the parent original” shows both archives side by side, or with a sliding divider when their dimensions match. Note the kept elements and the differences in your checklist, then save the JSON review.</p></article>
-      <article><h3>Keep the rest of the image</h3><p>With a parent and an edit of the same dimensions, choose the rectangles to take back in “Keep the parent outside the chosen zones”. The composition checks the kept pixels before the PNG and the receipt are downloaded.</p></article>
-      <article><h3>Two references</h3><p>Give each one a role: “image 2 is only a material sample; apply it to the orange robot in image 1”. Without a role, the model may repaint the wrong element.</p></article>
-      <article><h3>Quick try, then polished render</h3><p>Look for the idea with the recipe that has the fewest steps. When the brief is right, redo it with the polished recipe, attaching the try if you want to keep its composition.</p></article>
-      <article><h3>Logo or sticker</h3><p>Asking for a transparent background has not given a usable result in our trials. Ask for a plain background instead and cut it out afterwards.</p></article>
+      <% for (const [title, text] of tips) { %><article><h3><%= title %></h3><p><%= text %></p></article><% } %>
     </div>
   </section>
-
   <section class="guide-section" aria-labelledby="guide-blocked-title">
-    <div class="ax-head ax-head--section"><h2 class="ax-head__title" id="guide-blocked-title">What the messages mean</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">04 · When it gets stuck</p></div></div>
+    <h2 id="guide-blocked-title"><%= t('Understanding a delay or failure', 'Comprendre une attente ou un échec') %></h2>
     <dl class="guide-messages">
-      <div><dt>“Image queued”</dt><dd>The request is recorded and waits for its slot. Only one image uses the card at a time. Check the same receipt; there is no need to repeat the request.</dd></div>
-      <div><dt>“GPU busy”</dt><dd>The check at launch found another use of the card. Check the result of this operation before deciding on a new try.</dd></div>
-      <div><dt>“The image PC is unavailable or the required model is missing”</dt><dd>The keeper does not answer, or the requested recipe is not installed. The request is refused before it enters the queue.</dd></div>
-      <div><dt>“Uncertain state”</dt><dd>AgentX no longer knows whether the image was computed, for example after a restart. Use “Check and recover”: it finds the result without ever restarting the computation.</dd></div>
-      <div><dt>“Its archiving must be resumed”</dt><dd>The image exists but could not be kept. The retry stores the original without recomputing it.</dd></div>
+      <% for (const [title, text] of messages) { %><div><dt lang="en"><%= title %></dt><dd><%= text %></dd></div><% } %>
     </dl>
-    <p class="image-help">An accepted image may start once within the 15 minutes following its request. If the slot expires, it is cancelled. The result stays viewable and an uncertain computation is never restarted automatically.</p>
   </section>
 </main>

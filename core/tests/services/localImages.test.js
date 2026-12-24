@@ -83,6 +83,20 @@ describe('durable local image operations', () => {
     expect(client.readPreviews).toHaveBeenCalledWith(first.id, expect.objectContaining({ onFrame: expect.any(Function) }));
     expect((await service.image(first.id)).bytes).toEqual(bytes);
   });
+  test('a lost write acknowledgment requires observation of the original identity even on HTTP error', async () => {
+    const create = ImageOperation.create.bind(ImageOperation);
+    const spy = jest.spyOn(ImageOperation, 'create').mockImplementationOnce(async (...args) => {
+      await create(...args);
+      throw Object.assign(new Error('Interrupted after write'), { statusCode: 503 });
+    });
+    const actionKey = require('node:crypto').randomUUID();
+    try {
+      await expect(service.accept({ actionKey, prompt: 'A lake' })).rejects.not.toHaveProperty('beforeAcceptance');
+      const id = await service.studioAction(actionKey);
+      expect(await service.get(id)).toMatchObject({ id, state: 'queued' });
+      expect(client.submit).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
   test('a render service without Ollama inventory refuses before creating an operation or acquiring GPU resources', async () => {
     fetchRunningModelInfosStrict.mockRejectedValueOnce(new Error('synthetic inventory timeout'));
     await expect(service.accept({ actionKey: 'unreachable-inventory', prompt: 'A lake' }))
@@ -380,16 +394,22 @@ describe('durable local image operations', () => {
     await service.dispatchQueued(); await waitFor(second.id, 'completed');
     expect(client.submit).toHaveBeenCalledTimes(2);
   });
-  test('waits in the durable queue behind coding work, then dispatches exactly once after release', async () => {
+  test.each([-60000, 60000, null])('waits in the durable queue, dispatches once and reports only valid intervals (offset %s)', async offset => {
     const queue = require('../../src/services/heavyWorkQueueService');
     const blocker = await queue.submit({ key: 'synthetic-coding', title: 'Synthetic coding', kind: 'diagnostic',
       hosts: ['http://127.0.0.1:11434'], estimatedMinutes: 5, source: { type: 'coding' } }, 'fixture');
     const slot = await queue.reserve(blocker.id, { expectedRevision: blocker.revision, start: new Date().toISOString() }, 'fixture');
     const op = await service.accept({ actionKey: 'image-waits', prompt: 'A synthetic lake' });
     expect(op.state).toBe('queued'); expect(op.queueRequestId).toBeTruthy(); expect(client.submit).not.toHaveBeenCalled();
+    // Only the wait interval includes the time between acceptance and dispatch.
+    await ImageOperation.collection.updateOne({ _id: op.id }, { $set: { createdAt: offset === null ? null : new Date(Date.now() + offset) } });
     await queue.cancel(slot.id, { expectedRevision: slot.revision }, 'fixture');
     await Promise.all([service.dispatchQueued(), service.dispatchQueued()]);
-    await waitFor(op.id, 'completed');
+    const done = await waitFor(op.id, 'completed');
+    if (offset < 0) {
+      expect(done.timings.waitMs).toBeGreaterThanOrEqual(-offset);
+      expect(done.timings.totalMs).toBeLessThan(done.timings.waitMs);
+    } else expect(done.timings).not.toHaveProperty('waitMs');
     expect(client.submit).toHaveBeenCalledTimes(1);
     expect((await service.accept({ actionKey: 'image-waits', prompt: 'A synthetic lake' })).id).toBe(op.id);
   });
@@ -473,6 +493,7 @@ describe('durable local image operations', () => {
     const phases = op => Object.keys(op.timings.phasesMs);
     const expectPhases = (op, names) => {
       expect(phases(op)).toEqual(names);
+      expect(op.timings.waitMs).toBeGreaterThanOrEqual(0);
       const values = Object.values(op.timings.phasesMs);
       expect(values.every(value => Number.isInteger(value) && value >= 0)).toBe(true);
       expect(values.reduce((sum, value) => sum + value, 0)).toBeLessThanOrEqual(op.timings.totalMs);
@@ -515,6 +536,7 @@ describe('durable local image operations', () => {
         state: 'completed', request: { prompt: 'A lake' }, profile: { id: 'quality', label: 'Test image' }, runtimeRestored: true,
         timings: { totalMs: 4200 }, createdAt: new Date(), updatedAt: new Date() });
       const legacy = await service.get('legacy-image-operation');
+      expect(legacy.timings).not.toHaveProperty('waitMs');
       expect(legacy).toMatchObject({ state: 'completed', runtimeRestored: true, timings: { totalMs: 4200 }, resources: null });
     });
   });

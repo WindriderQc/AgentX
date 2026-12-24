@@ -281,3 +281,27 @@ describe('Canvas and SVG exact-text placement', () => {
     expect(() => projects.draw(context(50, 30), project(), { width: 100, height: 60 })).toThrow('Canvas dimensions');
   });
 });
+
+describe('Lettering proof', () => {
+  test('checks borders, solid contrast, transparent labels and a substituted font without modifying the project', () => {
+    const input = project('Été');
+    const label = input.labels[0];
+    label.background = '#fff';
+    label.color = '#000000';
+    input.labels.push({ ...label, id: 'faint', color: '#fff', x: 1 },
+      { ...label, id: 'clear', background: null, text: 'Été\nà\nQuébec' });
+    const ctx = context();
+    ctx.measureText.mockImplementation(text => ({ width: text.length * (ctx.font.includes('monospace') ? 8 : 6) }));
+    const before = JSON.stringify(input);
+    expect(projects.review(input, ctx)).toEqual({ fallback: true, labels: [
+      { clipped: false, contrast: 21 }, { clipped: true, contrast: 1 }, { clipped: true, contrast: null }
+    ] });
+    expect(JSON.stringify(input)).toBe(before);
+    expect(ctx.restore).toHaveBeenCalled();
+  });
+  test('checks measured glyph bounds beyond the advance width', () => {
+    const ctx = context();
+    ctx.measureText.mockImplementation(() => ({ width: 10, actualBoundingBoxLeft: 27, actualBoundingBoxRight: 10 }));
+    expect(projects.review(project('É'), ctx).labels[0].clipped).toBe(true);
+  });
+});

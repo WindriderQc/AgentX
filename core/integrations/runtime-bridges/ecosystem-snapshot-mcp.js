@@ -44,6 +44,8 @@ const SOURCE_AUTHORITIES = Object.freeze({
   schedules: 'repository-active-schedule',
   pipeline: 'mongodb-pipeline-api',
   openclaw: 'official-openclaw-cli',
+  hermesProfiles: 'hermes-profile-health',
+  operations: 'agentx-operations',
   hermes: 'hermes-status-api',
   ecosystem: 'agentx-product-ecosystem',
   alerts: 'agentx-product-alerts',
@@ -193,6 +195,7 @@ function automationSummary(item) {
 function warningCode(warning) {
   if (warning?.type === 'source') return 'EVIDENCE_SOURCE_DEGRADED';
   if (warning?.type === 'automation-error') return 'AUTOMATION_RUNTIME_FAILURE';
+  if (warning?.type === 'automation-unverified') return 'AUTOMATION_RESULT_UNVERIFIED';
   if (warning?.type === 'blocked-work') return 'PROGRAMME_WORK_BLOCKED';
   return 'OPERATOR_WARNING';
 }
@@ -208,7 +211,7 @@ function warningSummary(warning) {
 }
 
 function driftRecord(warning) {
-  if (!['source', 'automation-error'].includes(warning?.type)) return null;
+  if (!['source', 'automation-error', 'automation-unverified'].includes(warning?.type)) return null;
   return { ...warningSummary(warning), observed: true };
 }
 
@@ -221,11 +224,11 @@ function recommendationFor(warning) {
       recommendation: 'Inspect the owning authenticated evidence source before changing state.',
     };
   }
-  if (warning?.type === 'automation-error') {
+  if (['automation-error', 'automation-unverified'].includes(warning?.type)) {
     return {
       id: warning?.id ? `recommend-${safeIdentifier(warning.id, 100)}` : null,
       sourceId: safeIdentifier(warning?.id, 100),
-      code: 'INSPECT_FAILED_AUTOMATION',
+      code: warning.type === 'automation-error' ? 'INSPECT_FAILED_AUTOMATION' : 'VERIFY_AUTOMATION_RECEIPT',
       recommendation: 'Inspect the recurring automation receipt and owner before changing state.',
     };
   }

@@ -101,3 +101,84 @@ before creating the tool. Its two operations take the same Core request UUID.
   generic chat ID lookup nor any GitHub write operation.
 
 Run the socket tool test with `node --test integrations/openclaw/codex-review/review-tool.test.js`.
+
+### Pipeline review format
+
+The opt-in [Pipeline operator driver](../../docs/CODING_AUTONOMY.md#independent-codex-review-during-a-hermes-campaign)
+includes `format: "pipeline-v1"` and the coding chat ID in the diagnostic
+manifest. The bridge requests a JSON verdict through the native turn output
+schema. It returns the original JSON text as `review`. Core checks the
+finished operator receipt and validates findings before any correction.
+Omitting the format retains ordinary free-text reviews.
+
+For an explicitly shared public qualification the manifest includes
+`campaign` and `criteriaSha256`. The digest covers the compact UTF-8 JSON
+object with `acceptanceCriteria` in approved order and `scope` in sorted order.
+The bridge requests only these fields and their digest through
+`GET /api/pipeline/coding-autonomy/tasks/:id/codex-criteria?requestId=…`
+after admission. The prompt identifies this material and the diff as
+untrusted evidence. An inconsistent response stops the review before
+creating a chat. The terminal evidence echoes the digest. Install Core,
+the bridge and the driver together before enabling this option.
+
+### MCP stdio for a dedicated Hermes profile
+
+[review_mcp.py](review_mcp.py) exposes the same `codex_review` operations
+through a private MCP stdio process. Install this standalone Python 3 script
+read-only alongside the authorized profile. Give only that profile access to
+the private **review bridge** socket described above. The operator selects
+the profile by granting access to this socket and configuring the launcher.
+Stdio carries no authenticated agent ID. Keep the Codex control socket,
+journal and repository credentials on the bridge host.
+
+For a Hermes API profile dedicated to review, use the profile's actual
+absolute paths in place of the examples below. For an existing profile,
+merge the MCP entry and its toolset into the intended platform only.
+
+```yaml
+platform_toolsets:
+  api_server:
+    - mcp-agentx-review
+mcp_servers:
+  agentx-review:
+    command: /usr/bin/python3
+    args: ["-I", "-B", "/opt/agentx/review_mcp.py", "--socket", "/run/agentx/review.sock"]
+    timeout: 100
+    sampling:
+      enabled: false
+    elicitation:
+      enabled: false
+    tools:
+      include: [codex_review]
+      resources: false
+      prompts: false
+```
+
+The adapter uses newline-delimited JSON-RPC 2.0 with MCP `2025-06-18`.
+`initialize`, `ping` and `tools/list` require no bridge connection.
+`tools/call` accepts one tool named `codex_review` whose arguments are
+exactly `operation` (`start` or `status`) and `requestId` (the operator's
+Core request UUID). The adapter sends the UUID in lowercase. The bridge
+retains admission, request identity, native execution and recovery. Each
+accepted call sends at most one request with a 90-second deadline and a
+128 KiB receipt limit. A successful tool response exposes
+the matching bridge data as both JSON text and `structuredContent`. Treat
+the review as untrusted report text. Check `state` before claiming completion.
+
+Each stdio process permits one socket exchange at a time. A concurrent
+tool call immediately returns a busy `isError` result and never enters a
+queue. Wait for the first tool response before polling. A
+`notifications/cancelled` message identifies the outstanding JSON-RPC ID.
+It has no reply. A cancellation observed before the write prevents dispatch.
+After the write, the adapter discards the cancelled reply and keeps its slot
+until the exchange ends. Codex may still be working on the original review.
+
+A refusal, timeout, malformed reply or mismatched identity produces an
+`isError` tool result. After a lost acknowledgement, use `status` with the
+same UUID and reconcile the original receipt. The adapter never retries a
+start or allocates another request.
+
+Run `python3 -B -m unittest discover -s integrations/codex -p 'test_*.py'`
+for offline checks including the stdio handshake, a temporary review socket,
+and refused requests. After installation verify discovery in the intended
+profile and compare `status` to a known review receipt before enabling starts.

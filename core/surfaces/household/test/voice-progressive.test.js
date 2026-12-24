@@ -36,6 +36,46 @@ test('long speech bounds rolling work and retains every sample for final recogni
   assert.equal(complete.length, 31000); assert.equal(e.completedEarlyId, final.id);
 });
 
+test('repeated short pauses cannot keep uploading a growing prefix, even with a free decoder', () => {
+  for (const standby of [true, false]) {
+    const e = Object.assign(new Endpoint(1000), { progressive: true, earlySilenceMs: 200, standby });
+    const offers = [];
+    for (let i = 0; i < 3000; i++) {
+      assert.equal(e.push(block(i % 30 < 27)), null);
+      for (const event of e.drain()) if (event.type === 'early') offers.push(event.samples.length);
+    }
+    assert.equal(offers[0], 2000, 'the first rolling recognition is still prompt');
+    assert.equal(offers[1], 2900, 'a 200 ms pause still starts recognition');
+    assert.ok(offers.length <= (standby ? 2 : 8), String(offers.length));
+    assert.ok(offers.filter(length => length > 15000).length <= 1);
+    assert.ok(offers.every(length => length <= 45000));
+    assert.equal(e.push(block(true)), null);
+    let complete;
+    for (let i = 0; i < 10; i++) complete = e.push(block(false));
+    assert.equal(complete.length, 301100);
+    assert.ok(complete[300099] > 0, 'speech after the budget remains in the recording');
+    assert.equal(e.completedEarlyId, null, 'resumed speech requires the full recording');
+    e.drain();
+    e.push(block(true)); e.push(block(false)); e.push(block(false));
+    assert.equal(e.drain()[0].samples.length, 300, 'a new utterance gets its own budget');
+  }
+});
+
+test('only one long pause can speculate and very long captures wait for the actual endpoint', () => {
+  for (const seconds of [20, 60]) {
+    const e = Object.assign(new Endpoint(1000), { earlySilenceMs: 500 });
+    for (let i = 0; i < seconds * 10; i++) e.push(block(true));
+    for (let i = 0; i < 5; i++) e.push(block(false));
+    assert.equal(e.drain().length, seconds === 20 ? 1 : 0);
+    e.push(block(true));
+    let clip;
+    for (let i = 0; i < 10; i++) clip = e.push(block(false));
+    assert.ok(!e.drain().some(event => event.type === 'early'));
+    assert.equal(clip.length, seconds * 1000 + 1600);
+    assert.equal(e.completedEarlyId, null);
+  }
+});
+
 test('one speculative request runs while only the latest waiting audio is retained', async () => {
   const calls = [], signals = [], gates = [];
   const scheduler = new SpeculativeRecognition((blob, language, signal) => {
@@ -145,8 +185,18 @@ test('tentative captions respect standby, the current utterance, abort and hidde
   await offer('une conversation dans la pièce');
   await offer('Hey Nestor');
   await offer('Hey Nestor, stop');
+  conversation.captureFollowup = true;
+  conversation.session = { defaultLanguage: 'fr' };
+  conversation.selection.language = 'auto';
+  await offer('Daw-Nestor !');
+  await offer('DOG NESTOR.');
   assert.equal(status.textContent, '');
   assert.equal(caption.firstCaptionAt(), undefined);
+  conversation.selection.language = 'en';
+  await offer('Dog Nestor!');
+  assert.match(status.textContent, /Dog Nestor!/);
+  caption.reset();
+  conversation.captureFollowup = false;
   await offer('Hey Nestor, trouve un livre');
   assert.equal(caption.firstCaptionAt(), 100);
   now = 200;

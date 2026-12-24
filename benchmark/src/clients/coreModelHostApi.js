@@ -66,9 +66,10 @@ async function loadCorePublicConfig({ signal } = {}) {
  * the same way they did with the old sovereignty endpoint.
  * @returns {Promise<Object[]>} Array of { host, pinnedModels, ... }
  */
-async function getDedicationStatuses() {
+async function getDedicationStatuses({ signal } = {}) {
   const data = await coreRequest('/api/nerve-center/host-preferences', {
     operationId: CORE_OPERATIONS.HOST_PREFERENCES,
+    signal,
   });
   const prefs = Array.isArray(data) ? data : (data.data || []);
   return prefs.map(p => ({

@@ -674,8 +674,9 @@ async function startOperationalDaemons() {
         name: 'finance-inbox',
         label: 'Finance Inbox',
         start: async () => {
-          inbox.start();
-          console.log(`   ✓ Finance Inbox: Active (every ${Math.round(inbox.settings.pollMs / 60000)} min)`);
+          if (!inbox.start()) throw new Error('Finance inbox could not start');
+          const cadence = inbox.settings.scheduleEnabled ? `every ${Math.round(inbox.settings.pollMs / 60000)} min` : 'external schedule';
+          console.log(`   ✓ Finance Inbox: Active (${cadence})`);
         },
         stop: async () => inbox.stop()
       });

@@ -93,35 +93,52 @@ const INTERACTIVE_POLL_MS = 2000;
 async function withInferenceRetry(operation, options = {}) {
   const { host = null, signal, now = Date.now, wait = sleep, interactive = false, interactiveWaitMs } = options;
   const priority = host ? require('../interactivePriorityService') : null;
-  if (options.skipInteractiveWait === true || !priority || !(interactive === true || priority.householdTurnActive())) return retryPolicy(operation, options);
+  const service = options.waitForWorkload === true;
+  if (options.skipInteractiveWait === true || !priority || !(service || interactive === true || priority.householdTurnActive())) return retryPolicy(operation, options);
   const endConversation = interactive === true ? priority.beginHouseholdTurn() : () => {};
   try {
     const waitMs = Math.min(priority.INTERACTIVE_WAIT_MS, Number(interactiveWaitMs) || priority.INTERACTIVE_WAIT_MS);
-    return await interactiveWait(operation, options, priority, { host, signal, now, wait, waitMs });
+    const result = await interactiveWait(operation, service ? { ...options, enabled: false } : options,
+      priority, { host, signal, now, wait, waitMs, service });
+    if (service && result.ok) {
+      const settled = () => priority.serviceTurnEnded(host);
+      if (!result.stream) settled();
+      else result.completion?.then(settled, () => {});
+    }
+    return result;
   } finally {
     endConversation();
   }
 }
 
-async function interactiveWait(operation, options, priority, { host, signal, now, wait, waitMs }) {
+async function interactiveWait(operation, options, priority, { host, signal, now, wait, waitMs, service }) {
   const startedAt = now();
+  const deadline = service && Number.isFinite(options.workloadWaitUntil)
+    ? Math.min(startedAt + waitMs, options.workloadWaitUntil) : startedAt + waitMs;
   let notified = false;
   for (;;) {
     try {
       return await retryPolicy(operation, options);
     } catch (error) {
-      const cause = error.failure?.cause || classifyFailure(error).cause;
-      if (signal?.aborted || error.isCallerCancellation || !INTERACTIVE_CAUSES.has(cause)) throw error;
-      if (now() - startedAt + INTERACTIVE_POLL_MS >= waitMs) {
-        priority.noteBusy();
+      const failure = error.failure || classifyFailure(error);
+      if (signal?.aborted || error.isCallerCancellation || error.inferenceQuarantineError
+        || !INTERACTIVE_CAUSES.has(failure.cause) || failure.safeToRetry !== true) throw error;
+      // Return this same pre-dispatch refusal to the caller's continuity policy.
+      if (!service && options.skipWorkloadWait?.(error)) throw error;
+      if (service && (failure.retryable !== true || error.claimSource === 'manual'
+        || !['BENCHMARK_CLAIM_ACTIVE', 'RUNTIME_INFERENCE_ADMISSION_DENIED'].includes(error.code))) throw error;
+      if (now() + INTERACTIVE_POLL_MS >= deadline) {
+        if (!service) priority.noteBusy();
         throw error;
       }
       await priority.requestYield(host).catch(() => {});
-      if (!notified) {
+      if (service && now() + INTERACTIVE_POLL_MS >= deadline) throw error;
+      if (!service && !notified) {
         notified = true;
         priority.noteWaiting(host);
       }
       await wait(INTERACTIVE_POLL_MS, undefined, { signal });
+      if (service && now() >= deadline) throw error;
     }
   }
 }

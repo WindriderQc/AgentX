@@ -68,6 +68,12 @@ describe('Council stale session reconciliation', () => {
     expect(Roundtable.findById).toHaveBeenCalledWith('abc123');
   });
 
+  test('the mirror can list sessions without any stale session write', async () => {
+    await listRoundtables({ limit: 10, readOnly: true });
+    expect(Roundtable.find).toHaveBeenCalledTimes(1);
+    expect(Roundtable.updateMany).not.toHaveBeenCalled();
+  });
+
   test('a reconcile failure does not block reads', async () => {
     Roundtable.updateMany.mockRejectedValueOnce(new Error('mongo down'));
     await expect(getRoundtable('abc123')).resolves.toBeNull();

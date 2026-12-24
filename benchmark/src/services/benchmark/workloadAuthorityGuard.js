@@ -14,6 +14,7 @@
  * Moved out of benchmarkAuthorityReconciliation.js, which re-exports these.
  */
 
+const { isDeepStrictEqual } = require('node:util');
 const BenchmarkAuthorityReconciliation = require('../../../models/BenchmarkAuthorityReconciliation');
 const { getWorkloadRecoveryIdentity } = require('../../clients/coreApiClient');
 
@@ -55,13 +56,13 @@ async function prepareWorkloadAuthority({ workloadId, batchId = null, phase = 'w
         ownerId: '', ownerEpoch: '', ownerClaimedAt: ''
       }
     },
-    { new: true }
+    { returnDocument: 'after' }
   ).lean();
   if (rearmed) return rearmed;
   return BenchmarkAuthorityReconciliation.findOneAndUpdate(
     { resultId },
     { $setOnInsert: { resultId, ...fields } },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   ).lean();
 }
 
@@ -79,16 +80,37 @@ async function verifyWorkloadAuthority(workloadId, receipt = {}) {
         verifiedAt: new Date().toISOString()
       }
     } },
-    { new: true }
+    { returnDocument: 'after' }
   ).lean();
   if (!updated) throw new Error(`Workload authority guard ${workloadKey} could not be verified`);
   return updated;
 }
 
+// Core's recovery read adds only the transport marker "recovered". Compare the
+// whole wire receipt, including nested timestamps which Mongo can return as Dates.
+function releaseProof({ recovered, ...receipt }) {
+  return JSON.parse(JSON.stringify(receipt));
+}
+
 async function resolveWorkloadAuthority(workloadId, releaseReceipt) {
   const workloadKey = String(workloadId || '');
+  const identity = { resultId: `workload:${workloadKey}`, workloadId: workloadKey };
+  const failure = new Error(`Workload authority guard ${workloadKey} terminal receipt could not be projected`);
+  if (releaseReceipt?.released !== true
+    || (releaseReceipt.workloadId !== undefined && releaseReceipt.workloadId !== workloadKey)) throw failure;
+
+  // Older callers can supply a minimal receipt on the first write. Fence every
+  // identity field we have so a late release cannot resolve a rearmed guard.
+  for (const [key, value] of Object.entries({
+    admissionId: releaseReceipt.admissionId, admissionGeneration: releaseReceipt.generation,
+    admissionPrincipal: releaseReceipt.principal, recoveryId: releaseReceipt.recoveryId
+  })) {
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !value) throw failure;
+    identity[key] = value;
+  }
   const updated = await BenchmarkAuthorityReconciliation.findOneAndUpdate(
-    { resultId: `workload:${workloadKey}`, workloadId: workloadKey, state: { $in: ['verified', 'releasing'] } },
+    { ...identity, state: { $in: ['verified', 'releasing'] } },
     { $set: {
       state: 'resolved',
       reason: null,
@@ -98,10 +120,24 @@ async function resolveWorkloadAuthority(workloadId, releaseReceipt) {
       ownerEpoch: null,
       ownerClaimedAt: null
     } },
-    { new: true }
+    { returnDocument: 'after' }
   ).lean();
-  if (!updated) throw new Error(`Workload authority guard ${workloadKey} terminal receipt could not be projected`);
-  return updated;
+  if (updated) return updated;
+
+  // The reconciler can win the race between Core's release and our projection.
+  // Only a full native proof allows an idempotent read, never another write.
+  if (!identity.admissionId || !identity.admissionGeneration || !identity.admissionPrincipal
+    || !identity.recoveryId || releaseReceipt.workloadId !== workloadKey
+    || releaseReceipt.coordinationKind !== 'workload' || releaseReceipt.recoveryRequired !== true
+    || !releaseReceipt.recoveryGeneration || releaseReceipt.recoveryState !== 'RESTORED'
+    || releaseReceipt.recoveryReceipt?.contract !== 'agentx.workload-recovery/v1'
+    || releaseReceipt.recoveryReceipt.event !== 'authority-restored'
+    || !Number.isFinite(Date.parse(releaseReceipt.releasedAt))) throw failure;
+  const resolved = await BenchmarkAuthorityReconciliation.findOne({ ...identity, state: 'resolved' }).lean();
+  if (!resolved?.releaseReceipt || !isDeepStrictEqual(releaseProof(resolved.releaseReceipt), releaseProof(releaseReceipt))) {
+    throw failure;
+  }
+  return resolved;
 }
 
 module.exports = { prepareWorkloadAuthority, verifyWorkloadAuthority, resolveWorkloadAuthority };

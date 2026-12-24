@@ -22,6 +22,9 @@ const INDEX_SPECS = [
   { collection: 'nas_files', key: { category: 1, mtime: -1 }, options: { name: 'category_mtime' } },
   // Scan prune ({ path prefix, scan_id }) and the browser's scan_id filter.
   { collection: 'nas_files', key: { scan_id: 1, path: 1 }, options: { name: 'scan_path' } },
+  { collection: 'network_device_history', key: { at: -1, _id: -1 }, options: { name: 'network_changes' } },
+  { collection: 'network_devices', key: { firstSeen: -1, _id: -1 }, options: { name: 'network_arrivals' } },
+  { collection: 'network_device_history', key: { deviceId: 1, _id: -1 }, options: { name: 'device_history' } },
   { collection: 'network_devices', key: { mac: 1 }, options: { name: 'mac_unique', unique: true, partialFilterExpression: MAC_UNIQUE_PARTIAL } },
   { collection: 'network_devices', key: { lastSeen: -1 }, options: { name: 'last_seen_desc' } },
   { collection: 'network_devices', key: { scanSource: 1 }, options: { name: 'scan_source' } },

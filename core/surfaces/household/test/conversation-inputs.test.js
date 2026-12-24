@@ -60,3 +60,16 @@ test('incompatible drafts stay local, and a retained draft reuses uploaded refer
   drafts.clear();
   assert.equal(drafts.hasFiles(), false);
 });
+
+test('transcript attachments keep session-scoped links and lazy image previews', () => {
+  const context = { window: {}, document: { createElement: tag => ({ tag, prepend(child) { this.preview = child; } }) } };
+  vm.runInNewContext(fs.readFileSync(require.resolve('../public/conversation-attachments.js'), 'utf8'), context);
+  const links = [];
+  context.window.NestorConversationAttachments.appendLinks({ append: link => links.push(link) },
+    [{ id: 'a/b', kind: 'image', name: 'sample.png' }, { id: 'text', name: 'sample.txt' }], '/sessions', 'one two');
+  assert.equal(links[0].href, '/sessions/one%20two/attachments/a%2Fb');
+  assert.equal(links[0].preview.src, links[0].href);
+  assert.equal(links[0].preview.loading, 'lazy');
+  assert.equal(links[1].textContent, 'sample.txt');
+  assert.equal(links[1].preview, undefined);
+});

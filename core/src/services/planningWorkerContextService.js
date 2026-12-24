@@ -167,6 +167,14 @@ async function buildPlanningWorkerContext(task, { maxChars = DEFAULT_MAX_CHARS }
 
 // Planning is optional for execution: a read failure is reported, never fatal.
 async function safePlanningWorkerContext(task, options) {
+  const brief = task?.codingBrief;
+  if (brief?.approval?.queueRequestId && brief.approval.queueRequestId === task.codingAutonomy?.queueRequestId) {
+    if (!require('./pipelineBrief').current(task) || brief.fingerprint !== brief.approval.planFingerprint)
+      throw overflow('The reviewed plan changed.');
+    const text = [NOTICE, brief.plan.text, ...brief.plan.steps].join('\n');
+    if (text.length > 3000) throw overflow('The complete reviewed plan exceeds the worker context.');
+    return { ...empty('available'), text, budget: { maxChars: 3000, usedChars: text.length, truncated: false } };
+  }
   try { return await buildPlanningWorkerContext(task, options); }
   catch (error) { if (error.code === 'PLANNING_CONTEXT_OVERFLOW') throw error; return empty('unavailable'); }
 }

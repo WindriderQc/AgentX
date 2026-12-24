@@ -937,3 +937,25 @@
 
 .dc.dy { background: rgba(102, 187, 106, 0.12); color: var(--r-good);  }
 .dc.dn { background: rgba(239,  83,  80, 0.12); color: var(--r-error); }
+
+/* Keep native select labels from widening the judge and reasoning controls. */
+#bv2-judge-roster > .bf-two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 640px) {
+  #bv2-judge-roster > .bf-two-col { grid-template-columns: minmax(0, 1fr); }
+}
+.bf-options-card > .bf-field-mini,
+.bf-reasoning-budget {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.35rem;
+  margin: 0.75rem 0;
+  color: var(--r-text);
+  line-height: 1.4;
+}
+.bf-judge-tests-grid .bf-select { width: 100%; min-width: 0; box-sizing: border-box; }
+#bv2-prompt-suite { display: block; max-width: 100%; box-sizing: border-box; }
+@media (max-width: 360px) { #bv2-prompt-suite { font-size: .8rem; } }
+.bf-reasoning-budget select:focus-visible { outline: 2px solid var(--r-active); outline-offset: 2px; }
+.bf-reasoning-budget select:has(option:checked:not([value=""])) { border-color: var(--r-active); }
+.bf-reasoning-budget select:disabled { cursor: default; color: var(--r-text-dim); }
+.bf-reasoning-budget small { color: var(--r-text-muted); font-size: 0.8rem; }

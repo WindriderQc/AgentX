@@ -67,6 +67,37 @@ describe('WorkerReceipt v1', () => {
     expect(receipt.fingerprint).not.toBe(legacy.fingerprint);
     expect(() => normalizeWorkerReceipt(receiptInput(envelope, { execution: { ...execution, noMemory: false } }), { envelope }))
       .toThrow(expect.objectContaining({ code: 'EXECUTION_EVIDENCE_INVALID' }));
+
+    const observed = { reasoningEffort: 'low', outputLimitMode: 'verified-usage', providerMaxOutputTokens: 128000 };
+    const withEvidence = fields => normalizeWorkerReceipt(
+      receiptInput(envelope, { execution: { ...execution, ...fields } }), { envelope });
+    const subscription = withEvidence(observed);
+    expect(projectWorkerReceiptPublic(subscription).execution).toEqual({ ...execution, ...observed });
+    expect(subscription.fingerprint).not.toBe(receipt.fingerprint);
+    for (const key of Object.keys(observed)) {
+      const missing = { ...observed };
+      delete missing[key];
+      expect(() => withEvidence(missing)).toThrow(expect.objectContaining({ code: 'EXECUTION_EVIDENCE_INVALID' }));
+    }
+    for (const bad of [{ reasoningEffort: 'off' }, { outputLimitMode: 'requested' },
+      { providerMaxOutputTokens: 0 }, { providerMaxOutputTokens: 2.5 }, { providerMaxOutputTokens: '128000' }]) {
+      expect(() => withEvidence({ ...observed, ...bad })).toThrow(expect.objectContaining({ code: 'EXECUTION_EVIDENCE_INVALID' }));
+    }
+
+    const hermes = { ...execution, ...observed, source: 'hermes' };
+    const raw = receiptInput(envelope, { execution: hermes });
+    raw.identity.harness.name = 'hermes';
+    raw.identity.provider.name = 'openai';
+    raw.identity.adapter.name = 'hermes-subscription';
+    raw.identity.api.name = 'hermes-codex-responses';
+    expect(projectWorkerReceiptPublic(raw).execution).toEqual(hermes);
+    for (const change of [{ execution: undefined }, { execution: { ...execution, source: 'hermes' } },
+      { execution: { ...hermes, source: 'openclaw' } }, { identity: receipt.identity },
+      { identity: { ...raw.identity, api: { name: 'openclaw-model-sdk', version: '1' } } },
+      { identity: { ...raw.identity, provider: receipt.identity.provider } }]) {
+      expect(() => normalizeWorkerReceipt({ ...raw, ...change }))
+        .toThrow(expect.objectContaining({ code: 'EXECUTION_EVIDENCE_INVALID' }));
+    }
   });
 
   test('preserves provider-reported cost provenance and cache usage', () => {

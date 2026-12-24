@@ -1,8 +1,8 @@
 'use strict';
-
+const { isArchivedQualification } = require('./archivedCodingQualification');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
-const { buildSshArgs } = require('./openclaw/agentInventory');
+const { codingSshCommand } = require('./host-ssh');
 
 const execFileAsync = promisify(execFile);
 const PIPELINE_ID_PATTERN = /^\d{4}$/;
@@ -203,7 +203,7 @@ function baseItem(task, attempt, stage, overrides = {}) {
 }
 
 function localItem(task, repository) {
-  const attempt = latestAttempt(task);
+  const attempt = isArchivedQualification(task) ? null : latestAttempt(task);
   if (!attempt) return null;
   const reviewOutcome = String(attempt.reviewOutcome || 'pending');
   if (task.status === 'review' && reviewOutcome === 'pending') {
@@ -680,11 +680,10 @@ function promotionReceiptCommand(root, pipelineId, attempt) {
 
 async function defaultPromotionReceiptReader({ target, root, pipelineId, attempt, sshOptions = {} }) {
   if (!target) return null;
-  const sshBin = sshOptions.sshBin || process.env.OPENCLAW_INVENTORY_SSH_BIN || 'ssh';
+  const { bin, args } = codingSshCommand(target, promotionReceiptCommand(root, pipelineId, attempt), sshOptions);
   try {
     const { stdout } = await execFileAsync(
-      sshBin,
-      buildSshArgs(target, promotionReceiptCommand(root, pipelineId, attempt), sshOptions),
+      bin, args,
       { timeout: Number(sshOptions.timeoutMs) || DEFAULT_TIMEOUT_MS, maxBuffer: 64 * 1024, windowsHide: true }
     );
     const receipt = JSON.parse(String(stdout || ''));
@@ -717,11 +716,10 @@ function parseProductionState(stdout) {
 
 async function defaultProductionReader({ target, root, envFile, projectName, overrideFile, sshOptions = {} }) {
   if (!target || !envFile) return { available: false, checkoutSha: null, clean: null, healthy: null, services: {} };
-  const sshBin = sshOptions.sshBin || process.env.OPENCLAW_INVENTORY_SSH_BIN || 'ssh';
+  const { bin, args } = codingSshCommand(target, productionCommand(root, { envFile, projectName, overrideFile }), sshOptions);
   try {
     const { stdout } = await execFileAsync(
-      sshBin,
-      buildSshArgs(target, productionCommand(root, { envFile, projectName, overrideFile }), sshOptions),
+      bin, args,
       { timeout: Number(sshOptions.timeoutMs) || DEFAULT_TIMEOUT_MS, maxBuffer: 32 * 1024, windowsHide: true }
     );
     return parseProductionState(stdout);
@@ -789,7 +787,7 @@ class CodingDeliveryControl {
     const github = observationGitHub(this.github);
     const productGithub = observationGitHub(this.productGithub);
     const [tasks, production] = await Promise.all([this.taskReader(), this.productionReader()]);
-    const projectedItems = await mapConcurrent(safeArray(tasks), 3, async (task) => {
+    const projectedItems = await mapConcurrent(safeArray(tasks).filter(task => !isArchivedQualification(task)), 3, async (task) => {
       let projected;
       try {
         if (String(task.automation?.policyRef || '').startsWith('product.') && task.status === 'done' && acceptedAttempt(task)) {
@@ -884,7 +882,7 @@ class CodingDeliveryControl {
     this.merging.add(pipelineId);
     try {
       const tasks = safeArray(await this.taskReader());
-      const task = tasks.find((candidate) => String(candidate?.pipelineId) === pipelineId);
+      const task = tasks.find((candidate) => !isArchivedQualification(candidate) && String(candidate?.pipelineId) === pipelineId);
       const attempt = task && acceptedAttempt(task);
       const promotion = task && promotionFromTask(task, this.repository);
       if (!task || !attempt || !promotion || promotion.pullRequestNumber !== pullRequestNumber) {

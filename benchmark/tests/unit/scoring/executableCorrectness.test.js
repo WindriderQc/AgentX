@@ -14,7 +14,7 @@ jest.mock('node-fetch', () => jest.fn());
 const mockFetch = require('node-fetch');
 const { scoreResponse } = require('../../../src/services/qualityScorer');
 const { setCodeRunner, createCodeRunner } = require('../../../src/services/scoring/codeRunnerClient');
-const { SCORER_VERSION } = require('../../../src/services/scoring/scorerVersion');
+const { SCORER_VERSION, versionsComparable } = require('../../../src/services/scoring/scorerVersion');
 
 const judgeConfig = { host: 'http://judge:11434', model: 'judge:27b' };
 
@@ -200,6 +200,6 @@ describe('a coding prompt with reference tests', () => {
     });
 
     test('the scorer version says these rows are a new family', () => {
-        expect(SCORER_VERSION).toBe('2.23.0');
+        expect(versionsComparable('2.22.0', SCORER_VERSION)).toBe(false);
     });
 });

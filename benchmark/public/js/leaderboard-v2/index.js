@@ -16,7 +16,7 @@ import { renderCombinedBoard }    from './combined-board.js';
 import { renderCategoryMap }       from './category-map.js';
 import { renderScoringSystem }     from './scoring-system.js';
 import { groupsFromResponse }      from './view-model.js';
-import { comparisonSeries }        from './comparison-series.js';
+import { comparisonSeries, REASONING_LABELS } from './comparison-series.js';
 import { wireCatalogCompletion } from './catalog-completion.js';
 import { renderTestedModels }      from './tested-models.js';
 import { esc }                     from './verdict.js';
@@ -30,7 +30,7 @@ import { showFatalError, showSectionError } from '../components/error-banner.js'
 /** Render the initial loading skeleton in <main> */
 function showLoadingState(main) {
     main.innerHTML = `<div class="r-loading" style="padding:3rem;text-align:center;color:var(--r-text-dim,#888);">
-        <div style="font-size:1.5rem;margin-bottom:0.5rem;">⏳</div>
+        <i class="fas fa-circle-notch fa-spin" aria-hidden="true"></i>
         <div>Loading leaderboard data…</div>
     </div>`;
 }
@@ -82,13 +82,33 @@ function hostSelectOptionsHtml(hosts) {
 }
 
 /** Restore the section containers after a successful initial fetch */
-function restoreShell(main, hosts = [], { series, selectedSeries, models, selectedModel } = {}) {
+function restoreShell(main, hosts = [], { series, selectedSeries, models, selectedModel, seriesView, provisional } = {}) {
+    const comparing = series && !seriesView;
+    main.classList.add('lb-page');
     main.innerHTML = `
-        <details id="filter-bar" class="r-filterbar" aria-label="Leaderboard filters" open>
-            <summary class="r-filter-summary">
-                <span><i class="fas fa-sliders" aria-hidden="true"></i> Filters</span>
-                <small id="filter-summary-value">Quality · all difficulty levels</small>
-            </summary>
+        <div class="lb-top">
+            <div><h1>Model leaderboard</h1>
+                <div class="lb-summary" id="filter-summary-value"></div>
+            </div>
+            <div class="lb-actions">
+                ${comparing ? '<button type="button" class="lb-button" data-lb-export title="Export latest results by model, host and mode"><i class="fas fa-download" aria-hidden="true"></i> Export CSV</button>' : ''}
+                <a class="lb-button lb-primary" href="/benchmark/#benchmark-cockpit"><i class="fas fa-play" aria-hidden="true"></i> Run benchmark</a>
+            </div>
+        </div>
+        <div class="lb-controls">
+            ${series ? `<div class="lb-views" role="group" aria-label="Leaderboard view">
+                <button type="button" data-lb-view="models" aria-pressed="${!seriesView}">Models</button>
+                <button type="button" data-lb-view="series" aria-pressed="${seriesView}">Test series <span>${series.length}</span></button>
+            </div>` : ''}
+            ${comparing ? `<label class="lb-search"><i class="fas fa-search" aria-hidden="true"></i>
+                <input type="search" data-lb-search aria-label="Search models or hosts" placeholder="Search models" autocomplete="off">
+            </label>
+            <button type="button" data-lb-both class="lb-button" title="Only show model and host pairs scored in both modes">Both modes <span></span></button>` : ''}
+            <button class="lb-button" type="button" id="lb-toggle" aria-controls="filter-bar" aria-expanded="false">
+                <i class="fas fa-sliders" aria-hidden="true"></i> Filters
+            </button>
+        </div>
+        <div id="filter-bar" class="r-filterbar" aria-label="Leaderboard filters" hidden>
             <div class="r-filter-body">
             <div class="r-fgroup">
                 <span class="r-fgroup-label"><i class="fas fa-arrow-down-wide-short" aria-hidden="true"></i> Rank by</span>
@@ -100,14 +120,21 @@ function restoreShell(main, hosts = [], { series, selectedSeries, models, select
                 </div>
                 <small class="r-axis-help" id="rank-axis-help">Composite combines quality, speed and latency. Selecting it shows local models only.</small>
             </div>
-            ${models?.length ? `<label class="r-fgroup cb-series-filter">
+            <label class="r-fgroup cb-series-filter">
+                <span class="r-fgroup-label">Reasoning</span>
+                <select id="reasoning-mode" aria-describedby="reasoning-help">
+                    ${Object.entries(REASONING_LABELS).map(([key, label]) => `<option value="${key}"${key === _reasoningMode ? ' selected' : ''}>${label}</option>`).join('')}
+                </select>
+                <small class="r-axis-help" id="reasoning-help">Uses the request settings across all levels. Mixed means some prompts used reasoning and others did not.</small>
+            </label>
+            ${!comparing && models?.length ? `<label class="r-fgroup cb-series-filter">
                 <span class="r-fgroup-label">Series containing</span>
                 <select id="series-model">
                     <option value="">Any model</option>
                     ${models.map(model => `<option value="${esc(model)}"${model === selectedModel ? ' selected' : ''}>${esc(model)}</option>`).join('')}
                 </select>
             </label>` : ''}
-            ${series?.length ? `<label class="r-fgroup cb-series-filter">
+            ${!comparing && series?.length ? `<label class="r-fgroup cb-series-filter">
                 <span class="r-fgroup-label">Test series</span>
                 <select id="test-series">
                     <option value="">All series (${series.length})</option>
@@ -126,7 +153,7 @@ function restoreShell(main, hosts = [], { series, selectedSeries, models, select
                 </label>
             </div>
             <div class="r-fgroup">
-                <span class="r-fgroup-label"><i class="fas fa-gauge-high" aria-hidden="true"></i> Difficulty</span>
+                <span class="r-fgroup-label"><i class="fas fa-gauge-high" aria-hidden="true"></i> Execution levels</span>
                 <div class="r-seg">
                     <button type="button" class="r-seg-btn" data-challenge-scope="foundation" title="Only L1-L3 foundation prompts">Foundation</button>
                     <button type="button" class="r-seg-btn" data-challenge-scope="advanced" title="Only L4-L5 hard prompts">Hard L4-L5</button>
@@ -142,13 +169,25 @@ function restoreShell(main, hosts = [], { series, selectedSeries, models, select
             </div>
             <p class="r-view-summary" id="view-summary" aria-live="polite"></p>
             </div>
-        </details>
-        ${series ? '<div id="tested-models" class="r-section"></div>' : ''}
-        <div id="leaderboard" class="r-section"></div>
+        </div>
+        ${selectedSeries && seriesView ? '<button class="lb-button lb-all-link" type="button" data-lb-all>← All series</button>' : ''}
+        ${comparing ? `<section id="lb-tops" aria-label="Top models" hidden></section>
+        <div class="lb-note">
+            <span class="lb-note-text">${provisional ? '<span class="lb-provisional" title="Open a row for calibration and judge details">Provisional</span>' : ''}
+            <span data-lb-explanation>Scores / 10 · Test conditions may differ</span></span>
+            <div class="lb-scope" data-lb-scope hidden>
+                <select data-lb-level aria-label="Ranking difficulty"></select>
+                <select data-lb-domain aria-label="Ranking domain"></select>
+            </div>
+            <select class="lb-compact-sort" data-lb-mobile-sort aria-label="Sort models"></select>
+            <span data-lb-count aria-live="polite"></span>
+        </div><div id="tested-models"></div>
+        <div id="lb-charts" hidden></div>` : ''}
+        <div id="leaderboard" class="r-section"${comparing ? ' hidden' : ''}></div>
         <details id="leaderboard-cohort-overview" class="r-cohort-lab">
             <summary>
                 <span><i class="fas fa-layer-group" aria-hidden="true"></i> Cohort visuals & scoring</span>
-                <small>Fleet summary and scoring method. Choose one series for its podium and category heatmap.</small>
+                <small>Fleet summary and scoring method${comparing ? '' : '. Choose one series for its podium and category heatmap'}</small>
             </summary>
             <div class="r-cohort-lab-body">
                 <section id="hero"></section>
@@ -157,21 +196,25 @@ function restoreShell(main, hosts = [], { series, selectedSeries, models, select
                 <div id="category-map" class="r-section"></div>
             </div>
         </details>`;
-    // Open on a wide screen, folded behind its summary on a phone. The summary
-    // is hidden on a wide screen, so a bar folded there could never reopen:
-    // follow the viewport as it changes, not only at load.
-    const filterBar = main.querySelector('#filter-bar');
-    main._filterViewport?.abort();
-    if (filterBar && typeof window.matchMedia === 'function') {
-        const narrow = window.matchMedia('(max-width: 700px)');
-        filterBar.open = !narrow.matches;
-        main._filterViewport = new AbortController();
-        narrow.addEventListener?.('change', event => { filterBar.open = !event.matches; }, { signal: main._filterViewport.signal });
-    }
+    const bar = main.querySelector('#filter-bar');
+    const toggle = main.querySelector('#lb-toggle');
+    const sync = () => {
+        bar.hidden = !_filtersOpen;
+        toggle.setAttribute('aria-expanded', String(_filtersOpen));
+    };
+    toggle.addEventListener('click', () => { _filtersOpen = !_filtersOpen; sync(); });
+    bar.addEventListener('keydown', e => {
+        if (e.key === 'Escape') { _filtersOpen = false; sync(); toggle.focus(); }
+    });
+    sync();
 }
 
+let _filtersOpen = false;
+let _seriesView = false;
+const tableState = { sort: 'best', ascending: false, query: '', both: false, topMode: 'best' };
+
 // Module-level state — survives re-init() calls so chip clicks pick the right axis
-let _currentAxis = 'composite';
+let _currentAxis = 'quality';
 // Host filtering is now a single coherent control. _hostScope is the configured
 // fleet ('current') or the full archive ('all'); _selectedHost narrows to one
 // host URL and always implies 'current' scope. Default to the full archive so
@@ -180,6 +223,7 @@ let _currentAxis = 'composite';
 let _hostScope = 'all';
 let _selectedHost = null;
 let _challengeScope = 'all';
+let _reasoningMode = 'all';
 let _includeUnavailableModels = true;
 let _includeCloud = true;
 
@@ -254,6 +298,7 @@ function wireAxisChip(main, leaderboardMeta = {}, coverageRes = null) {
             : scopeAttr === 'current'
                 ? (_hostScope === 'current' && !_selectedHost)
                 : (_hostScope === 'current' && _selectedHost === url);
+        btn.setAttribute('aria-pressed', String(isActive));
         if (isActive) btn.classList.add('is-active');
         btn.addEventListener('click', () => {
             if (scopeAttr === 'all') applyHostChoice('all', null);
@@ -262,9 +307,19 @@ function wireAxisChip(main, leaderboardMeta = {}, coverageRes = null) {
         });
     });
 
+    const reasoning = bar.querySelector('#reasoning-mode');
+    reasoning?.addEventListener('change', () => {
+        _reasoningMode = reasoning.value;
+        tableState.both = false;
+        tableState.topMode = 'best';
+        if (!['time', 'model'].includes(tableState.sort)) Object.assign(tableState, { sort: _reasoningMode === 'all' ? 'best' : _reasoningMode, ascending: false });
+        init();
+    });
+
     // Difficulty (challenge cohort)
     bar.querySelectorAll('[data-challenge-scope]').forEach(btn => {
         const scope = btn.dataset.challengeScope;
+        btn.setAttribute('aria-pressed', String(scope === _challengeScope));
         if (scope === _challengeScope) btn.classList.add('is-active');
         btn.addEventListener('click', () => {
             if (scope === _challengeScope) return;
@@ -295,6 +350,7 @@ function wireAxisChip(main, leaderboardMeta = {}, coverageRes = null) {
             : _selectedHost
                 ? (bar.querySelector('.r-host-opt.is-active .r-host-opt-name')?.textContent?.trim() || 'one host')
                 : 'every configured host';
+        const reasoningLabel = REASONING_LABELS[leaderboardMeta.reasoningMode || _reasoningMode] || REASONING_LABELS.unknown;
         const diffLabel = _challengeScope === 'foundation'
             ? 'foundation prompts (L1–L3)'
             : _challengeScope === 'all'
@@ -310,9 +366,13 @@ function wireAxisChip(main, leaderboardMeta = {}, coverageRes = null) {
         const hardNote = _challengeScope === 'advanced' && _currentAxis !== 'deterministic' && hard?.ready !== true
             ? ` <span class="r-vs-dot">·</span> Hard L4–L5 judge evidence is provisional: ${hard ? `${hard.cells_meeting_target || 0}/${hard.total_cells || 14} cells meet the human calibration target` : 'human calibration coverage unknown'}`
             : '';
-        summaryEl.innerHTML = `<i class="fas fa-eye" aria-hidden="true"></i> <span class="r-vs-text">Showing <b>${axisLabel}</b> results across <b>${hostLabel}</b>, scored on <b>${diffLabel}</b>${cloudNote}${archiveNote}.${hardNote}</span>`;
-        const compactSummary = bar.querySelector('#filter-summary-value');
-        if (compactSummary) compactSummary.textContent = `${axisLabel} · ${diffLabel}`;
+        summaryEl.innerHTML = `<i class="fas fa-eye" aria-hidden="true"></i> <span class="r-vs-text">Showing <b>${axisLabel}</b> results across <b>${hostLabel}</b>, scored on <b data-lb-summary-scope>${diffLabel}</b> · <b>${reasoningLabel}</b>${cloudNote}${archiveNote}.${hardNote}</span>`;
+        const compactSummary = main.querySelector('#filter-summary-value');
+        const parts = [axisLabel, _challengeScope === 'all' ? 'All levels' : diffLabel,
+            _hostScope === 'all' ? 'All hosts' : hostLabel,
+            _reasoningMode === 'all' ? '' : reasoningLabel,
+            _includeCloud ? '' : 'Local only', _includeUnavailableModels ? '' : 'Available only'];
+        if (compactSummary) compactSummary.textContent = parts.filter(Boolean).join(' · ');
     }
 }
 
@@ -332,7 +392,7 @@ async function init() {
     try {
         [dashboardRes, generalistRes, hostsRes, coverageRes] = await Promise.all([
             fetchDashboard(_includeUnavailableModels, _includeCloud),
-            fetchGeneralistLeaderboard(_currentAxis, _hostScope, _challengeScope, _includeUnavailableModels, _includeCloud),
+            fetchGeneralistLeaderboard(_currentAxis, _hostScope, _challengeScope, _includeUnavailableModels, _includeCloud, _reasoningMode),
             fetchHosts().catch(() => ({ hosts: [] })),
             fetchGroundTruthGaps().catch(() => null)
         ]);
@@ -384,11 +444,20 @@ export async function renderLeaderboardPage(main, { dashboardRes, generalistRes,
     const models = allSeries && [...new Set(allSeries.flatMap(item => item.groups.map(group => group.model)))].sort();
     const series = selectedModel ? allSeries.filter(item => item.groups.some(group => group.model === selectedModel)) : allSeries;
     const visibleSeries = selectedSeries ? series.filter(item => item.key === selectedSeries) : series;
-    const filtersOpen = main.querySelector('#filter-bar')?.open;
     const triageMode = main.querySelector('#leaderboard')?.dataset.triageMode;
-    restoreShell(main, Array.isArray(hostsList) ? hostsList : [], { series, selectedSeries, models, selectedModel });
+    const seriesView = !series || _seriesView;
+    const provisional = visibleSeries?.some(s => s.groups.some(g => g.comparable && !g.headline.verdict?.authoritative));
+    restoreShell(main, Array.isArray(hostsList) ? hostsList : [], { series, selectedSeries, models, selectedModel, seriesView, provisional });
     const scopeElement = main.querySelector('#filter-bar');
-    if (filtersOpen !== undefined) main.querySelector('#filter-bar').open = filtersOpen;
+    const rerender = selection => renderLeaderboardPage(main, { dashboardRes, generalistRes, hostsRes, coverageRes }, selection);
+    main.querySelectorAll('[data-lb-view]').forEach(btn => btn.addEventListener('click', () => {
+        if (btn.getAttribute('aria-pressed') === 'true') return;
+        _seriesView = btn.dataset.lbView === 'series';
+        _filtersOpen = false;
+        rerender({});
+        main.querySelector(`[data-lb-view="${btn.dataset.lbView}"]`)?.focus({ preventScroll: true });
+    }));
+    main.querySelector('[data-lb-all]')?.addEventListener('click', () => rerender({}));
     if (triageMode) main.querySelector('#leaderboard').dataset.triageMode = triageMode;
     wireAxisChip(main, board, coverageRes);
     wireCatalogCompletion(main);
@@ -396,7 +465,7 @@ export async function renderLeaderboardPage(main, { dashboardRes, generalistRes,
         main.querySelector('#' + id)?.addEventListener('change', event => {
             const value = event.target.value;
             const selection = id === 'series-model' ? { selectedModel: value } : { selectedModel, selectedSeries: value };
-            renderLeaderboardPage(main, { dashboardRes, generalistRes, hostsRes, coverageRes }, selection);
+            rerender(selection);
             main.querySelector('#' + id)?.focus();
         });
     }
@@ -406,8 +475,19 @@ export async function renderLeaderboardPage(main, { dashboardRes, generalistRes,
     // Charts compare entries only within one selected protocol.
     const showSeriesCharts = !series || visibleSeries.length === 1;
     const testedModels = main.querySelector('#tested-models');
-    if (testedModels && visibleSeries.length) renderTestedModels(testedModels, visibleSeries);
-    else hideInactiveSurface(testedModels);
+    if (testedModels) renderTestedModels(testedModels, visibleSeries, {
+        state: tableState, controls: main, mode: _reasoningMode,
+        openSeries: key => {
+            _seriesView = true;
+            _filtersOpen = false;
+            rerender({ selectedSeries: key }).then(() => {
+                const target = main.querySelector('#leaderboard');
+                target.tabIndex = -1;
+                target.focus({ preventScroll: true });
+                target.scrollIntoView({ block: 'start' });
+            });
+        }
+    });
     // Headline rows in the server's own shape (podium and hero read those
     // fields), and their board entries (category map and the model board).
     const rawHeadlines = boardGroups.map(group => group.raw);
@@ -442,8 +522,10 @@ export async function renderLeaderboardPage(main, { dashboardRes, generalistRes,
     if (!hasHistoricalEvidence) {
         const filterBar = main.querySelector('#filter-bar');
         hideInactiveSurface(filterBar);
+        for (const selector of ['.lb-top', '.lb-controls', '#lb-tops', '.lb-note', '#tested-models', '#lb-charts']) hideInactiveSurface(main.querySelector(selector));
         const leaderboardEl = main.querySelector('#leaderboard');
         if (leaderboardEl) {
+            leaderboardEl.hidden = false;
             leaderboardEl.innerHTML = `
                 <section class="results-empty-experience" role="status">
                     <span class="results-empty-icon" aria-hidden="true"><i class="fas fa-trophy"></i></span>
@@ -466,7 +548,8 @@ export async function renderLeaderboardPage(main, { dashboardRes, generalistRes,
     // --- Step 3: podium (comparable verdicts only; performance already on the rows) ---
     const podiumEl = main.querySelector('#podium');
     const categoryWeights = generalistRes?.data?.categoryWeights || null;
-    if (series && (!showSeriesCharts || !boardGroups.some(group => group.rank != null))) hideInactiveSurface(podiumEl);
+    if (series && (!showSeriesCharts || !boardGroups.some(group => group.rank != null)
+        || boardGroups.some(group => group.headline.unresolvedPeers))) hideInactiveSurface(podiumEl);
     else if (podiumEl) {
         try {
             renderPodium(podiumEl, rawHeadlines, { categoryWeights });
@@ -488,7 +571,7 @@ export async function renderLeaderboardPage(main, { dashboardRes, generalistRes,
 
     // --- Step 4: grouped Model Leaderboard (one row per model and host) ---
     const leaderboardEl = main.querySelector('#leaderboard');
-    if (leaderboardEl) {
+    if (leaderboardEl && seriesView) {
         try {
             await renderCombinedBoard(leaderboardEl, boardGroups, visibleSeries);
         } catch (err) {
@@ -530,10 +613,6 @@ export async function renderLeaderboardPage(main, { dashboardRes, generalistRes,
             showSectionError(categoryMapEl, 'Could not render category map.');
         }
     }
-
-    // Host filtering lives entirely in the #filter-bar Hosts selector (single
-    // host narrowing is applied to the groups above). The CSV export button
-    // is rendered and wired by the model board itself.
 
     // --- Step 8: section collapse ---
     initSectionCollapse(main);

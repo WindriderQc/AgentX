@@ -203,6 +203,18 @@ test('observe mode records the decision and says nothing', async () => {
   assert.deepEqual([h.turns[0].waitingReaction.status, h.turns[0].waitingReaction.sent], ['chosen', false]);
 });
 
+test('a browser voice turn accepted under its own id still gets its reaction decision', async () => {
+  // The browser names every turn, so Core accepts it before replying. That intake is
+  // not a handoff: the turn is still an ordinary Family voice reply.
+  for (const env of [{ HOUSEHOLD_CONVERSATION_RELAY_ENABLED: 'true' }, { HOUSEHOLD_FAMILY_TOOLS: 'get_sound' }]) {
+    const { h } = await family({ [ENV]: 'observe', ...env }, { validClientTurnId: () => true });
+    const events = await streamedTurn(h, 'Raconte-moi une histoire de dragon.', { turnId: '11111111-1111-4111-8111-111111111111' });
+    assert.equal(events.some(event => event.type === 'reaction'), false);
+    assert.equal(h.turns[0].clientTurnId, '11111111-1111-4111-8111-111111111111', JSON.stringify(env));
+    assert.deepEqual([h.turns[0].waitingReaction?.status, h.turns[0].waitingReaction?.sent], ['chosen', false], JSON.stringify(env));
+  }
+});
+
 test('turns outside an ordinary Family voice reply never ask for a reaction', async () => {
   const off = await family({});
   await streamedTurn(off.h, 'Raconte-moi une histoire de dragon.');
@@ -212,6 +224,12 @@ test('turns outside an ordinary Family voice reply never ask for a reaction', as
   const typed = await family({ [ENV]: 'on' });
   await streamedTurn(typed.h, 'Raconte-moi une histoire de dragon.', { channel: 'text' });
   assert.deepEqual(typed.live(), [], 'a typed turn');
+
+  const privatePhoto = await family({ [ENV]: 'on' });
+  await streamedTurn(privatePhoto.h, 'Montre-moi nos photos de triangle.');
+  await streamedTurn(privatePhoto.h, 'Please show me a picture of the beach in our photos.');
+  assert.deepEqual(privatePhoto.live(), [], 'private photo turns never send the subject to the reaction classifier');
+  assert.deepEqual(privatePhoto.h.sent, []);
 
   const flagged = await family({ [ENV]: 'on' });
   const events = await streamedTurn(flagged.h, 'Je suis triste, raconte-moi une histoire.');

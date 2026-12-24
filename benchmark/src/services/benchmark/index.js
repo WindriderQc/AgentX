@@ -34,8 +34,13 @@ const {
 const { getLeaderboardPerformanceSummary, scorerVersionsByEntry, entryKey } = require('./leaderboardPerformance');
 const { voiceByEntry, voiceKey } = require('./leaderboardVoice');
 const { groupLeaderboard } = require('./leaderboardGrouping');
+const { annotateQualityRanking } = require('./pairedRanking');
+const { qualityRankingMatch } = require('./leaderboardBudget');
+const { annotateJsonDiagnostics } = require('./jsonDiagnostics');
 const { annotateCatalogProgress } = require('./catalogProgress');
 const { assessLeaderboardRows } = require('./judgeQualification');
+const { readRanking } = require('./currentGrades');
+const { SCORER_VERSION } = require('../scoring/scorerVersion');
 const { leaderboardScope, groupSeries, observationDetails } = require('./leaderboardSeries');
 const {
     annotatePromptCoverage, annotateSharedWithLeader, promptSetsByEntry
@@ -107,6 +112,10 @@ class BenchmarkService {
     //   deterministic → deterministic_score (0-10 scale)
     //   subjective    → subjective_score (0-10 scale)
     async getGeneralistLeaderboard(options = {}) {
+        return readRanking(options, () => this.buildLeaderboard(options));
+    }
+
+    async buildLeaderboard(options) {
         const requestedAxis = options.axis === 'deterministic' ? 'deterministic'
             : options.axis === 'subjective' ? 'subjective'
             : options.axis === 'quality' ? 'quality'
@@ -187,15 +196,17 @@ class BenchmarkService {
         const { scoreMatch, summaryMatch, selectedQualityCohortFingerprint, promptScope, nonComparableRows } =
             await leaderboardScope(leaderboardMatch, allSeries, scoreField);
         const groupOptions = { groupByCohort: allSeries };
+        const qualityRanking = axis === 'quality' ? qualityRankingMatch(scoreMatch) : null;
+        const rankingMatch = qualityRanking || scoreMatch;
         const [categoryMap, performanceSummary, scorerVersionsByRow, voiceRows, availabilitySnapshot, entryStats, promptSets] =
             await Promise.all([
-                getCategoryScoresByModel(scoreMatch, { scoreField, ...groupOptions }),
+                getCategoryScoresByModel(scoreMatch, { scoreField, qualityRanking, ...groupOptions }),
                 getLeaderboardPerformanceSummary(summaryMatch, { scoreField }),
                 scorerVersionsByEntry(scoreMatch, groupOptions),
                 voiceByEntry().catch(() => new Map()),
                 getCurrentHostModelSnapshot(),
-                getLeaderboardEntryStats(scoreMatch, groupOptions),
-                promptScope.pinned ? promptSetsByEntry(scoreMatch, groupOptions) : null
+                getLeaderboardEntryStats(rankingMatch, groupOptions),
+                promptScope.pinned ? promptSetsByEntry(rankingMatch, groupOptions) : null
             ]);
         const challengeFilterApplied = challengeScope !== 'all';
         const generalistScores = await calculateAllGeneralistScores(scoreMatch, {
@@ -210,6 +221,9 @@ class BenchmarkService {
             const [model, host, cohort] = key.split('@@');
             const catScores = categoryMap.get(key) || {};
             const totalTests = Object.values(catScores).reduce((sum, c) => sum + (c.count || 0), 0);
+            const budgetFailures = Object.values(catScores).reduce((sum, c) => sum + (c.budgetFailures || 0), 0);
+            // A campaign with no graded evidence stays in observations.
+            if (budgetFailures && budgetFailures === totalTests) continue;
             const stats = entryStats.get(key) || {};
             const harnessEvidence = stats.harnessEvidence || { rankable: true, reason: null };
             const categoryView = buildCategoryEvidenceView(
@@ -252,6 +266,8 @@ class BenchmarkService {
                 coverage: data.coverage,
                 testedCategories: data.testedCategories,
                 totalTests,
+                budgetFailures,
+                executionBudget: stats.executionBudget || null,
                 confidenceMargin: data.confidenceMargin ?? null,
                 confidenceMethod: data.confidenceMethod || null,
                 confidenceSampleSize: data.confidenceSampleSize || 0,
@@ -286,6 +302,7 @@ class BenchmarkService {
             // generations are different scales and cannot be averaged.
             const versions = scorerVersionsByRow.get(key) || null;
             row.scorerVersions = versions ? versions.counts : {};
+            if (versions?.numericScoreRevisions) row.numericScoreRevisions = versions.numericScoreRevisions;
             if (versions?.mixed) {
                 row.rankable = false;
                 row.filterReason = row.filterReason || 'mixed_scorer_versions';
@@ -363,8 +380,14 @@ class BenchmarkService {
             return (b.generalistScore ?? -Infinity) - (a.generalistScore ?? -Infinity);
         });
 
-        await annotateCatalogProgress(leaderboard, promptScope);
+        await Promise.all([
+            annotateCatalogProgress(leaderboard, promptScope),
+            annotateJsonDiagnostics(leaderboard, promptScope, scoreMatch)
+        ]);
         const metadata = {
+            ...(options.evidence === 'generations' ? { evidence: 'generations' } : {
+                scorerVersion: SCORER_VERSION, numericPolicy: require('./numericAssessment').NUMERIC_POLICY
+            }),
             categoryWeights,
             confidenceWeighted: leaderboard.some(row => row.confidenceWeighted),
             axis,
@@ -386,7 +409,13 @@ class BenchmarkService {
                     : null
         };
         if (allSeries) {
-            return { ...metadata, series: groupSeries(leaderboard, promptSets, promptScope) };
+            const reasoningMode = options.reasoningMode || 'all';
+            const series = groupSeries(leaderboard, promptSets, promptScope, reasoningMode);
+            await annotateQualityRanking(series, rankingMatch, categoryWeights, {
+                catalog: challengeFilterApplied ? null : promptScope.catalog,
+                scoreField, difficultyPenaltyEnabled: challengeScope !== 'foundation'
+            });
+            return { ...metadata, reasoningMode, series };
         }
 
         const grouped = groupLeaderboard(leaderboard, { selectedQualityCohortFingerprint });

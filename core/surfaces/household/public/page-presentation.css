@@ -1,5 +1,4 @@
-/* Personal content sits where Famille's "Pages and images" zone sits: at the
-   top of the conversation, every card stacked, the selected one outlined. */
+/* Personal content sits above the conversation. Only the selected card is outlined. */
 .page-presentation { min-width: 0; }
 .presentation-companion-controls { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 .presentation-companion-controls[hidden] { display: none; }
@@ -48,6 +47,73 @@
 .page-presentation.is-expanded :is(.display-block-page, .display-block-text) { height: calc(88dvh / var(--presentation-text-zoom, 1)); max-height: calc(88dvh / var(--presentation-text-zoom, 1)); }
 .page-presentation select { min-width: 0; width: min(420px, 70vw); text-overflow: ellipsis; }
 .page-presentation [hidden] { display: none !important; }
+/* Keep older content below the group, reachable through the same picker. */
+.page-presentation.is-overview { scroll-margin-block-start: 96px; }
+.page-presentation [data-action=overview][aria-pressed=true],
+.page-presentation .checklist-toggle[aria-pressed=true] {
+  border-color: var(--cyan); background: #203e38; color: #adeee8;
+}
+.page-presentation.is-overview .display-board-list {
+  grid-template-columns: minmax(0, 1fr);
+  reading-flow: grid-rows;
+}
+.page-presentation.is-overview:not(.is-expanded) .reply-member[data-kind=image] img {
+  max-height: min(32dvh, 320px);
+}
+.page-presentation.is-overview:not(.is-expanded) .reply-member .display-block-figure img { cursor: zoom-in; }
+.page-presentation.is-overview.is-expanded:has(.reply-member[data-selected=true]) .display-block:not([data-selected=true]) {
+  display: none;
+}
+@container (min-width: 740px) {
+  .page-presentation.is-overview:not(.is-expanded) .display-board-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .page-presentation.is-overview:not(.is-expanded) .display-board-list > .reply-member:is([data-kind=list], [data-kind=text], [data-kind=image], [data-kind=link]) {
+    grid-column: auto;
+  }
+}
+@container (min-width: 1080px) {
+  .page-presentation.is-overview:not(.is-expanded).three-across .display-board-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+/* Give a group or enlarged personal card room for full-size media without stretching
+   the transcript or the editor. Retain the dock's width when it is open. */
+@media (min-width: 1680px) {
+  /* Keep this at #app specificity so the avatar can reserve its column. */
+  #app:where(:has(.page-presentation.is-active:is(.is-overview, .is-expanded:where(:has([data-openui][data-selected=true]))))) { width: 100%; }
+  .household-product #app:has(#conversationWorkflow):has(.page-presentation.is-active:is(.is-overview, .is-expanded:where(:has([data-openui][data-selected=true])))) {
+    max-width: min(88vw, 3280px);
+  }
+  .household-product #app:has(.page-presentation.is-active:is(.is-overview, .is-expanded:where(:has([data-openui][data-selected=true])))) :is(.conversation-shell, .conversation-layout) {
+    max-width: none;
+  }
+}
+@container (min-width: 1360px) {
+  .conversation-dialogue:has(> .page-presentation.is-active:is(.is-overview, .is-expanded:where(:has([data-openui][data-selected=true])))) > :not(.page-presentation) {
+    max-width: 1292px; /* The 1360px cockpit minus stage and dialogue insets. */
+    margin-inline: auto;
+  }
+  .page-presentation.is-overview .display-block-markdown { max-width: 78ch; }
+  .page-presentation.is-overview:not(.is-expanded) .reply-member[data-kind=image] img {
+    max-height: min(32dvh, 480px);
+  }
+}
+.page-presentation .display-block-markdown ul.is-checklist {
+  list-style: none; padding: 0; margin: 0;
+}
+.page-presentation .is-checklist li + li { border-top: 1px solid var(--line); }
+.page-presentation .is-checklist li label {
+  display: flex; gap: 12px; align-items: center; min-height: 44px;
+  cursor: pointer; font: inherit; color: inherit;
+}
+.page-presentation .is-checklist input[type=checkbox] {
+  flex: none; width: 19px; height: 19px; min-height: auto; margin: 0; accent-color: var(--cyan);
+}
+.page-presentation .display-block-markdown li label > span {
+  margin: 0; letter-spacing: normal; text-transform: none; font: inherit; color: inherit;
+}
+.page-presentation .is-checklist input:checked + span { text-decoration: line-through; color: var(--soft); }
 /* Nestor full screen shows the content alone, as in Famille; voice commands still apply. */
 body[data-avatar-view=montre] .page-presentation-toolbar > :not(.display-board-heading, .page-presentation-feedback) { display: none; }
 
@@ -83,3 +149,51 @@ body[data-avatar-view=montre] .page-presentation-toolbar > :not(.display-board-h
 .screen-commands-add { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 0; border: 1px solid var(--line); border-radius: 10px; }
 .screen-commands-add label { display: grid; gap: 4px; flex: 1 1 180px; font-size: .85rem; }
 .screen-commands-add :is(input, select, button) { min-height: 44px; }
+
+/* The embed stays mounted when switching between inline and full-window views. */
+.page-presentation .display-block[data-kind="video"] > .youtube-player { zoom: 1; }
+.youtube-player { display: grid; place-items: center; min-width: 0; }
+.youtube-choices { display: grid; gap: 6px; width: 100%; list-style: none; padding: 0; margin: 0; }
+.youtube-choice {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 48px;
+  gap: clamp(6px, 1.1vw, 16px);
+  padding: 7px 12px 7px 8px;
+  text-align: left;
+  line-height: 1.35;
+  background: var(--panel);
+}
+.youtube-choice:is(:hover, :focus-visible) { border-color: var(--cyan); transform: none; }
+.youtube-number { flex: 0 0 1.6em; text-align: center; color: var(--cyan); font-weight: 800; }
+.youtube-preview { flex: none; width: min(31%, 136px); aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; }
+.youtube-title { overflow-wrap: anywhere; font-weight: 600; }
+.youtube-frame {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  min-height: 200px;
+  max-height: max(200px, 100dvh - 300px);
+  border: 0;
+  border-radius: 8px;
+  background: #000;
+}
+.youtube-frame:fullscreen { max-height: none; border-radius: 0; }
+.youtube-player:not(.is-windowed) > button:first-child { display: none; }
+.youtube-player.is-windowed {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: #000;
+}
+.youtube-player.is-windowed > button { justify-self: end; margin: max(4px, env(safe-area-inset-top)) 8px 4px; min-height: 40px; }
+.youtube-player.is-windowed .youtube-frame { height: 100%; max-height: none; min-height: 0; border-radius: 0; }

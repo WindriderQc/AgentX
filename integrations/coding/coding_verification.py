@@ -48,7 +48,7 @@ def _target(workspace: Path, profile: str, value: object, *, require_exists: boo
     if path.suffix != suffix or not (path == PurePosixPath(root) or PurePosixPath(root) in path.parents):
         raise VerificationError('A focused test target is incompatible with the verification profile')
     if require_exists and not (workspace / path).is_file():
-        raise VerificationError('A focused test target does not exist')
+        raise VerificationError(f'A focused test target does not exist: {value}')
     return str(path)
 
 

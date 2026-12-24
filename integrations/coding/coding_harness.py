@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import re
 
-HARNESSES = ('dsh', 'opencode')
+HARNESSES = ('dsh', 'opencode', 'hermes')
 IMPLEMENTATION_OUTPUT_TOKENS = 4096
 
 
@@ -102,12 +102,48 @@ def opencode_config(model: str, context_size: int | None, relay_port=8377, *, re
     return json.dumps(value, separators=(',', ':'))
 
 
+def hermes_runtime() -> Path:
+    """Use a dedicated, relocatable installation. Never mount a personal home."""
+    configured = os.environ.get('AGENTX_HERMES_ROOT', '')
+    if not configured or not Path(configured).is_absolute():
+        raise RuntimeError('AGENTX_HERMES_ROOT must name an absolute Hermes runtime directory')
+    root = Path(configured).resolve()
+    for name in ('venv', 'python', 'workspace'):
+        directory = root / name
+        if not directory.is_dir() or directory.is_symlink():
+            raise RuntimeError('Hermes requires a self-contained installation')
+    interpreter = root / 'venv/bin/python'
+    if (not interpreter.is_file() or not os.access(interpreter, os.X_OK)
+            or not interpreter.resolve().is_relative_to(root)
+            or not (root / 'workspace/run_agent.py').is_file()):
+        raise RuntimeError('The configured Hermes runtime is unavailable')
+    return root
+
+
 def invocation(harness: str, prompt_path: str, model: str, context_size: int | None = None,
-               relay_port=8377, dsh_root: Path | None = None, *, read_only=False) -> dict:
+               relay_port=8377, dsh_root: Path | None = None, *, read_only=False,
+               native_session=None, edit_paths=None) -> dict:
     relay = ['python3', '/opt/coding/model_relay.py', 'inside', '/home/agent/model.sock', str(relay_port), '--']
     if harness == 'dsh':
         binds = [(str(dsh_root), '/opt/dsh')] if dsh_root is not None else []
         return {'command': [*relay, *dsh_command(prompt_path)], 'environment': {}, 'binds': binds}
+    if harness == 'hermes':
+        if not isinstance(native_session, str) or not re.fullmatch(r'hermes_[0-9a-f]{32}', native_session):
+            raise ValueError('A native Hermes session identity is required')
+        if context_size is not None and (type(context_size) is not int or context_size <= 0):
+            raise ValueError('Coding context is unavailable')
+        if edit_paths is not None and (read_only or not isinstance(edit_paths, list)
+                or not 1 <= len(edit_paths) <= 2 or any(not isinstance(p, str)
+                or not p.startswith('/workspace/') or '..' in Path(p).parts for p in edit_paths)):
+            raise ValueError('Invalid source editing policy')
+        root = hermes_runtime()
+        command = ['/opt/hermes/venv/bin/python', '-IB', '/opt/coding/coding_hermes_launcher.py',
+                   prompt_path, native_session, str(relay_port), str(context_size or 0),
+                   'report' if read_only else 'source' if edit_paths else 'code', *(edit_paths or [])]
+        return {'command': [*relay, *command], 'environment': {
+            'HERMES_HOME': '/tmp/worker-hermes', 'HERMES_DISABLE_LAZY_INSTALLS': '1',
+            'TERMINAL_ENV': 'local', 'TERM': 'dumb', 'SHELL': '/bin/bash',
+        }, 'binds': [(str(root / d), '/opt/hermes/' + d) for d in ('workspace', 'venv', 'python')]}
     if harness == 'opencode':
         root, entry = opencode_runtime()
         # OpenCode's --file option is variadic. Keep the positional instruction

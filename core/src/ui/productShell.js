@@ -25,9 +25,17 @@ function registerProductHome(app) {
   });
 }
 
+// The marker belongs to the Household shell. Only a reviewed projection
+// reaches the browser, with the native presentation as the fallback.
+function nestorMeta() {
+  const { nestor, nestorLayout } = require('../../openui/layouts');
+  const plan = nestorLayout(nestor.default);
+  return plan ? `<meta name="nestor-layouts" content="${ejs.escapeXML(JSON.stringify(plan))}">` : '';
+}
+
 // Static surfaces use the same EJS navigation as Core, Benchmark and RAG.
 // No public configuration API or client-side catalogue is needed.
-function surfacePage(app, file, { activePage, householdControls = false } = {}) {
+function surfacePage(app, file, { activePage, householdControls = false, nestorLayouts = false } = {}) {
   return async (_req, res, next) => {
     try {
       const [source, nav, icons] = await Promise.all([
@@ -38,7 +46,8 @@ function surfacePage(app, file, { activePage, householdControls = false } = {}) 
       const assets = icons + '<link rel="stylesheet" href="/css/local-fonts.css">'
         + '<link rel="stylesheet" href="/vendor/fontawesome/6.4.0/css/all.min.css">'
         + '<link rel="stylesheet" href="/css/product-shell.css">';
-      res.type('html').send(source.replace('<!-- product-navigation -->', nav).replace('</head>', assets + '</head>'));
+      const page = nestorLayouts ? source.replace('<!-- nestor-layouts -->', nestorMeta) : source;
+      res.type('html').send(page.replace('<!-- product-navigation -->', nav).replace('</head>', assets + '</head>'));
     } catch (error) { next(error); }
   };
 }
@@ -50,7 +59,7 @@ function householdPage(app, file) {
     '/voice-personas': 'dad-memories', '/voice-personas.html': 'dad-memories' };
   return (req, res, next) => {
     const pathname = req.path.replace(/\/+$/, '') || '/';
-    return surfacePage(app, file, { householdControls: !pathname.startsWith('/voice-lab'),
+    return surfacePage(app, file, { nestorLayouts: true, householdControls: !pathname.startsWith('/voice-lab'),
       activePage: names[pathname] || pathname.slice(1).replaceAll('/', '-') })(req, res, next);
   };
 }

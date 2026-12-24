@@ -15,17 +15,33 @@ def instant(value):
     return datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone(timezone.utc)
 
 
-def validate(schedule):
-    if not isinstance(schedule, dict) or schedule.get("type") not in {"interval", "daily", "weekly"}:
-        raise JobError("INVALID_SCHEDULE", "Choose an interval, daily or weekly schedule.", 400)
+def validate(schedule, *, kind=None):
+    if not isinstance(schedule, dict) or schedule.get("type") not in {"interval", "daily", "weekdays", "weekly"}:
+        raise JobError("INVALID_SCHEDULE", "Choose an interval, daily, weekdays or weekly schedule.", 400)
     try:
-        ZoneInfo(schedule.get("timezone", "UTC"))
-    except (KeyError, ValueError):
+        zone = ZoneInfo(schedule.get("timezone", "UTC"))
+    except (KeyError, ValueError, TypeError):
         raise JobError("INVALID_TIMEZONE", "The schedule time zone is invalid.", 400)
+    if "activeHours" in schedule:
+        hours = schedule["activeHours"]
+        if (kind != "local-wrapper" or schedule["type"] != "interval"
+                or not isinstance(hours, list) or len(hours) != 2 or any(type(h) is not int for h in hours)
+                or not 0 <= hours[0] < hours[1] <= 24):
+            raise JobError("INVALID_SCHEDULE", "Choose a daytime interval in the installed local schedule.", 400)
     if schedule["type"] == "interval":
         minutes = schedule.get("minutes")
-        if isinstance(minutes, bool) or not isinstance(minutes, int) or not 5 <= minutes <= 1440:
+        if type(minutes) is not int or not (5 <= minutes <= 1440 or (kind == "local-wrapper" and minutes == 1)):
             raise JobError("INVALID_INTERVAL", "The interval must be between 5 and 1440 minutes.", 400)
+        if "activeHours" in schedule:
+            if 60 % minutes:
+                raise JobError("INVALID_INTERVAL", "A daytime interval must divide one hour evenly.", 400)
+            try:
+                anchor = datetime.fromisoformat(schedule.get("anchorAt", "2020-01-01T00:00:00Z").replace("Z", "+00:00"))
+                if anchor.utcoffset() != timedelta(0) or anchor.second or anchor.microsecond:
+                    raise ValueError()
+            except (ValueError, AttributeError, TypeError):
+                raise JobError("INVALID_ANCHOR", "A daytime interval must start on an exact UTC minute.", 400)
+            _check_offset(zone, anchor, timedelta(minutes=minutes))
         if schedule.get("anchorAt"):
             try:
                 instant(schedule["anchorAt"])
@@ -46,15 +62,43 @@ def validate(schedule):
     return dict(schedule)
 
 
-def window(schedule, at=None):
-    validate(schedule)
+def _check_offset(zone, at, step):
+    if at.astimezone(zone).utcoffset() % step:
+        raise JobError("INVALID_TIMEZONE", "The local clock must align with the interval.", 400)
+
+
+def _active_hour(schedule, at):
+    start, end = schedule["activeHours"]
+    return start <= at.astimezone(ZoneInfo(schedule.get("timezone", "UTC"))).hour < end
+
+
+def dispatch_allowed(schedule, due, at):
+    # Do not catch up last night's final slot before today's first one, or
+    # execute a delayed worker after the configured local window has closed.
+    return "activeHours" not in schedule or (
+        _active_hour(schedule, at) and due <= at < due + timedelta(minutes=schedule["minutes"]))
+
+
+def window(schedule, at=None, *, kind=None):
+    validate(schedule, kind=kind)
     at = at or datetime.now(timezone.utc)
     if schedule["type"] == "interval":
         seconds = schedule["minutes"] * 60
         anchor = instant(schedule.get("anchorAt", "2020-01-01T00:00:00Z"))
         steps = int((at - anchor).total_seconds() // seconds)
         previous = anchor + timedelta(seconds=steps * seconds)
-        return previous, previous + timedelta(seconds=seconds)
+        step = timedelta(seconds=seconds)
+        following = previous + step
+        if "activeHours" in schedule:
+            # Walk actual UTC occurrences so DST cannot create a missing hour.
+            while not _active_hour(schedule, previous):
+                previous -= step
+            while not _active_hour(schedule, following):
+                following += step
+            zone = ZoneInfo(schedule.get("timezone", "UTC"))
+            _check_offset(zone, previous, step)
+            _check_offset(zone, following, step)
+        return previous, following
     zone = ZoneInfo(schedule.get("timezone", "UTC"))
     local = at.astimezone(zone)
     hour, minute = map(int, schedule["at"].split(":"))
@@ -68,11 +112,26 @@ def window(schedule, at=None):
         previous, following = due - timedelta(days=1), due
     else:
         previous, following = due, due + timedelta(days=1)
+    if schedule["type"] == "weekdays":
+        while previous.weekday() > 4:
+            previous -= timedelta(days=1)
+        while following.weekday() > 4:
+            following += timedelta(days=1)
     return previous.astimezone(timezone.utc), following.astimezone(timezone.utc)
 
 
 def fingerprint(value):
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def valid_backup_completion(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return stamp.tzinfo is not None and stamp.timestamp() > 0
+    except (ValueError, OverflowError, OSError):
+        return False
 
 
 def source_marker(job, previous=None):
@@ -88,12 +147,13 @@ def source_marker(job, previous=None):
                     body = json.load(response)
                 schedule = body["config"]["policyEvidence"]["schedule"]
                 stamp = schedule.get("lastSuccessAt")
-                if not stamp:
+                if not valid_backup_completion(stamp):
                     return {"ready": False, "code": "WAITING_BACKUP", "label": "Waiting for a completed backup"}
                 marker = fingerprint(stamp)
                 return {"ready": True, "marker": marker, "sourceAt": stamp, "label": "After a completed Core backup"}
             except Exception:
-                if previous and previous.get("ready") and previous.get("marker"):
+                if (previous and previous.get("ready") and previous.get("marker")
+                        and valid_backup_completion(previous.get("sourceAt"))):
                     return {**previous, "cached": True}
                 raise
         if gate["type"] == "snapshot":

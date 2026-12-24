@@ -19,6 +19,11 @@
     if (block.kind === 'page') return ''; // Navigation is a command, not answer prose.
     if (block.kind === 'image') return `[Image : ${block.title || block.body || ''}]`;
     const body = String(block.body || '');
+    if (block.kind === 'video' && Array.isArray(block.choices)) {
+      const lines = block.choices.map(({ id, title }, i) => (i + 1) + '. ' + title + ' (https://www.youtube.com/watch?v=' + id + ')');
+      return '\n' + [block.title || 'YouTube', ...lines].join('\n') + '\n';
+    }
+    if (block.kind === 'video') return '\n' + (block.title || 'YouTube') + ' (' + body + ')';
     if (block.kind === 'link') return block.title ? `${block.title} (${body})` : body;
     return '\n' + [block.title, body].filter(Boolean).join('\n') + '\n';
   }

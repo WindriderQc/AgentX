@@ -25,6 +25,11 @@
     if (row.thumbnail) box.append(picture(row.thumbnail, row.name));
     intro.append(node('h3',row.name),node('p',row.directory === '.' ? 'Images' : row.directory,'photo-meta'),
       node('p',stateLabel[row.state] || 'État inconnu','photo-meta'));
+    if (row.description) {
+      const details = node('details');
+      details.append(node('summary','Description proposée'), node('p',row.description));
+      intro.append(details);
+    }
     if (row.preview || row.thumbnail) {
       const open = node('button','Voir la photo');
       open.type = 'button';

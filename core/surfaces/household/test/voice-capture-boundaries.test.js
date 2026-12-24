@@ -80,9 +80,12 @@ test('periodic noise below onset cannot keep an active microphone turn open', ()
 
 test('a continuous non-speech tone reaches the exact production byte ceiling without needing a wake word', () => {
   const endpoint = new Endpoint(48000), signal = tone(1024);
+  endpoint.listen({ minimumVoiceMs: 100, endSilenceMs: 1000 },
+    { progressive: true, standby: true, pauseOnlyInStandby: true, onEarly() {} });
   assert.equal(MAX_CAPTURE_BYTES, 33488896); assert.equal(endpoint.maxSamples, 16744448);
   for (let i = 0; i < endpoint.maxSamples / signal.length; i++) assert.equal(endpoint.push(signal), null);
   assert.equal(endpoint.speaking, true); assert.equal(endpoint.total, endpoint.maxSamples);
+  assert.deepEqual(endpoint.drain(), [], 'continuous sound in Family standby generated no previews');
   assert.throws(() => endpoint.push(new Float32Array([.03])), overflow, 'one sample over the actual limit fails');
   assert.equal(endpoint.total, endpoint.maxSamples, 'the failing sample is not appended');
   endpoint.reset(); assert.equal(endpoint.total, 0); assert.equal(endpoint.speaking, false);
@@ -107,7 +110,7 @@ test('an unrelated continuous tone is not rejected as speaker echo when the play
   for (let i = 0; i < 30; i++) assert.equal(echo.isEcho(signal, silentReference), false);
 });
 
-function syntheticBrowser() {
+function syntheticBrowser(maxSamples = 2000) {
   const tracks = [], contexts = [], nodes = [];
   const connection = () => ({ connect() {}, disconnect() {} });
   const window = {
@@ -116,7 +119,7 @@ function syntheticBrowser() {
     AgentXVoiceCapture: {
       ...capture,
       // Accelerate only the transport lifecycle test. The production limit is tested above.
-      Endpoint: class extends Endpoint { constructor(...args) { super(...args); this.maxSamples = 2000; } }
+      Endpoint: class extends Endpoint { constructor(...args) { super(...args); this.maxSamples = maxSamples; } }
     },
     navigator: { mediaDevices: { async getUserMedia() {
       const track = { enabled: true, stopped: false, stop() { this.stopped = true; }, getSettings: () => ({ echoCancellation: true }) };
@@ -144,6 +147,105 @@ function syntheticBrowser() {
     }
   };
 }
+
+test('standby bounds pause retries, hears the complete wake request and restores live follow-ups', async t => {
+  const browser = syntheticBrowser(20000), early = [], final = [], turns = [];
+  const ended = Promise.withResolvers();
+  const conversation = new Conversation({
+    openAudio: (signal, onError) => browser.api.openAudio(signal, onError),
+    createSession: async () => ({}),
+    transcribeEarly: async blob => { early.push((blob.size - 44) / 2); return { text: 'Hey Nestor, début' }; },
+    transcribe: async blob => { final.push((blob.size - 44) / 2); return { text: 'Hey Nestor, fin' }; },
+    turn: async (_session, text) => { turns.push(text); return { text: '' }; }, message() {},
+    transcriptionEnded: () => ended.resolve()
+  });
+  t.after(() => conversation.stop());
+  await conversation.start({ wakeWord: true, language: 'fr' });
+  const phrase = async () => {
+    for (const pause of [200, 200, 500, 500]) {
+      browser.send(.05, 300); browser.send(0, pause); await flush();
+    }
+  };
+  await phrase();
+  assert.deepEqual(early, [500, 1800]);
+  assert.deepEqual(turns, []);
+  browser.send(.05, 300); browser.send(0, 1000); await ended.promise;
+  assert.deepEqual(final, [3900]); assert.deepEqual(turns, ['fin']);
+  early.length = 0;
+  await phrase();
+  assert.deepEqual(early, [500, 1000, 1800, 2600]);
+});
+
+test('Family standby waits for a pause through repeated ambient speech and hears the next long wake', async t => {
+  const browser = syntheticBrowser(10000), previews = [], turns = [], final = [], timings = [];
+  const ended = Promise.withResolvers();
+  let words = 'On parle ensemble.';
+  const conversation = new Conversation({
+    naturalFamilySpeech: true,
+    openAudio: (signal, failed) => browser.api.openAudio(signal, failed),
+    createSession: async () => ({ defaultLanguage: 'fr' }),
+    transcribeEarly: async blob => { previews.push((blob.size - 44) / 2); return { text: words }; },
+    transcribe: async blob => { final.push(blob.size); return { text: words }; },
+    transcriptionDone: (_, values) => timings.push(values),
+    transcriptionEnded: () => { if (turns.length) ended.resolve(); },
+    turn: async (_session, text) => { turns.push(text); return { text: '' }; },
+    timings() {}, message() {}
+  });
+  t.after(() => conversation.stop());
+  await conversation.start({ wakeWord: true, language: 'fr' });
+  const say = async () => {
+    for (let i = 0; i < 150; i++) browser.send(.05, 20);
+    browser.send(0, 200); await flush();
+  };
+  for (let i = 0; i < 12; i++) {
+    if (i === 11) words = 'On a dit « Hey Nestor » pour rire.';
+    await say();
+    browser.send(0, 800); await flush();
+    assert.equal(conversation.wake.active(), false);
+    assert.equal(conversation.state, 'listening');
+  }
+  assert.deepEqual(turns, []);
+  assert.deepEqual(previews, Array(12).fill(3200));
+  const question = 'Est-ce que tu peux me montrer une photo de vacances à la plage ?';
+  words = 'Hey Nestor, ' + question;
+  browser.send(.04, 60); browser.send(0, 120); // brief clatter before the wake word
+  await say();
+  assert.equal(previews.at(-1), 3380, 'the whole address including its lead-in is preserved');
+  browser.send(0, 450); await flush();
+  assert.deepEqual(turns, [question]);
+  await ended.promise;
+  assert.equal(timings.at(-1).silenceMs, 650);
+  assert.deepEqual(final, []);
+  previews.length = 0;
+  await say();
+  assert.deepEqual(previews, [2000, 3200], 'open follow-ups still get rolling recognition');
+});
+
+test('Family standby keeps the initial call and a quiet ending across two pauses at 48 kHz', () => {
+  const endpoint = new Endpoint(48000), full = tone(1024, .05), soft = tone(1024, .015), silence = new Float32Array(1024);
+  endpoint.listen({ minimumVoiceMs: 100, endSilenceMs: 1000 },
+    { progressive: true, standby: true, pauseOnlyInStandby: true, onEarly() {} });
+  const feed = (frame, count) => { for (let i = 0; i < count; i++) assert.equal(endpoint.push(frame), null); };
+  feed(full, 141); // 3,008 ms, including the original address
+  feed(silence, 9);
+  assert.deepEqual(endpoint.drain(), []);
+  feed(silence, 1);
+  const [first] = endpoint.drain();
+  assert.equal(first.samples.length, 151 * 1024);
+  feed(soft, 5); feed(silence, 23);
+  assert.deepEqual(endpoint.drain(), [{ type: 'resumed', id: first.id }]);
+  feed(silence, 1);
+  const [next] = endpoint.drain();
+  assert.equal(next.samples.length, 180 * 1024);
+  feed(full, 6); feed(silence, 46);
+  assert.deepEqual(endpoint.drain(), [{ type: 'resumed', id: next.id }]);
+  const complete = endpoint.push(silence);
+  assert.equal(complete.length, 233 * 1024);
+  assert.deepEqual(complete.subarray(0, 1024), full);
+  assert.deepEqual(complete.subarray(151 * 1024, 152 * 1024), soft);
+  assert.deepEqual(complete.subarray(185 * 1024, 186 * 1024), full);
+  assert.equal(endpoint.completedEarlyId, null, 'speech after both previews needs the complete recording');
+});
 
 test('worklet onset and capture boundary accompany the same complete recording', async t => {
   const browser = syntheticBrowser(), controller = new AbortController();
@@ -243,4 +345,188 @@ test('a softly withdrawn reminder reaches Family once without saving the specula
   assert.equal(inbox.mock.calls[0].arguments[0].text, reminder);
   assert.match(family.sent[0].request, /saved in the parent review inbox/);
   assert.doesNotMatch(family.sent[1].request, /saved in the parent review inbox/);
+});
+
+async function familyCapture(t, recognize, { family = true, wakeWord = true, language = 'fr' } = {}) {
+  const browser = syntheticBrowser(10000), turns = [], clips = [], metrics = [], final = [];
+  const answered = Promise.withResolvers();
+  const conversation = new Conversation({
+    naturalFamilySpeech: family,
+    openAudio: (signal, failed) => browser.api.openAudio(signal, failed),
+    createSession: async () => ({ defaultLanguage: 'fr' }),
+    transcribeEarly: blob => { clips.push((blob.size - 44) / 2); return recognize(clips.length); },
+    transcribe: async blob => { final.push((blob.size - 44) / 2); return { text: 'Hey Nestor, texte final.' }; },
+    turn: async (_session, text) => { turns.push(text); return { text: '' }; },
+    transcriptionEnded: () => { if (turns.length) answered.resolve(); },
+    message() {}, timings() {}, transcriptionDone: (_, values) => metrics.push(values)
+  });
+  t.after(() => conversation.stop());
+  await conversation.start({ wakeWord, language });
+  browser.send(.05, 420);
+  browser.send(0, 200);
+  await flush();
+  return { ...browser, conversation, clips, turns, metrics, final, answered: answered.promise };
+}
+
+test('Family ends a clear question on its covered pause with one recognition and one turn', async t => {
+  const text = 'Est-ce que tu peux me montrer une photo de vacances à la plage ?';
+  const h = await familyCapture(t, () => ({ text: 'Et Nestor, ' + text }));
+  h.send(0, 449); await flush();
+  assert.deepEqual(h.turns, []);
+  h.send(0, 1); await flush();
+  assert.deepEqual(h.turns, [text]);
+  assert.deepEqual(h.clips, [620]);
+  assert.deepEqual(h.final, []);
+  assert.equal(h.metrics[0].silenceMs, 650);
+});
+
+test('an unfinished phrase survives a long hesitation, and quiet speech invalidates the first words', async t => {
+  const text = 'Hey Nestor, est-ce que tu peux me montrer une';
+  const h = await familyCapture(t, n => ({ text: n === 1 ? text + ' euh…' : text + ' photo de vacances à la plage ?' }));
+  h.send(0, 1000); await flush();
+  assert.deepEqual(h.turns, []);
+  h.send(.012, 120); h.send(0, 500); await flush();
+  h.send(0, 499); await flush();
+  assert.deepEqual(h.turns, []);
+  h.send(0, 1); await flush();
+  assert.deepEqual(h.turns, ['est-ce que tu peux me montrer une photo de vacances à la plage ?']);
+  assert.deepEqual(h.clips, [620, 2240]); assert.deepEqual(h.final, []);
+});
+
+test('a short French location fragment can have a false full stop before the next syllable', async t => {
+  const full = 'C’était à la montagne, ça ?';
+  const h = await familyCapture(t, n => ({ text: n === 1 ? 'C’était à la mer.' : full }), { wakeWord: false });
+  h.send(0, 1000); await flush();
+  assert.deepEqual(h.turns, []);
+  h.send(.04, 250); h.send(0, 200); await flush();
+  assert.deepEqual(h.turns, []);
+  h.send(0, 800); await flush();
+  assert.deepEqual(h.turns, [full]);
+  assert.deepEqual(h.clips, [620, 2070]);
+  assert.deepEqual(h.final, []);
+  assert.equal(h.metrics[0].silenceMs, 1000);
+});
+
+test('French pause hints require a complete, unambiguous question or a clear hesitation', () => {
+  const question = 'Quelle est la météo pour demain ?';
+  const hint = (text, armed = false) => capture.familyPauseMs({ text }, 'fr', armed);
+  assert.equal(hint(question), 650);
+  assert.equal(hint('Hey Nestor, ' + question, true), 650);
+  assert.equal(hint('C’était à la plage, ça ?'), 650);
+  assert.equal(hint('C’était'), 1400);
+  assert.equal(hint('C’est à la gare.'), 1400);
+  assert.equal(hint('C’était au parc.'), 1400);
+  assert.equal(hint('C’était à la gare ?'), undefined);
+  assert.equal(hint('C’était à la gare centrale.'), undefined);
+  assert.equal(hint('C’était au parc.', true), undefined);
+  assert.equal(hint('Et Nestor, est-ce que tu peux me montrer une photo de vacances à la plage ?', true), 650);
+  for (const fragment of ['Peux-tu me montrer une', 'Quel temps fera-t-il à…', 'La météo pour euh…', 'Je voulais dire heu.']) {
+    assert.equal(hint(fragment), 1400, fragment);
+  }
+  assert.equal(hint(question, true), undefined);
+  assert.equal(capture.familyPauseMs(question, 'en', false), undefined);
+  assert.equal(capture.familyPauseMs({ text: question, detectedLanguage: 'en' }, 'fr', false), undefined);
+  for (const other of ['Hey Nestor', 'Bye-bye Nestor', 'Stop', 'Non non, ' + question, 'Euh quelle heure est-il ?',
+    'Rappelle-moi de faire mes devoirs.', 'Comment supprimer un fichier… plutôt un dossier ?',
+    'Est-ce que tu peux me montrer une photo ?', 'Quelle heure est-il et quel jour ?', 'Il fait beau.', '']) {
+    assert.equal(hint(other), undefined, other);
+  }
+});
+
+function shortPreview(text, evidence = {}) {
+  return { text, detectedLanguage: 'fr', recognition: {
+    requestedLanguage: 'fr-en', segments: 1, audioSeconds: 1.1, avgLogProbability: -.4, ...evidence
+  } };
+}
+
+test('a shorter French follow-up pause needs an unambiguous question and a reliable preview', () => {
+  const text = 'Et le lendemain ?', preview = shortPreview(text);
+  const hint = value => capture.familyPauseMs(value, 'fr', false, true);
+  assert.equal(hint(preview), 650);
+  assert.equal(hint(shortPreview('Et après ?', { requestedLanguage: 'fr', audioSeconds: 2, avgLogProbability: -.7 })), 650);
+  assert.equal(capture.familyPauseMs(preview, 'fr', false), undefined);
+  assert.equal(capture.familyPauseMs(preview, 'fr', true, true), undefined);
+  assert.equal(capture.familyPauseMs(preview, 'en', false, true), undefined);
+  for (const value of [text, { text }, { ...preview, detectedLanguage: 'en' }, { ...preview, control: 'stop' }]) {
+    assert.notEqual(hint(value), 650);
+  }
+  for (const evidence of [{ requestedLanguage: 'en' }, { segments: 2 }, { audioSeconds: 0 }, { audioSeconds: 2.1 },
+    { avgLogProbability: -.71 }, { avgLogProbability: NaN }, { avgLogProbability: undefined }]) {
+    assert.notEqual(hint(shortPreview(text, evidence)), 650);
+  }
+  for (const other of ['Et demain', 'Et demain.', 'Et demain…', 'Et, demain ?', 'Et... après ?', 'Hey Nestor, et demain ?',
+    'Et demain ou samedi ?', 'Non, et demain ?', 'Et demain, ajoute un rappel ?', 'Bye bye Nestor ?']) {
+    assert.notEqual(hint(shortPreview(other)), 650, other);
+  }
+});
+
+test('only an active Family follow-up takes the shorter pause in wake and open listening', async t => {
+  for (const wakeWord of [false, true]) {
+    const first = 'Et le lendemain ?', next = 'Et après ?';
+    const h = await familyCapture(t, n => shortPreview(n === 1 ? (wakeWord ? 'Hey Nestor, ' : '') + first : next),
+      { wakeWord, language: 'auto' });
+    h.send(0, 799); await flush();
+    assert.deepEqual(h.turns, []);
+    h.send(0, 1); await flush();
+    assert.deepEqual(h.turns, [first]);
+    await h.answered;
+    h.send(.05, 420); h.send(0, 200); await flush();
+    h.send(0, 449); await flush();
+    assert.deepEqual(h.turns, [first]);
+    h.send(0, 1); await flush();
+    assert.deepEqual(h.turns, [first, next]);
+    assert.deepEqual(h.metrics.map(m => m.silenceMs), [1000, 650]);
+    assert.deepEqual(h.clips, [620, 620]);
+    assert.deepEqual(h.final, []);
+  }
+});
+
+test('a soft continuation just before the shorter pause replaces the question and restores the full wait', async t => {
+  const h = await familyCapture(t, n => shortPreview(['Bonjour.', 'Et demain ?', 'Et demain matin ?'][n - 1]), { wakeWord: false });
+  h.send(0, 800); await h.answered;
+  h.send(.05, 420); h.send(0, 200); await flush();
+  h.send(0, 440); h.send(.012, 120); h.send(0, 200); await flush();
+  h.send(0, 799); await flush();
+  assert.deepEqual(h.turns, ['Bonjour.']);
+  h.send(0, 1); await flush();
+  assert.deepEqual(h.turns, ['Bonjour.', 'Et demain matin ?']);
+  assert.equal(h.metrics.at(-1).silenceMs, 1000);
+  assert.deepEqual(h.clips, [620, 620, 1380]);
+  assert.deepEqual(h.final, []);
+});
+
+test('a late preview cannot shorten a later capture, and no surface changes without Family opt-in', async t => {
+  const text = 'Hey Nestor, quelle est la météo pour demain ?';
+  for (const options of [{ family: false }, { language: 'en' }, { language: 'fr', unaddressed: true }]) {
+    const h = await familyCapture(t, () => ({ text: options.unaddressed ? 'Quelle est la météo pour demain ?' : text }), options);
+    h.send(0, 799); await flush();
+    assert.deepEqual(h.metrics, []);
+    h.send(0, 1); await flush();
+    assert.equal(h.metrics[0].silenceMs, 1000);
+    assert.equal(h.turns.length, options.unaddressed ? 0 : 1);
+  }
+  const delayed = Promise.withResolvers();
+  const h = await familyCapture(t, () => delayed.promise);
+  h.send(0, 440); h.send(.012, 100); h.send(0, 500);
+  delayed.resolve({ text }); await flush();
+  h.send(0, 480); await flush();
+  assert.deepEqual(h.turns, []);
+  h.send(0, 20); await flush();
+  assert.equal(h.metrics[0].silenceMs, 1000);
+});
+
+test('the audio clock applies a covered pause at every capture rate and respects custom pauses and interruptions', () => {
+  for (const rate of [16000, 44100, 48000]) {
+    for (const [configured, interruptible, hint, expected] of [[1000, false, 650, 650], [1000, false, 1400, 1400],
+      [1000, false, undefined, 1000], [1500, false, 650, 1500], [400, false, 1400, 400], [1000, true, 650, 250]]) {
+      const endpoint = new Endpoint(rate);
+      endpoint.listen({ minimumVoiceMs: 100, endSilenceMs: configured, interruptionSilenceMs: 250 },
+        { interruptible, progressive: true, onEarly() {}, pauseFor: () => hint });
+      endpoint.push(new Float32Array(rate / 5).fill(.04));
+      let clip; const silence = new Float32Array(128);
+      for (let i = 0; i < rate * 2 && !clip; i += silence.length) clip = endpoint.push(silence);
+      assert.ok(clip);
+      assert.ok(endpoint.completedSilenceMs >= expected && endpoint.completedSilenceMs < expected + 128000 / rate);
+    }
+  }
 });

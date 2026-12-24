@@ -14,6 +14,10 @@ const path = require('path');
 const fs = require('fs');
 const logger = require('../../config/logger');
 const BenchmarkResult = require('../../models/BenchmarkResult');
+const { getDedicationStatuses } = require('../../src/clients/coreApiClient');
+const { isEmbeddingModelName } = require('../../../shared/embeddingModels');
+const { hostUrlKey } = require('../../../shared/ollamaHostConfig');
+const { exactModelNamesMatch } = require('../../../shared/artifactIdentity');
 const {
     getJudgeReadiness,
     resolveReadyJudgeTarget,
@@ -38,9 +42,23 @@ function judgeEvaluationKey(model, host) {
 
 function isPotentialJudgeModel(modelName) {
     const n = String(modelName || '').toLowerCase().replace(/:latest$/i, '');
-    if (!n) return false;
-    if (/(embed|bert|diagnostic|coder)/.test(n)) return false;
+    if (!n || isEmbeddingModelName(n) || /(bert|diagnostic|coder)/.test(n)) return false;
     return /(instruct|chat|reason|r1|qwen|llama|mistral|gemma|deepseek|judge|reward|critic|command-r)/.test(n);
+}
+
+// Pin metadata describes configured residency, independently of reachability,
+// live model inventory, judge selection and calibration history.
+async function loadRosterPins() {
+    try {
+        // Optional pin information should not make the roster wait for the
+        // full Core deadline when a host is slow to return telemetry.
+        const statuses = await getDedicationStatuses({ signal: AbortSignal.timeout(2500) });
+        return new Map(statuses.filter(row => hostUrlKey(row.hostUrl || row.host) && Array.isArray(row.pinnedModels))
+            .map(row => [hostUrlKey(row.hostUrl || row.host), row.pinnedModels]));
+    } catch {
+        // Missing Core evidence must not hide the candidates or imply no pins.
+        return new Map();
+    }
 }
 
 function readDefaults() {
@@ -85,6 +103,9 @@ router.put('/judge-defaults', async (req, res) => {
         }
 
         if (judgeModel) {
+            if (isEmbeddingModelName(judgeModel)) {
+                return res.status(400).json({ status: 'error', error: 'An embedding model cannot judge responses.' });
+            }
             const check = await resolveReadyJudgeTarget({ host: hostUrl, model: judgeModel });
             if (!check.ready) {
                 return res.status(503).json(judgeUnavailablePayload(check, 'Judge selection'));
@@ -125,7 +146,10 @@ router.get('/judge/readiness', async (_req, res) => {
 router.get('/judge-roster', async (req, res) => {
     try {
         const defaults = readDefaults();
-        const readinessState = await getJudgeReadiness({ includeModels: true });
+        const [readinessState, pinsByHost] = await Promise.all([
+            getJudgeReadiness({ includeModels: true }),
+            loadRosterPins()
+        ]);
         const readiness = toPublicReadiness(readinessState);
         const hostModelMaps = readinessState.hosts.map((host) => ({
             host: {
@@ -134,6 +158,7 @@ router.get('/judge-roster', async (req, res) => {
                 id: host.hostId
             },
             models: host.models,
+            pins: pinsByHost.get(hostUrlKey(host.hostUrl)),
             readiness: host
         }));
 
@@ -203,9 +228,10 @@ router.get('/judge-roster', async (req, res) => {
             };
         }).sort((left, right) => right.evalCount - left.evalCount);
 
-        const hostPanels = hostModelMaps.map(({ host, readiness: hostReadiness }) => ({
+        const hostPanels = hostModelMaps.map(({ host, readiness: hostReadiness, pins }) => ({
             hostUrl: host.url,
             hostName: host.name,
+            pinStatusAvailable: Array.isArray(pins),
             defaultJudgeModel: defaults[host.url] || null,
             selectedJudgeModel: hostReadiness.selectedModel,
             selectionSource: hostReadiness.selectionSource,
@@ -215,10 +241,14 @@ router.get('/judge-roster', async (req, res) => {
             judges: allJudges
                 .filter((judge) => judge.availableOn.some((entry) => entry.url === host.url))
                 .map((judge) => {
+                    const pin = pins?.find(entry => exactModelNamesMatch(
+                        entry?.model || entry?.name || entry, judge.modelName));
                     const stats = liveEvalMap.get(judgeEvaluationKey(judge.modelName, host.url))
                         || { count: 0, avgScore: null, successRate: null };
                     return {
                         ...judge,
+                        pinned: pins ? Boolean(pin) : null,
+                        pinnedContext: Number.isSafeInteger(pin?.contextSize) && pin.contextSize > 0 ? pin.contextSize : null,
                         evalCount: stats.count,
                         avgScore: stats.avgScore,
                         successRate: stats.successRate,

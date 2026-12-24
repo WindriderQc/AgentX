@@ -182,7 +182,10 @@ function register(api) {
     decide: require('../../src/services/artxDecision').createArtxDecision({ inference: runtimeServices.inference, consumerContract: HOUSEHOLD_CONSUMER_CONTRACT,
       taskType: require('./conversation-executor').voiceTask(conversationEnv) }),
     householdActive: () => require('../../src/services/interactivePriorityService').householdTurnActive() }));
+  const retired = () => !configuredOpenClaw(conversationEnv);
   const requireNativeAgent = async id => {
+    if (retired()) throw Object.assign(new Error('OpenClaw is unavailable. Start a new conversation with a configured engine.'),
+      { statusCode: 409, code: 'HOUSEHOLD_ENGINE_UNAVAILABLE' });
     if (id === 'main') return;
     const { agents } = await nestorClient({ operation: 'agents' });
     if (!agents?.some(agent => agent.id === id)) throw Object.assign(new Error('Choose an existing OpenClaw agent.'), { statusCode: 400 });
@@ -221,9 +224,12 @@ function register(api) {
     return catalogReady;
   };
   const publicRoot = path.join(extensionRoot, 'public');
+  const maintenanceSpeech = require('./maintenance-speech').maintenanceSpeech(path.join(publicRoot, 'sounds'));
   const personas = express.Router();
   const screenPages = require('./screen-services').registerScreenServices({ app, router: personas, env: conversationEnv, logger, envelope });
   const executeConversation = createConversationExecutor({ agentClient, conversations, routing: runtimeServices.routing, inference: runtimeServices.inference, consumerContract: HOUSEHOLD_CONSUMER_CONTRACT, env: conversationEnv, personalRecaps, screenPages });
+  require('./experiment-review').registerExperimentReview({ app, screenPages });
+  personas.post('/family/inference/v1/chat/completions', executeConversation.familyInference);
   require('./calendar-routes').registerCalendarRoutes({ app, env: conversationEnv });
   require('./home-assistant-routes').registerHomeAssistantRoutes({ app, screenPages, env: conversationEnv });
   require('./document-candidate-routes').registerDocumentCandidateRoutes({ app, jsonParser: standardJsonParser, knowledgeState });
@@ -267,7 +273,7 @@ function register(api) {
   app.get('/api/household/avatar/llmx-face.js', createScriptRelay({ resolveUrl: avatarModuleUrl, fetchWithTimeout,
     unavailable: (res, error) => fail(res, error.status || 503, error.message, error.code || 'AVATAR_UNAVAILABLE') }));
   require('./llmx-page').register({ app, env: conversationEnv, fetchWithTimeout });
-  registerVoixRoutes(app, { express, standardJsonParser, envelope, fail, cleanText, normalizeVoixTranscriptionMultipart,
+  registerVoixRoutes(app, { express, standardJsonParser, envelope, fail, cleanText, normalizeVoixTranscriptionMultipart, logger,
     interceptTranscript: (req, result) => ownerUnlock.intercept(req, result, { tokenHash: req.familyDevice?.tokenHash }) });
 
   personas.use(standardJsonParser);
@@ -284,7 +290,9 @@ function register(api) {
   });
   personas.get('/private/agents', async (_req, res) => {
     try { const catalog = !protectedSourcesLocalOnly(conversationEnv) && configuredOpenClaw(conversationEnv) ? await nestorClient({ operation: 'agents' }) : { agents: [] };
-      return envelope(res, { ...catalog, agents: catalog.agents.filter(agent => !agent.internal) }); }
+      res.set('Cache-Control', 'no-store');
+      return envelope(res, { ...catalog, agents: catalog.agents.filter(agent => !agent.internal),
+        readers: require('./private-reader').readerPersonas(conversationEnv) }); }
     catch { return fail(res, 503, 'OpenClaw agents are unavailable.', 'CONVERSATION_AGENTS_UNAVAILABLE'); }
   });
   personas.get('/catalog', async (_req, res) => {
@@ -293,10 +301,12 @@ function register(api) {
       const localOnly = protectedSourcesLocalOnly(conversationEnv);
       return envelope(res, { personas: (await runtimeServices.personas.list()).map(personaCatalog.snapshot), runtime: {
         localSpokenDialogue: Boolean(conversationEnv.HOUSEHOLD_SPOKEN_HOST && conversationEnv.HOUSEHOLD_THINKER_HOST),
+        defaultLanguage: require('./conversation-language').defaultLanguage(), openClawVoiceWarmup: warmup.enabled() && !nativeInputOnly('openclaw', conversationEnv),
         inputCapabilities: inputCapabilities(conversationEnv), protectedSourcesLocalOnly: localOnly, nativeExplicitInputOnly: nativeInputOnly('hermes', conversationEnv),
+        familyDefaultBackend: localOnly ? 'agentx' : familyConversationBackend(conversationEnv),
         defaultBackend: conversationBackend(localOnly ? null : conversationEnv.HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND, conversationEnv),
         openclawConfigured: configuredOpenClaw(conversationEnv), hermesConfigured: configuredHermes(conversationEnv), opencodeConfigured: configuredOpenCode(conversationEnv),
-        browserSpeechFallback: browserSpeechFallback(conversationEnv) } });
+        browserSpeechFallback: browserSpeechFallback(conversationEnv), maintenanceSpeech } });
     }
     catch (error) { return fail(res, error.statusCode || 503, error.message); }
   });
@@ -351,14 +361,9 @@ function register(api) {
         return fail(res, 400, 'Child-safe persona sessions use the public child route', 'VOICE_PERSONA_CHILD_ROUTE_REQUIRED');
       }
       const requestedMode = pack.modes.find((entry) => entry.id === req.body?.modeId) || pack.modes[0];
-      // The instance's family lane, when set, decides every new child-safe conversation; LLMx scenes keep the general choice.
-      const requestedBackend = protectedSourcesLocalOnly(conversationEnv) ? req.body?.backend
-        : (pack.childSafe && consumer !== 'llmx' && familyConversationBackend(conversationEnv)) || req.body?.backend
-          || (!pack.childSafe && !consumer ? conversationEnv.HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND : null);
-      const backend = conversationBackend(requestedBackend, conversationEnv);
-      if (backend === 'hermes' && (pack.childSafe || consumer || pack.id !== 'personal_operator')) {
-        throw Object.assign(new Error('Hermes is available only in personal conversations.'), { statusCode: 403 });
-      }
+      const scopeId = access === 'private' ? 'personal' : cleanScope(req.body?.scopeId, pack.defaultScopeId);
+      const backend = require('./family-hermes').selectBackend({ req, env: conversationEnv, pack, scopeId, consumer,
+        access, lane: familyConversationBackend(conversationEnv), choose: conversationBackend });
       if (backend === 'opencode' && (pack.childSafe || consumer || pack.id !== 'personal_operator')) {
         throw Object.assign(new Error('OpenCode is available only in personal conversations.'), { statusCode: 403 });
       }
@@ -385,7 +390,7 @@ function register(api) {
         packId: pack.id,
         modeId: mode.id,
         ...(persona ? { persona, inference: { open }, voice: { language, ...(Object.keys(voiceSelections(req.body?.voice?.selections)).length ? { selections: voiceSelections(req.body.voice.selections) } : {}), ...(presentation ? { presentation } : {}) }, visual: normalizeVisual(req.body?.visual) } : {}),
-        scopeId: access === 'private' ? 'personal' : cleanScope(req.body?.scopeId, pack.defaultScopeId),
+        scopeId,
         agentId, backend, ...(openCodeModel && { openCodeModel }),
         ...privacy,
         ...(consumer === 'llmx' ? { llmx: { schemaVersion: 1, humanStarted: false, opening: null } } : {}),
@@ -455,7 +460,8 @@ function register(api) {
   };
   const validClientTurnId = value => typeof value === 'string' && /^[a-zA-Z0-9-]{16,80}$/.test(value);
   const registerBrowserSessionControls = createBrowserSessionControls({
-    personas, conversations, envelope, cleanText, fail, activePersonaTurns,
+    personas, conversations, envelope, cleanText, fail, activePersonaTurns, retired, archiveWorks: () => conversationWorks?.repo,
+    openCodeAvailable: configuredOpenCode(conversationEnv) && !protectedSourcesLocalOnly(conversationEnv),
     validClientTurnId, nestorClient, memberWork, desktopHistory: executeConversation.desktopHistory, reconcileConversation: session => executeConversation.reconcile?.(session)
   });
   registerBrowserSessionControls('/private', 'personal_operator'); visuals.register(personas); brain.register(personas); memberWork.register(personas);
@@ -488,6 +494,7 @@ function register(api) {
   require('./screen-capture-routes').registerScreenCaptureRoutes(personas, { envelope, fail });
   const conversationImages = require('./conversation-images').createConversationImages({ conversations, visuals });
   conversationImages.register(personas);
+  personas.use('/family/visuals', require('../../routes/family-visuals').createRouter());
   const presentationCompanion = require('./presentation-companion').registerPresentationCompanion({ router: personas,
     conversations, memory: ownerMemory, inference: runtimeServices.inference, catalog: screenPages, consumerContract: HOUSEHOLD_CONSUMER_CONTRACT,
     env: conversationEnv, envelope, fail, logger, preferenceStore, images: conversationImages });
@@ -499,7 +506,7 @@ function register(api) {
   const tidySession = require('../../src/services/familyTidySession').createFamilyTidySession({ conversations, familyTasks,
     frame: require('../../src/services/photos/photoFrameService').createPhotoFrameService() });
   const handlePersonaTurn = createPersonaTurnHandler({
-    logger, runtimeServices, conversations, conversationEnv, executeConversation, requireNativeAgent, preferencesFor, conversationWorks, artx, ambient,
+    logger, runtimeServices, conversations, conversationEnv, executeConversation, requireNativeAgent, retired, preferencesFor, conversationWorks, artx, ambient,
     familyTasks, ownerMemory, familyMemory, notesFor, personalAttachments, knowledgeState, openHold, openingPayload, kitchenTimer, tidySession,
     sounds, visuals, brain, memberWork, conversationImages, screenPages, warmup, presentationCompanion, activePersonaTurns, validClientTurnId,
     envelope, fail, cleanText, assessSafety, childBoundaryReply, escalationReply, detectMemoryRequest,

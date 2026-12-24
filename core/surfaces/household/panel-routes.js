@@ -6,7 +6,7 @@
 const { serviceHealth } = require('./panel-sources');
 const { createPanelCoreSources } = require('./panel-core-sources');
 const { upstreamJson } = require('./voix-client');
-const { agentxCrew, openClawPanelStatus, panelCrewReady } = require('./panel-status');
+const { agentxCrew, runtimePanelStatus, panelCrewReady } = require('./panel-status');
 const { createVoiceStatus, voiceLine } = require('./voice-status');
 
 function registerPanelRoutes(app, {
@@ -17,7 +17,7 @@ function registerPanelRoutes(app, {
   const core = createPanelCoreSources({ CORE_SELF_URL, corePanelReads });
   const voiceStatus = createVoiceStatus({ readCatalog: () => upstreamJson('/api/voices') });
   panel.get('/status', async (_req, res) => {
-    const [services, voixStatus, openclaw, fleet, voices] = await Promise.all([
+    const [services, voixStatus, runtime, fleet, voices] = await Promise.all([
       Promise.all([
         core.health(),
         serviceHealth('Benchmark', String(process.env.BENCHMARK_SERVICE_URL || 'http://benchmark:3081').replace(/\/+$/, '') + '/health'),
@@ -29,7 +29,7 @@ function registerPanelRoutes(app, {
       upstreamJson('/health')
         .then((health) => ({ status: health?.status === 'ok' ? 'ok' : 'down', health }))
         .catch((error) => ({ status: 'down', error: error.message })),
-      openClawPanelStatus(app.locals?.aioOpsRuntimeEvidence),
+      runtimePanelStatus(app.locals?.aioOpsRuntimeEvidence),
       core.ecosystem(),
       voiceStatus()
     ]);
@@ -54,7 +54,7 @@ function registerPanelRoutes(app, {
         : 'local speech unavailable',
       href: '/voice'
     };
-    const crew = [nestor, openclaw, agentx, voix];
+    const crew = [nestor, runtime, agentx, voix];
     const ready = panelCrewReady(crew, fleet);
     return envelope(res, {
       generatedAt: new Date().toISOString(),
@@ -67,7 +67,7 @@ function registerPanelRoutes(app, {
         sharedAuthority: 'AgentX Memory Review',
         sharedHref: '/memory-review',
         familyNotebook: 'scoped household notebook',
-        retiredHermesCorpus: 'Retained read-only for explicit Memory Review compatibility; no live Hermès service.'
+        retiredHermesCorpus: 'Legacy corpus retained read-only for Memory Review.'
       },
       knowledge: knowledgeState.status,
       reader: { status: 'ok', packId: 'kidx_reader' },

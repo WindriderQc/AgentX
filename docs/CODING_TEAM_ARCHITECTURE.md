@@ -4,7 +4,7 @@
 
 The Coding Team has one product protocol and replaceable local harnesses. Core
 owns task selection, durable request identity, host choice, budgets, admission,
-result reconciliation and delivery. DSH, OpenCode, or a later harness owns only
+result reconciliation and delivery. DSH, Hermes, OpenCode, or a later harness owns only
 one bounded coding session inside the workspace the host runner gives it.
 
 This deliberately does **not** standardize every worker on one harness. A single
@@ -101,6 +101,12 @@ profile and the existing guard patch. DSH's internal workflow/subagent tools
 stay off for this lane: Core and the runner must be able to see every work unit
 and model receipt.
 
+The [Hermes adapter](../integrations/coding/README.md#hermes-worker) stores
+a native request binding before starting each session and reads the committed
+SQLite transcript for monitoring. Reports mount sources read-only. Restricted
+source steps expose only the assigned paths to file tools. Core keeps admission,
+cancellation, checkpoints and review independent of the harness.
+
 `AGENTX_CODING_HARNESS=opencode` uses OpenCode's non-interactive `run` command.
 Set `AGENTX_OPENCODE_ROOT` to a reviewed, self-contained installation and
 optionally `AGENTX_OPENCODE_ENTRY` to its relative executable (default
@@ -118,7 +124,7 @@ tests only prove command/config generation.
 
 Codex and Claude remain useful interactive/cloud coding clients, but they are
 not local-AI Coding Team harnesses. A host on which those clients happen to be
-installed can still run a separate local DSH or OpenCode executor.
+installed can still run a separate local DSH, Hermes or OpenCode executor.
 
 ## Core-owned distributed code steps
 
@@ -126,7 +132,7 @@ The planner runs once under the selected root executor, freezes the reviewed
 source plan and submits it to Core. Core derives serialization edges for
 overlapping paths and locks, persists the resulting DAG and dispatches each
 ready step to a distinct available executor other than the root coordinator.
-DSH and OpenCode receive the same immutable step manifest; harness choice stays
+All harnesses receive the same immutable step manifest, and harness choice stays
 an executor property and never changes task semantics.
 
 The distributed engine keeps these rules:

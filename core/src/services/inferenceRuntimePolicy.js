@@ -10,6 +10,11 @@ const { draftPredictOptions } = require('./hostPinPrimitives');
 const { qualifiedToolExecution } = require('./qualifiedToolExecution');
 const { fitDialogueToContext } = require('./conversations/dialogueBudget');
 
+const JUDGE_CALLERS = new Set([
+  'benchmark-judge', 'benchmark-decomposed-judge',
+  'benchmark-ref-keypoint', 'benchmark-ref-contradictions', 'benchmark-ref-overall'
+]);
+
 /**
  * Runtime preparation shared by HTTP generation, chat and injected consumers.
  * On a pinned host the pin owns the load options (hostPinGuard): a request
@@ -66,6 +71,15 @@ async function prepareInferenceRuntime(request, policy, overrides = {}) {
         if (options.draft_num_predict == null) Object.assign(options, draftPredictOptions(pin));
       }
     }
+  } else if (claimedDirect && JUDGE_CALLERS.has(request.callerDetail)
+    && Number.isSafeInteger(options.num_ctx) && options.num_ctx > 0) {
+    // Standalone judging reserves the host. Falling back to the runner's
+    // draft default can reload an otherwise identical pin and evict a peer.
+    const lookup = deps.pinRunnerOptions || require('./pinThreadLookup').pinRunnerOptions;
+    const pin = await lookup(host, model, { judgeContext: options.num_ctx });
+    if (options.num_thread == null && pin.numThread) options.num_thread = pin.numThread;
+    if (options.draft_num_predict === undefined) Object.assign(options, draftPredictOptions(pin));
+    if (keepAlive === undefined && options.keep_alive === undefined) keepAlive = pin.keepAlive;
   } else if (options.num_thread == null) {
     // Evaluation keeps its exact options, except the pin's CPU threads: they
     // describe the host, not the model. Without them a CPU host capped below
@@ -84,9 +98,23 @@ async function prepareInferenceRuntime(request, policy, overrides = {}) {
   };
   const toolTurn = (Array.isArray(request.tools) && request.tools.length > 0) || messages?.at(-1)?.role === 'tool';
   const exactIdentity = !claimedDirect && toolTurn ? true : request.includeArtifactIdentity;
-  const inferenceContract = exactIdentity === undefined
+  const directJudge = policy === 'direct' && request.laneName === 'direct'
+    && request.includeArtifactIdentity === true && JUDGE_CALLERS.has(request.callerDetail);
+  const contractOptions = { includeArtifactIdentity: exactIdentity,
+    ...(directJudge && request.signal && { signal: request.signal }) };
+  let inferenceContract = exactIdentity === undefined
     ? await deps.resolveInferenceContract(contractInput)
-    : await deps.resolveInferenceContract(contractInput, { includeArtifactIdentity: exactIdentity });
+    : await deps.resolveInferenceContract(contractInput, contractOptions);
+  // A busy Ollama host can time out on /api/tags. Before generation, give
+  // the entire contract one fresh read. Never substitute the registry digest
+  // or retry an observed mismatch. Benchmark still checks its frozen contract.
+  const artifact = inferenceContract?.artifact;
+  if (directJudge && !request.signal?.aborted && artifact?.digest === null
+      && typeof artifact.registryDigest === 'string' && artifact.registryDigest.trim()
+      && artifact.registryQualified === false && artifact.identityQualified === false
+      && artifact.identitySource === 'unresolved') {
+    inferenceContract = await deps.resolveInferenceContract(contractInput, contractOptions);
+  }
   // Owned direct campaigns keep their explicit experimental controls. Daily
   // tool inference reuses the exact execution qualified for this artifact.
   const toolExecution = claimedDirect ? null : qualifiedToolExecution(request, { inferenceContract });

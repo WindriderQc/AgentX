@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Emit a bounded, deterministic OpenClaw ecosystem supervision report."""
+"""Emit a bounded, deterministic AgentX ecosystem supervision report."""
 
 from __future__ import annotations
 
@@ -16,6 +16,9 @@ from urllib.parse import urlsplit
 
 DEFAULT_BASE_URL = "http://127.0.0.1:3180"
 DEFAULT_TIMEOUT = 20
+# Agent Ops and the status route share a Core probe whose native deadline
+# alone can take 25 seconds. Allow the first read to finish its projection.
+AGENT_OPS_TIMEOUT = 45
 MAX_OUTPUT_CHARS = 1600
 MISSING = object()
 
@@ -100,7 +103,7 @@ def count(value: Any, label: str) -> int:
 
 def validate_evidence(
     agent_ops: dict[str, Any],
-    openclaw: dict[str, Any],
+    openclaw: dict[str, Any] | None,
     budget: dict[str, Any],
     resources: dict[str, float],
 ) -> None:
@@ -116,14 +119,15 @@ def validate_evidence(
         raise OpenClawReportError("Agent Ops returned an invalid automation list")
     if any(not isinstance(value, dict) or value.get("status") not in {"ok", "degraded", "error"} for value in sources.values()):
         raise OpenClawReportError("Agent Ops returned invalid source-health evidence")
-    if openclaw.get("status") not in {"online", "offline"}:
-        raise OpenClawReportError("OpenClaw returned an invalid runtime status")
-    gateway = openclaw.get("gateway")
-    if not isinstance(gateway, dict) or not isinstance(gateway.get("reachable"), bool):
-        raise OpenClawReportError("OpenClaw returned invalid gateway evidence")
-    if not str(openclaw.get("runtimeVersion") or "").strip():
-        raise OpenClawReportError("OpenClaw returned missing runtime-version evidence")
-    count(openclaw.get("sessions"), "openclaw.sessions")
+    if openclaw is not None:
+        if openclaw.get("status") not in {"online", "offline"}:
+            raise OpenClawReportError("OpenClaw returned an invalid runtime status")
+        gateway = openclaw.get("gateway")
+        if not isinstance(gateway, dict) or not isinstance(gateway.get("reachable"), bool):
+            raise OpenClawReportError("OpenClaw returned invalid gateway evidence")
+        if not str(openclaw.get("runtimeVersion") or "").strip():
+            raise OpenClawReportError("OpenClaw returned missing runtime-version evidence")
+        count(openclaw.get("sessions"), "openclaw.sessions")
     for key in ("local_requests", "local_tokens", "cloud_requests"):
         count(budget.get(key), f"budget.{key}")
     number(budget.get("usage_ratio"), "budget.usage_ratio")
@@ -153,12 +157,77 @@ def host_resources() -> dict[str, float]:
     }
 
 
+def runtime_status(base_url: str) -> dict[str, Any] | None:
+    try:
+        status = get_json(base_url, "/api/openclaw/status")
+    except OpenClawReportError as error:
+        cause = error.__cause__
+        if isinstance(cause, TimeoutError) or isinstance(getattr(cause, "reason", None), TimeoutError):
+            return None
+        raise
+    source = status.get("source")
+    # Core projects an absent status probe as offline with a null gateway and
+    # zero sessions. Neither is a measurement when the probe did not answer.
+    if isinstance(source, dict) and source.get("status") == "unavailable":
+        return None
+    return status
+
+
+def report_summary(base_url: str) -> tuple[str, bool]:
+    """Inspect scheduled receipts separately from overall job health."""
+    unknown = "État des rapports AgentX inconnu.", True
+    try:
+        snapshot = success_data(get_json(base_url, "/api/automations"), "Automations")
+    except OpenClawReportError:
+        return unknown
+    jobs = snapshot.get("jobs")
+    if snapshot.get("operationsAvailable") is not True or not isinstance(jobs, list):
+        return unknown
+    seen = set()
+    confirmed = running = waiting = 0
+    for job in jobs:
+        if not isinstance(job, dict):
+            return unknown
+        if job.get("owner") != "operations" or job.get("kind") != "scheduled-report" or job.get("enabled") is False:
+            continue
+        identifier = job.get("id")
+        if job.get("enabled") is not True or not isinstance(identifier, str) or not identifier or identifier in seen:
+            return unknown
+        seen.add(identifier)
+        if job.get("failureCount") != 0 or job.get("state") in {"unknown", "attention", "waiting-host"}:
+            continue
+        last = job.get("lastScheduledRun", MISSING)
+        if last is None and job.get("nextRunAt") and not job.get("lastSuccessAt"):
+            waiting += 1
+            continue
+        if not isinstance(last, dict) or last.get("jobId") != identifier or last.get("trigger") != "scheduled":
+            continue
+        if last.get("state") in {"running", "accepted"}:
+            running += 1
+            continue
+        if last.get("state") != "completed" or not last.get("finishedAt"):
+            continue
+        metrics = last.get("metrics")
+        if not isinstance(metrics, dict) or metrics.get("verified") is not True or metrics.get("manualPreview"):
+            continue
+        delivered, suppressed = metrics.get("delivered", False), metrics.get("suppressed", False)
+        if isinstance(delivered, bool) and isinstance(suppressed, bool) and delivered != suppressed:
+            confirmed += 1
+    pending = len(seen) - confirmed - running - waiting
+    return (
+        f"{len(seen)} actifs, {confirmed} confirmés, {running} en cours, "
+        f"{waiting} en attente du premier passage, {pending} à vérifier.",
+        pending > 0,
+    )
+
+
 def build_report(
     agent_ops: dict[str, Any],
-    openclaw: dict[str, Any],
+    openclaw: dict[str, Any] | None,
     budget: dict[str, Any],
     resources: dict[str, float],
     host_label: str = "",
+    reports: tuple[str, bool] | None = None,
 ) -> str:
     validate_evidence(agent_ops, openclaw, budget, resources)
     work_counts = (agent_ops.get("work") or {}).get("counts") or {}
@@ -170,19 +239,37 @@ def build_report(
         item for item in (agent_ops.get("automations") or [])
         if isinstance(item, dict) and item.get("confidence") == "live" and item.get("enabled") is not False
     ]
-    automation_errors = [
-        item for item in automations
-        if item.get("health") == "error" or item.get("lastStatus") == "error"
-    ]
+    healthy = sum(item.get("health") in {"ok", "healthy"} and item.get("lastStatus") not in {"error", "failed"}
+                  for item in automations)
+    automation_errors = any(
+        item.get("health") not in {"ok", "healthy", "running"} or item.get("lastStatus") in {"error", "failed"}
+        for item in automations
+    )
     sources = agent_ops.get("sources") or {}
     degraded_sources = [
         name for name, value in sources.items()
         if isinstance(value, dict) and value.get("status") != "ok"
     ]
-    openclaw_online = openclaw.get("status") == "online"
-    gateway_reachable = (openclaw.get("gateway") or {}).get("reachable") is True
-    runtime_version = str(openclaw.get("runtimeVersion") or "unknown")
-    sessions = count(openclaw.get("sessions"), "openclaw.sessions")
+    native = agent_ops.get("openclawRetired") is True
+    if native:
+        def available(key):
+            return sources.get(key, {}).get("status") == "ok"
+        runtime_issue = not all(available(key) for key in ("operations", "hermes", "hermesProfiles"))
+        runtime_summary = (
+            f"Superviseur {'actif' if available('operations') else 'non vérifié'}, "
+            f"passerelle Hermes {'active' if available('hermes') else 'non vérifiée'}, "
+            f"API des profils {'disponibles' if available('hermesProfiles') else 'à vérifier'}."
+        )
+    elif openclaw is None:
+        runtime_issue = True
+        runtime_summary = "diagnostic OpenClaw indisponible, état de la passerelle et nombre de sessions inconnus."
+    else:
+        reachable = openclaw["gateway"]["reachable"]
+        runtime_issue = openclaw["status"] != "online" or not reachable
+        runtime_summary = (
+            f"runtime {openclaw['runtimeVersion']}, gateway {'joignable' if reachable else 'indisponible'}, "
+            f"{count(openclaw['sessions'], 'openclaw.sessions')} sessions."
+        )
     local_requests = count(budget.get("local_requests"), "budget.local_requests")
     local_tokens = count(budget.get("local_tokens"), "budget.local_tokens")
     budget_ratio = number(budget.get("usage_ratio"), "budget.usage_ratio")
@@ -198,8 +285,8 @@ def build_report(
         queued > 0 and active == 0,
         bool(automation_errors),
         bool(degraded_sources),
-        not openclaw_online,
-        not gateway_reachable,
+        runtime_issue,
+        reports and reports[1],
         cloud_health in {"yellow", "red", "unknown"},
         cloud_attribution_missing,
         disk_used >= 85,
@@ -218,14 +305,16 @@ def build_report(
            if queued and not active else f"{active} flux actif(s); conserver la limite d’un flux prioritaire.")
     )
     lines.append(
-        f"• Automations — {len(automations) - len(automation_errors)}/{len(automations)} jobs OpenClaw observés sains; "
-        f"runtime {runtime_version}, gateway {'joignable' if gateway_reachable else 'indisponible'}, {sessions} sessions."
-        + (" Action : ouvrir Agent Ops > Automations." if automation_errors or not openclaw_online or not gateway_reachable else "")
+        (f"• Automations — {healthy}/{len(automations)} traitements AgentX sains. {runtime_summary}" if native else
+         f"• Automations — {healthy}/{len(automations)} jobs OpenClaw observés sains; {runtime_summary}")
+        + (" Action : ouvrir Agent Ops > Automations." if automation_errors or runtime_issue else "")
     )
     lines.append(
         f"• Runtime — {len(sources) - len(degraded_sources)}/{len(sources)} sources Agent Ops saines."
         + (f" Dégradées : {', '.join(degraded_sources[:3])}." if degraded_sources else "")
     )
+    if reports:
+        lines.append("• Rapports AgentX — " + reports[0])
     lines.append(
         f"• LLM — local {local_requests} appels / {local_tokens} jetons à {budget_ratio:.2f}× la référence; "
         f"cloud {cloud_requests} appels, budget {cloud_health}, attribution {cloud_observability}."
@@ -242,12 +331,14 @@ def build_report(
 
 
 def run(base_url: str = DEFAULT_BASE_URL, host_label: str = "") -> str:
+    agent_ops = success_data(get_json(base_url, "/api/agent-ops", timeout=AGENT_OPS_TIMEOUT), "Agent Ops")
     return build_report(
-        success_data(get_json(base_url, "/api/agent-ops"), "Agent Ops"),
-        get_json(base_url, "/api/openclaw/status"),
+        agent_ops,
+        None if agent_ops.get("openclawRetired") is True else runtime_status(base_url),
         data_or_body(get_json(base_url, "/api/budget/status"), "budget"),
         host_resources(),
         host_label,
+        report_summary(base_url),
     )
 
 

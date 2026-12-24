@@ -21,9 +21,34 @@ function issue(id, runtime, severity, detail) {
   return { id, runtime, severity, detail };
 }
 
-function memoryReviewCollectorPosture(automations = []) {
+function synthesisPosture(job) {
+  // The bounded receipt proves that the synthesis ran. It carries no
+  // per-runtime session provenance and cannot establish memory promotion.
+  const duplicate = job?.lastStatus === 'duplicate';
+  const unavailable = !job || job.lastStatus === 'unavailable';
+  const receiptAvailable = !unavailable && Boolean(job.lastRunAt);
+  const issues = [];
+  if (duplicate) issues.push(issue('collector-duplicate', 'agentx-operations', 'warning',
+    'Multiple schedulers own Memory Review. Check the active jobs.'));
+  else if (unavailable || (job.enabled && !receiptAvailable && job.lastStatus !== 'error')) {
+    issues.push(issue('receipt-unavailable', 'agentx-operations', 'warning',
+      'The scheduled Memory Review synthesis receipt is unavailable.'));
+  } else if (!job.healthy) issues.push(issue('collector-health', 'agentx-operations', 'warning',
+    job.enabled ? 'Check the latest scheduled Memory Review synthesis.' : 'Scheduled Memory Review synthesis is disabled.'));
+  return {
+    status: issues[0]?.id === 'receipt-unavailable' ? 'unavailable' : issues.length ? 'attention' : 'ready',
+    authority: 'agentx-operations',
+    scope: 'memory-review-synthesis',
+    lastRunAt: job?.lastRunAt || null,
+    receiptAvailable,
+    issues
+  };
+}
+
+function memoryReviewCollectorPosture(automations = [], owner = {}) {
+  if (owner.job?.scheduler === 'agentx-operations' || owner.unavailable) return synthesisPosture(owner.job);
   const rows = Array.isArray(automations) ? automations : [];
-  const matches = rows.filter((row) => row?.name === MEMORY_REVIEW_JOB_NAME
+  const matches = rows.filter((row) => (row?.nativeName || row?.name) === MEMORY_REVIEW_JOB_NAME
     && (!MEMORY_REVIEW_JOB_ID || row?.id === MEMORY_REVIEW_JOB_ID));
   const job = matches.length === 1 ? matches[0] : null;
   if (!job) return {

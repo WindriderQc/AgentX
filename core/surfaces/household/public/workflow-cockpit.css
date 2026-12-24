@@ -135,12 +135,24 @@
 @keyframes workflow-breathe { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
 @keyframes workflow-halo { 0%, 100% { stroke-opacity: .3; } 50% { stroke-opacity: 1; } }
 @keyframes workflow-meter-travel { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(230%); } }
+/* Famille scrolls the whole conversation when the composer receives focus.
+   Keep both controls in the document so the first lines stay readable. */
+@media (max-width: 760px), (orientation: landscape) and (max-height: 500px) and (max-width: 860px) {
+  .conversation-cockpit-family .conversation-live { position: static; z-index: auto; max-height: none; overflow: visible; }
+  .conversation-cockpit-family .conversation-actions { grid-column: 1 / -1; justify-content: flex-end; }
+  /* Leave enough room for a short answer, its copy button and a two-line status. */
+  .conversation-cockpit-family .conversation-transcript:has(.reply-attribution[data-role=guardian]) {
+    max-height: max(28vh, min(19rem, 80dvh));
+  }
+  .conversation-cockpit-family .avatar-return-full { position: static; z-index: auto; font-size: 12px; }
+}
 @media (max-width: 760px) {
   .household-product #app { padding-inline: 10px; }
   .household-product .conversation-stage { padding: 8px; }
   .conversation-cockpit { gap: 10px; }
-  .conversation-cockpit .conversation-live { top: max(4px, env(safe-area-inset-top)); max-height: 30dvh; overflow: auto; padding: 8px 10px; border-radius: 10px; }
-  .conversation-cockpit .conversation-actions { grid-column: auto; }
+  .conversation-cockpit .conversation-live { padding: 8px 10px; border-radius: 10px; }
+  .conversation-cockpit:not(.conversation-cockpit-family) .conversation-live { top: max(4px, env(safe-area-inset-top)); max-height: 30dvh; overflow: auto; }
+  .conversation-cockpit:not(.conversation-cockpit-family) .conversation-actions { grid-column: auto; }
   .conversation-workflow-signal { display: block; grid-column: 1 / -1; margin: 0; padding: 5px 8px; border-top: 1px solid #635f47; color: #ded6c1; font-size: .72rem; }
   .conversation-dialogue { padding: 5px 9px 102px; }
   /* The pinned composer must not cover the pipeline folded under the conversation. */

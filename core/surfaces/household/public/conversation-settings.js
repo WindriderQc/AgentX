@@ -173,6 +173,25 @@
     el('conversationSettingsSummary').textContent = parts.join(' · ');
     el('conversationSettingsToggle').dataset.abliterated = String(!family && open.checked && backend !== 'hermes');
   }
+  function exportLink(sessionBase, session) {
+    const download = document.createElement('a'); download.className = 'button'; download.textContent = 'Export';
+    download.href = `${sessionBase}/${encodeURIComponent(session.sessionId)}/export`; download.download = 'agentx-conversation.json';
+    return download;
+  }
+  function historyActions(sessionBase, session, readOnly) {
+    const actions = document.createElement('div'); actions.className = 'conversation-history-actions';
+    const desktop = session.backend === 'opencode' && !readOnly && window.OpenCodeDesktop.link(session.openCodeSessionId);
+    if (desktop) actions.append(desktop);
+    actions.append(exportLink(sessionBase, session));
+    return actions;
+  }
+  function historyLimit(container, { session, turns, policy }) {
+    if (turns?.length >= policy?.maximumDisplayedTurns && session.turnCount > turns.length) {
+      const earlier = document.createElement('p'); earlier.className = 'conversation-earlier';
+      earlier.textContent = `The ${turns.length} most recent messages are shown; older ones remain saved.`;
+      container.prepend(earlier);
+    }
+  }
   function historyButton(session, family) {
     const personaName = session.persona?.name || "Nestor";
     const button = document.createElement('button'); button.type = 'button'; button.className = 'button conversation-history-item';
@@ -183,6 +202,7 @@
     const previewNode = button.querySelector('.conversation-history-preview');
     previewNode.textContent = preview; previewNode.hidden = !customLabel || !preview;
     button.querySelector('.conversation-history-meta').textContent = (family ? 'Family' : 'Super Dad') + ' · ' + personaName.split(' ·')[0] + (session.backend === 'opencode' ? ' · OpenCode · ' + (session.openCodeModel || 'ancien fil') + ' · ' + session.sessionId.slice(-8) : '');
+    if (session.readOnly) button.querySelector('.conversation-history-meta').textContent += ' · Lecture seule';
     const stamp = session.lastTurnAt || session.createdAt, date = stamp ? new Date(stamp) : null;
     const when = date && Number.isFinite(date.getTime()) ? date.toLocaleString('en-CA', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Date unavailable';
     const count = Number.isFinite(session.turnCount) ? ' · ' + session.turnCount + (session.turnCount === 1 ? ' message' : ' messages') : '';
@@ -205,7 +225,8 @@
           const raw = String(typeof result === 'string' ? result : result?.text || '').trim();
           const armed = conversation.selection?.wakeWord && !conversation.captureFollowup;
           const text = capture.addressedText(raw) ?? (armed ? '' : raw);
-          if (!text || capture.isSubtitleArtifact(text) || capture.isStandbyControl(text) || capture.isStopControl(text)) return;
+          const language = capture.standbyLanguage(conversation.selection?.language, conversation.session);
+          if (!text || capture.isSubtitleArtifact(text) || capture.isStandbyControl(text, language) || capture.isStopControl(text)) return;
           const excerpt = text.length > 140 ? '…' + text.slice(-139) : text;
           status.textContent = (french() ? 'Transcription provisoire · ' : 'Live draft · ') + excerpt;
           firstAt ??= window.performance?.now?.() ?? Date.now();
@@ -214,5 +235,5 @@
       }
     };
   }
-  window.ConversationSettings = { liveCaption, historyButton, summary, describeListening, mount, voiceStatus, renderMicrophone, startVoiceOnArrival, watchVisibility, canReopenFamilyDevice };
+  window.ConversationSettings = { liveCaption, historyButton, historyActions, historyLimit, exportLink, summary, describeListening, mount, voiceStatus, renderMicrophone, startVoiceOnArrival, watchVisibility, canReopenFamilyDevice };
 }());

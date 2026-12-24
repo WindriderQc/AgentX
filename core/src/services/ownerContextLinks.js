@@ -25,6 +25,7 @@ const exactIds = values => [...new Set(values.filter(value => typeof value === '
 function defaultStores() {
   return {
     MailJournalEntry: require('../../models/MailJournalEntry'),
+    OwnerRecallDocument: require('../../models/OwnerRecallDocument'),
     PersonalHistoryEntry: require('../../models/PersonalHistoryEntry'),
     MemoryNote: require('../../models/MemoryNote'),
     PersonalTaskDossier: require('../../models/PersonalTaskDossier'),
@@ -183,14 +184,46 @@ async function attach(results, { stores = defaultStores(), now = new Date(), log
   };
 }
 
+// Read only the newest event date across indexed mail, independently of the
+// ranked excerpts. A recent event cannot prove a complete or gap-free index.
+async function mailHorizon(stores) {
+  try {
+    const latest = await stores.OwnerRecallDocument.findOne({
+      scope: 'owner', kind: 'mail', state: 'indexed', occurredAt: { $type: 'date' }
+    }).sort({ occurredAt: -1 }).select('occurredAt -_id').maxTimeMS(1500).lean();
+    const latestIndexedMailOccurredAt = isoDate(latest?.occurredAt);
+    return { horizonStatus: latestIndexedMailOccurredAt ? 'available' : 'no_dated_mail', latestIndexedMailOccurredAt };
+  } catch {
+    return { horizonStatus: 'unavailable', latestIndexedMailOccurredAt: null };
+  }
+}
+
 // The owner's private recall with its links. The audience is bound here, by
 // trusted server code: only Nestor's owner contract calls it.
 async function recall(query, { limit, read, ...options } = {}) {
   const clean = typeof query === 'string' ? query.trim() : '';
-  const reader = read || require('./memoryReadService').forAudience('owner-private');
-  const found = await reader.search(clean, { topK: limit });
-  const { results, linkStatus } = await attach(found, options);
-  return { authority: 'agentx.core', query: clean, results, linkStatus };
+  let found;
+  try {
+    const reader = read || require('./memoryReadService').forAudience('owner-private');
+    found = await reader.search(clean, { topK: limit });
+    if (!Array.isArray(found)) throw new Error('Invalid recall result');
+  } catch (error) {
+    if (error?.statusCode >= 400 && error.statusCode < 500) throw error;
+    // Never translate a search outage into a successful empty result or a
+    // journal fallback. A digest cannot stand in for a forgotten document.
+    throw Object.assign(new Error('Semantic archive search unavailable. No live Gmail or journal search was performed.'), {
+      code: 'OWNER_RECALL_SEARCH_UNAVAILABLE', statusCode: 503, cause: error
+    });
+  }
+  const stores = options.stores || defaultStores();
+  const [{ results, linkStatus }, horizon] = await Promise.all([
+    attach(found, { ...options, stores }), mailHorizon(stores)
+  ]);
+  const mailCoverage = {
+    ...horizon, exhaustive: false, liveGmail: 'not_consulted',
+    journalKeywordSearch: { status: 'not_run', tool: 'mail_journal', action: 'search', requires: ['query'] }
+  };
+  return { authority: 'agentx.core', query: clean, results, linkStatus, mailCoverage };
 }
 
 module.exports = { PER_RESULT, PER_STORE, anchorsOf, attach, recall };

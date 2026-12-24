@@ -6,7 +6,7 @@
 // only available live; a restored one says it was not retained.
 (function exposeDisplayBoard(root) {
   const MAX_BLOCKS = 30;
-  const KIND_LABELS = { text: 'Note', list: 'List', table: 'Table', code: 'Code', link: 'Link', secret: 'Secret', review: 'Proposition', image: 'Image', scene: '3D', page: 'Page', math: 'Math' };
+  const KIND_LABELS = { text: 'Note', list: 'List', table: 'Table', code: 'Code', link: 'Link', secret: 'Secret', review: 'Proposition', image: 'Image', video: 'YouTube', scene: '3D', page: 'Page', math: 'Math' };
   const STAGE_WAIT_MS = 4000;
   const markdownLinks = typeof module === 'object' && module.exports
     ? require('../../../public/js/markdown-links') : root.AgentXMarkdownLinks;
@@ -112,9 +112,15 @@
 
   // A picture Core found; the model never supplied its address. Web images load
   // directly over https without a referrer, household files through Core.
+  function isFramePhoto(block) {
+    return block.source === 'photos' && (block.key?.startsWith('family-picture:') || block.image?.url?.startsWith('/api/photos/frame/'));
+  }
   function pictureUrl(block, space) {
     const url = block.status === 'found' && block.image?.url;
     if (!url) return '';
+    if (isFramePhoto(block)) {
+      return space === 'family' && /^\/api\/photos\/frame\/lookup\/[A-Za-z0-9_-]{43}\/image$/.test(url) ? url : '';
+    }
     if (block.source === 'family-task') {
       const frame = /^\/api\/photos\/frame\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/image$/i;
       return space === 'family' && frame.test(url) ? url : '';
@@ -129,13 +135,15 @@
     if (block.source === 'local' && root.ConversationImages) return root.ConversationImages.create(block, { space, language });
     const image = block.image;
     const taskPhoto = block.source === 'family-task' || block.source === 'family-plant';
+    const framePhoto = isFramePhoto(block);
+    const missing = language === 'en' ? 'This photo is no longer available.' : 'Cette photo n’est plus disponible.';
     const href = pictureUrl(block, space);
     if (taskPhoto && !href) return node('p', 'display-block-note', block.body);
-    if (!href) return node('p', 'display-block-note', 'No image found for “' + block.body + '”.');
+    if (!href) return node('p', 'display-block-note', framePhoto ? missing : 'No image found for “' + block.body + '”.');
     const figure = node('figure', 'display-block-figure');
     const img = node('img');
     img.src = href; img.alt = block.title || block.body; img.loading = 'lazy'; img.decoding = 'async'; img.referrerPolicy = 'no-referrer';
-    img.addEventListener('error', () => figure.replaceChildren(node('p', 'display-block-note', taskPhoto && language !== 'en'
+    img.addEventListener('error', () => figure.replaceChildren(node('p', 'display-block-note', framePhoto ? missing : taskPhoto && language !== 'en'
       ? (block.source === 'family-plant' ? 'L’image de cette plante est indisponible.' : 'La photo de cette tâche est indisponible.') : 'This image is no longer available.')), { once: true });
     const caption = node('figcaption', 'display-block-caption');
     caption.append(node('span', '', image.sourceLabel || block.source || ''));
@@ -230,7 +238,8 @@
     const holder = node('div', 'display-page-holder');
     const timings = root.AgentXJourneyTimings;
     if (['diskx', 'ecosystem'].includes(target.page)) timings?.open(presentationId, target.page);
-    holder.dataset.state = 'loading';
+    const host = href.startsWith('/') ? '' : new URL(href).host;
+    const destination = host ? host + ' · ' : '';
     const open = node('a', 'display-block-action', 'Ouvrir dans un onglet');
     open.href = pages.url(target, { screen: false });
     open.target = '_blank'; open.rel = 'noopener noreferrer';
@@ -242,10 +251,22 @@
     status.setAttribute('role', 'status');
     holder.append(status);
     if (pages.mode(target) !== 'frame') {
-      status.textContent = 'Ouvrez ce service dans un onglet. Nestor reste disponible ici; il ne voit pas le contenu de cet onglet.';
+      holder.dataset.state = 'external';
+      status.textContent = destination + 'Nestor ne voit pas le contenu de cet onglet.';
       return holder;
     }
-    status.textContent = 'Ouverture de la page… Si elle reste vide ou demande une connexion, utilisez « Ouvrir dans un onglet ».';
+    const messages = {
+      loading: 'Chargement de la page…',
+      visible: 'Page affichée.',
+      unavailable: 'Vue indisponible. Essayez « Ouvrir dans un onglet ».',
+      external: 'Nestor ne peut pas vérifier ce cadre externe. S’il reste vide, ouvrez l’onglet.'
+    };
+    function showState(state) {
+      if (holder.dataset.state === state) return;
+      holder.dataset.state = state;
+      status.textContent = destination + messages[state];
+    }
+    showState(host ? 'external' : 'loading');
     const frame = node('iframe', 'display-block-page');
     let frameHref = href;
     if (target.page === 'ecosystem') {
@@ -256,25 +277,27 @@
     frame.title = block.title || pages.label(target); frame.loading = 'lazy';
     frame.referrerPolicy = 'no-referrer';
     if (!href.startsWith('/')) frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
-    let stopTimings;
+    let stopTimings, reads;
+    const events = new AbortController();
+    const reset = () => { reads?.abort(); stopTimings?.(); stopTimings = null; };
+    const refresh = () => {
+      const result = root.AgentXPresentationObservation?.inspectPage?.(target, frame, host ? 'external' : 'unavailable');
+      showState(result?.status || (host ? 'external' : 'unavailable'));
+    };
     frame.addEventListener('load', () => {
+      reset();
       timings?.mark(presentationId, 'frameLoadedAt');
-      stopTimings?.();
+      refresh();
       try {
+        if (host || !frame.contentDocument) return;
+        reads = new AbortController();
+        frame.contentWindow.addEventListener('agentx-screen-read', refresh, { signal: reads.signal });
         const child = frame.contentWindow.AgentXJourneyTimings;
         const update = () => timings?.absorb(presentationId, child?.snapshot().presentations[0]);
         update(); stopTimings = child?.subscribe(update);
-      } catch { /* An external page supplies no timing receipt. */ }
-      // A cross-origin load event does not prove successful service rendering.
-      try {
-        const doc = frame.contentDocument;
-        holder.dataset.state = doc?.body && doc.location.href !== 'about:blank' ? 'visible' : 'unavailable';
-        status.textContent = doc?.body && doc.location.href !== 'about:blank'
-          ? 'Page ouverte à côté de la conversation.'
-          : 'Le service contrôle son affichage intégré. Si la page reste vide, ouvrez-la dans un onglet.';
-      } catch { holder.dataset.state = 'external'; status.textContent = 'Le service contrôle son affichage intégré. Si la page reste vide, ouvrez-la dans un onglet.'; }
-    });
-    frame.addEventListener('error', () => { holder.dataset.state = 'unavailable'; status.textContent = 'Affichage intégré indisponible. Ouvrez le service dans un onglet.'; });
+      } catch { /* A cross-origin redirect supplies no read events or timing receipt. */ }
+    }, { signal: events.signal });
+    frame.addEventListener('error', () => { reset(); showState('unavailable'); }, { signal: events.signal });
     const expand = node('button', 'display-block-action display-page-expand', 'Agrandir');
     expand.type = 'button';
     expand.addEventListener('click', () => {
@@ -288,12 +311,13 @@
     holder._screenTarget = target;
     const stopVisibility = space === 'family' && target.page === 'kids-tasks' && href.startsWith('/')
       ? watchFamilyTaskFrame(frame) : null;
-    holder._dispose = () => { stopVisibility?.(); stopTimings?.(); frame.src = 'about:blank'; };
+    holder._dispose = () => { events.abort(); stopVisibility?.(); reset(); frame.src = 'about:blank'; };
     return holder;
   }
 
-  function render(block, { secrets, space = 'personal', language, history = null, onOpen = null, requestedAt = null }) {
+  function render(block, { secrets, space = 'personal', language, microphoneActive, history = null, onOpen = null, requestedAt = null }) {
     if (!block || (block.kind === 'scene' ? !block.scene : typeof block.body !== 'string') || (block.kind === 'secret' && !secrets)) return null;
+    if (block.kind === 'video' && space !== 'personal') return null;
     if (block.kind === 'review' && (space !== 'personal' || block.from !== 'companion')) return null;
     const target = block.kind === 'page' ? pageTarget(block, space) : null;
     if (block.kind === 'page' && !target) return null;
@@ -312,6 +336,11 @@
     header.append(actions);
     let content;
     if (block.kind === 'secret') content = secretBody(block, actions);
+    else if (block.kind === 'video') {
+      content = root.NestorYoutubePlayer?.create({ block, actions, node, history, microphoneActive, heading: header.querySelector('.display-block-title') });
+      if (!content) return null;
+      card._video = content._video;
+    }
     else if (block.kind === 'image') content = imageBody(block, space, language);
     else if (block.kind === 'scene') content = sceneBody(block, space);
     else if (block.kind === 'page') content = history
@@ -350,7 +379,7 @@
     return card;
   }
 
-  function create(container, { secrets = false, kinds = null, heading = 'On screen', space = 'personal', getLanguage, onChange = null } = {}) {
+  function create(container, { secrets = false, kinds = null, heading = 'On screen', space = 'personal', getLanguage, microphoneActive, onChange = null } = {}) {
     const list = node('div', 'display-board-list');
     container.replaceChildren(node('h2', 'display-board-heading', heading), list);
     const update = () => { container.hidden = !list.childElementCount; onChange?.(Array.from(list.children)); };
@@ -361,10 +390,11 @@
           const existing = Array.from(list.children).find(card => card.dataset.selected === 'true' && root.AgentXScreenPageFocus?.present(card, block));
           if (existing) { update(); return true; }
         }
-        const history = restoring && space === 'personal' && block?.kind === 'page' ? turn : null;
-        const card = render(block, { secrets, space, language: getLanguage?.(), history, requestedAt,
+        const history = restoring && space === 'personal' && ['page', 'video'].includes(block?.kind) ? turn : null;
+        const card = render(block, { secrets, space, language: getLanguage?.(), microphoneActive, history, requestedAt,
           onOpen: current => board.add(current, { requestedAt: new Date().toISOString() }) });
         if (!card) return false;
+        if (!restoring && !recovered && !requestedAt) root.NestorContentLayouts?.enhance(card);
         if (space === 'family' && block.kind === 'page') {
           // One guided view at a time: hidden 3D frames must not keep animating.
           Array.from(list.children).filter(child => child.dataset.kind === 'page')
@@ -420,16 +450,27 @@
 
   // Nestor has one selected content workspace. Family retains its existing
   // scoped boards and permissions; there is no second presentation store.
-  function createScreen({ text, visual }, { secrets = false, space = 'personal', getLanguage } = {}) {
+  function createScreen({ text, visual }, { secrets = false, space = 'personal', getLanguage, microphoneActive } = {}) {
     const presentation = space === 'personal' ? root.NestorPagePresentation?.mount({ visual }) : null;
     if (presentation) {
       text.hidden = visual.hidden = true;
-      const board = create(presentation.board, { secrets, space, getLanguage, heading: 'Contenu', onChange: presentation.update });
+      const board = create(presentation.board, { secrets, space, getLanguage, microphoneActive, heading: 'Contenu', onChange: presentation.update });
       return { add(block) {
         const added = board.add(block);
+        if (added && block.kind === 'list') root.NestorReplyOverview?.offerChecklist(presentation.selected());
         if (added && block.kind === 'image') presentation.revealImage?.();
+        if (added && block.kind === 'video') {
+          const card = presentation.selected();
+          if (block.fullscreen && !block.choices) card._video.enlarge();
+          else root.requestAnimationFrame(() => {
+            if (card === presentation.selected() && card.isConnected && presentation.active() && !card._video.expanded()) {
+              card.scrollIntoView({ block: 'center' });
+            }
+          });
+        }
         return added;
-      }, restore: board.restore, has: board.has, canFollow: presentation.canFollow, command: presentation.command,
+      }, restore: board.restore, has: board.has, beginReply: presentation.beginReply,
+        canFollow: presentation.canFollow, command: presentation.command,
         addCompanion(block) {
           if (!presentation.canFollow()) return false;
           const current = presentation.active() ? board.context()[0] : null;
@@ -443,7 +484,7 @@
         context: () => presentation.active() ? board.context() : [], clear: board.clear };
     }
     const boards = [create(text, { secrets, space, kinds: ['text', 'list', 'table', 'code', 'link', 'secret'] }),
-      create(visual, { secrets, space, getLanguage, kinds: ['page', 'image', 'scene', 'math'], heading: 'Pages and images' })];
+      create(visual, { secrets, space, getLanguage, microphoneActive, kinds: ['page', 'image', 'video', 'scene', 'math'], heading: 'Pages and images' })];
     // The zone that drew last holds what is "shown" now, so Nestor reads a math card's
     // sliders even when an older note is still in the text zone.
     let latest = null;

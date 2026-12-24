@@ -58,29 +58,26 @@ function checkPlan(job, receiptsDir = process.env.AGENTX_ACTION_RECEIPTS_DIR) {
   }
   return saved;
 }
-async function benchmarkStart(job, { actor, benchmark, assertDispatch }) {
+async function benchmarkStart(job, { actor, benchmark, assertDispatch, assertLease }) {
   const maintenance = require('../../scripts/maintenance-actions.cjs');
   const config = maintenance.instance(process.env, { mutating: true });
-  let holder;
-  try {
-    let options = { actor, plan: job.executor.plan };
-    if (job.executor.prepare === true) {
-      const r = job.executor.request;
-      options = { actor, host: r.host, model: r.model, categories: r.categories.join(','),
-        levels: (r.levels || [1, 2, 3, 4, 5]).join(','), repeats: String(r.repeats || 1),
-        'judge-host': r.judgeHost, 'judge-model': r.judgeModel,
-        ...(r.name && { name: r.name }), ...(r.tag && { tag: r.tag }) };
-      await assertDispatch();
-    }
-    return await require('../../scripts/maintenance-benchmark.cjs').ACTIONS[job.executor.prepare === true ? 'benchmark-batch-prepare' : 'benchmark-batch-start']({
-      benchmark, http: maintenance.http, receiptsDir: config.receiptsDir,
-      options, ActionError: maintenance.ActionError,
-      takeLead: purpose => { holder = maintenance.acquireLead(config.leadFile, actor, purpose); },
-      beforeDispatch: assertDispatch
-    });
-  } finally {
-    if (holder) maintenance.releaseLead(config.leadFile, holder, `Queue ${job.id}: read native plan and Core receipts for outcome.`);
+  let options = { actor, plan: job.executor.plan };
+  if (job.executor.prepare === true) {
+    const r = job.executor.request;
+    options = { actor, host: r.host, model: r.model, categories: r.categories.join(','),
+      levels: (r.levels || [1, 2, 3, 4, 5]).join(','), repeats: String(r.repeats || 1),
+      'judge-host': r.judgeHost, 'judge-model': r.judgeModel,
+      ...(r.name && { name: r.name }), ...(r.tag && { tag: r.tag }) };
+    await assertDispatch();
   }
+  return require('../../scripts/maintenance-benchmark.cjs').ACTIONS[job.executor.prepare === true ? 'benchmark-batch-prepare' : 'benchmark-batch-start']({
+    benchmark, http: maintenance.http, receiptsDir: config.receiptsDir,
+    options, ActionError: maintenance.ActionError, takeLead: assertLease,
+    beforeDispatch: async () => {
+      await assertDispatch();
+      assertLease(); // Recheck ownership after preflight, immediately before the native mark.
+    }
+  });
 }
 function islandDeps(core, { actor, benchmark, fetchImpl = fetch, island = {} } = {}) {
   return { core, actor, request: url => json(url, { actor, fetchImpl }),
@@ -94,17 +91,45 @@ async function runJob(job, client, { actor, benchmark, benchmarkExecutor = bench
   if (!['benchmark', 'profiler', 'image'].includes(job.kind) || job.executor?.mode === 'image-operation') {
     throw new Error('Use the native image dispatcher or the explicit begin-operator protocol; no dispatch was recorded');
   }
-  // All local file/config checks precede the durable dispatch mark.
-  if (job.kind === 'benchmark' && benchmarkExecutor === benchmarkStart) {
-    if (job.executor.prepare !== true) checkPlan(job);
-    require('../../scripts/maintenance-actions.cjs').instance(process.env, { mutating: true });
+  const dispatch = assertLease => dispatchJob(job, client, { actor, benchmark, benchmarkExecutor, fetchImpl, assertLease });
+  if (job.kind !== 'benchmark' || benchmarkExecutor !== benchmarkStart) return dispatch();
+
+  // A local lease conflict must leave the queue reservation untouched. Preparation
+  // and reconciliation of an existing launch never need a new launch grant.
+  const maintenance = require('../../scripts/maintenance-actions.cjs');
+  const config = maintenance.instance(process.env, { mutating: true });
+  if (job.executor.prepare === true || checkPlan(job, config.receiptsDir).launch) {
+    return dispatch(() => { throw new Error('A new Benchmark launch requires a maintenance lease'); });
   }
+  const holder = maintenance.acquireLead(config.leadFile, actor, `Queue ${job.id}: benchmark-batch-start ${job.executor.plan}`,
+    new Date(), maintenance.automaticScope('benchmark-batch-start'));
+  let result, failure;
+  try {
+    result = await dispatch(() => {
+      const held = maintenance.readLead(config.leadFile).grants.some(g => g.actor === actor && g.leaseId === holder.leaseId);
+      if (!held) throw new Error('Benchmark maintenance lease ownership changed');
+    });
+  } catch (error) { failure = error; }
+  // Keep the native identity and the Core verdict even when cleanup fails.
+  try {
+    if (!maintenance.releaseLead(config.leadFile, holder, `Queue ${job.id}: read native plan and Core receipts for outcome.`)) {
+      throw new Error('Lease ownership changed');
+    }
+  } catch (error) {
+    const warning = { leaseReleaseError: error.message, maintenance: { leaseId: holder.leaseId, resources: holder.resources } };
+    if (failure) Object.assign(failure, warning);
+    else result = { ...result, ...warning };
+  }
+  if (failure) throw failure;
+  return result;
+}
+async function dispatchJob(job, client, { actor, benchmark, benchmarkExecutor, fetchImpl, assertLease }) {
   const begun = await client(`/${job.id}/begin`, { expectedRevision: job.revision });
   const assertDispatch = () => client(`/${job.id}/assert-dispatch`, { dispatchId: begun.dispatchId });
   let operationId;
   try {
     if (job.kind === 'benchmark') {
-      const result = await benchmarkExecutor(begun, { actor, benchmark, assertDispatch });
+      const result = await benchmarkExecutor(begun, { actor, benchmark, assertDispatch, assertLease });
       if (begun.executor.prepare === true) {
         operationId = result.plan;
         const saved = await client(`/${job.id}/prepared`, { dispatchId: begun.dispatchId, plan: result.plan });
@@ -170,6 +195,31 @@ async function runJob(job, client, { actor, benchmark, benchmarkExecutor = bench
     throw Object.assign(new Error(`Queue ${job.id} requires reconciliation: ${error.message}`), { queueId: job.id, outcome: 'uncertain' });
   }
 }
+// A fresh native claim can arrive between release observation and the terminal
+// CAS. Retry only that explicit refusal with the same dispatch and receipt.
+async function finishOperator(client, id, body, sleep) {
+  const endpoint = `/${id}/operator-finish`;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await client(endpoint, body);
+    } catch (error) {
+      if (error.status !== 409
+        || error.message !== 'Native runtime authority remains held; reconcile it through its owner first') throw error;
+      // Bounded waiting is observation only. Do not reacquire, cancel or clear
+      // a native claim. The terminal API remains the final authority.
+      let released = false;
+      for (let probe = 0; probe < 3 - attempt; probe++) {
+        await sleep(2000);
+        const r = await client(`/${id}/operator-release?dispatchId=${encodeURIComponent(body.dispatchId)}`);
+        if (r.contract !== 'agentx.operator-release/v1' || r.authority !== 'core.runtime-coordination'
+          || r.queueRequestId !== id || r.dispatchId !== body.dispatchId || typeof r.runtimeReleased !== 'boolean') throw error;
+        if (r.runtimeReleased) { released = true; break; }
+      }
+      if (!released) throw error;
+    }
+  }
+}
+
 async function main(argv = process.argv.slice(2), deps = {}) {
   const { action, options, core } = parse(argv);
   const base = `${core}/api/cluster/schedule/work-queue`;
@@ -237,19 +287,20 @@ async function main(argv = process.argv.slice(2), deps = {}) {
       || receipt.actor !== options.actor || receipt.runtimeReleased !== true
       || !['completed', 'failed', 'cancelled'].includes(receipt.state)) throw new Error('Receipt differs from this operator dispatch or lacks terminal/release evidence');
     if (job.revision !== expectedRevision && receipt.loadTest === undefined) throw new Error('Request changed; read its current revision');
-    return client(`/${job.id}/operator-finish`, { expectedRevision, dispatchId: job.dispatchId,
+    return finishOperator(client, job.id, { expectedRevision, dispatchId: job.dispatchId,
       state: receipt.state, receiptRef: receipt.receiptRef,
       ...(receipt.loadTest !== undefined && { loadTest: receipt.loadTest }),
       receiptSha256: require('node:crypto').createHash('sha256').update(bytes).digest('hex'),
-      confirmation: 'EXECUTOR_TERMINATED_AND_RUNTIME_RELEASED' });
+      confirmation: 'EXECUTOR_TERMINATED_AND_RUNTIME_RELEASED' }, deps.sleep || (ms => new Promise(resolve => setTimeout(resolve, ms))));
   }
   return runJob(job, client, { actor: options.actor, benchmark, core, ...deps });
 }
 if (require.main === module) main().then(data => {
   process.stdout.write(JSON.stringify({ ok: true, data }, null, 2) + '\n');
 }).catch(error => {
-  process.stdout.write(JSON.stringify({ ok: false, message: error.message, queueId: error.queueId, requestId: error.requestId, outcome: error.outcome }) + '\n');
+  process.stdout.write(JSON.stringify({ ok: false, message: error.message, code: error.body?.code, queueId: error.queueId, requestId: error.requestId,
+    outcome: error.outcome, leaseReleaseError: error.leaseReleaseError, maintenance: error.maintenance }) + '\n');
   process.exitCode = error.outcome === 'uncertain' ? 3 : error.outcome === 'refused' ? 4 : 1;
 });
 
-module.exports = { main, parse, json, runJob, checkPlan };
+module.exports = { main, parse, json, runJob, checkPlan, finishOperator };

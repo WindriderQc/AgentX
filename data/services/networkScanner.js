@@ -27,12 +27,19 @@ class NetworkScanner {
   // Resolves the hosts that are up; an empty array means a valid scan that saw
   // no host. Rejects (NMAP_XML_INVALID) when the text is not a readable nmap
   // report, so a broken result is never mistaken for an empty network.
-  async parseNmapOutput(xmlData) {
+  async parseNmapOutput(xmlData, report) {
     try {
       const result = await parser.parseStringPromise(xmlData);
       if (!result || !Object.prototype.hasOwnProperty.call(result, 'nmaprun')) {
         throw new Error('no nmaprun element');
       }
+      const finished = result.nmaprun?.runstats?.finished;
+      if (report) {
+        report.complete = finished?.exit === 'success';
+        report.addressCount = Number(result.nmaprun?.runstats?.hosts?.total);
+        report.upCount = Number(result.nmaprun?.runstats?.hosts?.up);
+      }
+      if (finished?.exit && finished.exit !== 'success') throw new Error('scan did not complete');
       if (!result.nmaprun || !result.nmaprun.host) return [];
 
       const hosts = Array.isArray(result.nmaprun.host) ? result.nmaprun.host : [result.nmaprun.host];

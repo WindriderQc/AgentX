@@ -206,7 +206,7 @@ async function dispatch(active, config) {
     if (!started) return;
     try {
       await control.launch({ pipelineId: task.pipelineId, requestId: run.requestId, expectedAttemptCount: candidate.expectedAttemptCount,
-        ...(run.executorId && { executorId: run.executorId }),
+        ...(run.executorId && { executorId: run.executorId }), harness: run.harness,
         confirm: true, reportName: task.codingResult.reportName, modelCallLimit: task.codingResult.modelCallLimit,
         parentRequestId: run.parentRequestId, parentSha256: run.parentSha256 });
     } catch (error) {

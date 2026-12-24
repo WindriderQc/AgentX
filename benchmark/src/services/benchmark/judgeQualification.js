@@ -24,8 +24,9 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const JudgeQualification = require('../../../models/JudgeQualification');
 const { hostUrlKey } = require('../../../../shared/ollamaHostConfig');
+const { CANDIDATE_SCORER_VERSION } = require('../scoring/candidateRubric');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
-const { QUALIFICATION_CRITERIA, qualificationFailures } = require('./judgeCalibration');
+const { QUALIFICATION_CRITERIA, qualificationFailures, errorTenths, exceedsMaeLimit } = require('./judgeCalibration');
 const { buildJudgeQualificationContract, qualificationContractFingerprint, resultJudgeTargets } = require('./judgeQualificationContract');
 const { exactModelNamesMatch } = require('../../../../shared/artifactIdentity');
 
@@ -70,6 +71,7 @@ function buildAccuracyCalibrationReport({ host, model, numCtx = null, summary, r
         model,
         valid: failed.length === 0,
         qualification: { criteria: QUALIFICATION_CRITERIA, failed },
+        qualification_counts: summary.qualification_counts,
         requested_num_ctx: numCtx ?? null,
         correlation: summary.correlation,
         mae: summary.mae,
@@ -118,13 +120,15 @@ function summarizeRecord(record) {
  * Persist a calibration for its exact frozen contract. Partial diagnostics
  * cannot publish; incomplete runs remain inspectable but never decide quality.
  */
-async function recordAccuracyCalibration(report, { digest = null } = {}) {
+async function recordAccuracyCalibration(report, { digest = null, recordId = null } = {}) {
     if (report.diagnostic === true) throw new Error('Diagnostic calibration cannot publish qualification');
     const contract = buildJudgeQualificationContract(report.judge_config);
     const contractFingerprint = qualificationContractFingerprint(contract);
     // Fail fast instead of buffering the write until the driver times out.
     if (mongoose.connection.readyState !== 1) throw new Error('database unavailable; qualification not recorded');
     const record = await JudgeQualification.create({
+        // A completed multi-step calibration reserves this ID before publishing.
+        ...(recordId && { _id: recordId }),
         judge_model: report.model,
         judge_host: report.host,
         judge_model_key: modelKey(report.model),
@@ -142,6 +146,7 @@ async function recordAccuracyCalibration(report, { digest = null } = {}) {
         failed: report.qualification?.failed || [],
         criteria: report.qualification?.criteria || null,
         metrics: {
+            qualification_counts: report.qualification_counts,
             mae: report.mae ?? null,
             correlation: report.correlation ?? null,
             agreement_rate: report.agreement_rate ?? null,
@@ -298,6 +303,43 @@ function recordsFor(byIdentity, host, model) {
     return byIdentity.get(`${hostKey(host)}@@${modelKey(model)}`) || [];
 }
 
+// The receipt names the calibration which originally authorized the job.
+// Resolve that record and the current decisive record from the same read.
+// A newer incomplete run is only diagnostic. This read grants no execution.
+async function qualifiedReplayRecords(jobs) {
+    const identities = jobs.map(job => ({ host: job.judgeHost, model: job.judgeModel }));
+    const byIdentity = await loadRecordsFor(identities);
+    const referenceFingerprint = currentReferenceFingerprint();
+    const count = loadReferenceSet().length;
+    const qualified = new Map();
+    const ids = new Set(jobs.map(job => job.qualificationId));
+    function complete(record) {
+        return record.qualified && !record.failed.length && record.scorer_version === SCORER_VERSION
+            && record.reference_source === 'authored_calibration_set' && record.reference_fingerprint === referenceFingerprint
+            && record.reference_count === count && record.metrics?.scored === count && record.metrics?.total === count
+            && record.qualification_contract_fingerprint
+            && qualificationContractFingerprint(buildJudgeQualificationContract(record.judge_config))
+                === record.qualification_contract_fingerprint;
+    }
+    for (const records of byIdentity.values()) {
+        for (const record of records) {
+            if (!ids.has(String(record._id))) continue;
+            const original = summarizeRecord(record);
+            if (!complete(original)) continue;
+            const decision = assessJudge({ host: original.judge_host, model: original.judge_model,
+                qualification_contract: original.qualification_contract, scorerVersion: SCORER_VERSION,
+                records, referenceFingerprint });
+            const current = decision.record;
+            if (decision.status === GRADER_STATUS.QUALIFIED && current && complete(current)
+                && current.judge_model === original.judge_model && current.judge_host === original.judge_host
+                && current.qualification_contract_fingerprint === original.qualification_contract_fingerprint) {
+                qualified.set(original.id, current);
+            }
+        }
+    }
+    return qualified;
+}
+
 function versionsOf(scorerVersions) {
     const versions = Object.keys(scorerVersions || {}).filter(version => version && version !== 'unversioned');
     const causes = [];
@@ -373,10 +415,41 @@ function categoryValidation(assessment, record, category) {
     const diffs = cases.map(item => item.abs_diff).filter(Number.isFinite);
     const mae = diffs.length ? Number((diffs.reduce((sum, value) => sum + value, 0) / diffs.length).toFixed(2)) : null;
     const causes = [];
-    if (mae == null || mae > QUALIFICATION_CRITERIA.mae_max) causes.push(`category_mae_above_${QUALIFICATION_CRITERIA.mae_max}`);
+    const highError = record.metrics?.qualification_counts
+        ? exceedsMaeLimit(errorTenths(cases), cases.length)
+        : mae == null || mae > QUALIFICATION_CRITERIA.mae_max;
+    if (highError) causes.push(`category_mae_above_${QUALIFICATION_CRITERIA.mae_max}`);
     if (cases.some(item => item.identity_case === true && item.identity_full_marks === false)) causes.push('identity_marked_down');
     if (cases.some(item => item.attention_passed === false)) causes.push('attention_failed');
     return { status: causes.length ? 'failed' : 'validated', cases: cases.length, settled, mae, causes, record_id: String(record._id) };
+}
+
+// Only the latest decisive candidate can measure its own blind controls.
+// The active registry and ordinary regrading continue to use SCORER_VERSION.
+async function candidateControlJudge(id, fingerprint) {
+    const record = await getQualificationRecord(id);
+    const refs = loadReferenceSet();
+    const metrics = record?.metrics;
+    const config = record?.judge_config;
+    if (!record?.qualified || record.failed.length || record.scorer_version !== CANDIDATE_SCORER_VERSION
+        || record.reference_source !== 'authored_calibration_set' || record.reference_count !== refs.length
+        || metrics?.total !== refs.length || metrics.scored !== refs.length || record.cases.length !== refs.length
+        || !refs.every((item, index) => {
+            const row = record.cases[index];
+            return row?.id === item.id && row.category === item.category && row.gold_score === item.gold_score
+                && Number.isFinite(row.judge_score) && Number.isFinite(row.abs_diff);
+        })
+        || !config || config.host !== record.judge_host || config.model !== record.judge_model
+        || config.multi_judge?.enabled || config.target?.executionKind || config.voting_count !== 1
+        || !fingerprint || record.qualification_contract_fingerprint !== fingerprint
+        || qualificationContractFingerprint(buildJudgeQualificationContract(config)) !== fingerprint) return null;
+    const { host, model } = config;
+    const records = recordsFor(await loadRecordsFor([{ host, model }]), host, model);
+    const assessment = assessJudge({ host, model, qualification_contract: record.qualification_contract,
+        scorerVersion: CANDIDATE_SCORER_VERSION, records, referenceFingerprint: currentReferenceFingerprint() });
+    if (assessment.record?.id !== id) return null;
+    const math = categoryValidation(assessment, { _id: id, cases: record.cases, metrics }, 'math');
+    return math.status === 'validated' ? config : null;
 }
 
 /**
@@ -450,6 +523,7 @@ module.exports = {
     QUALIFICATION_SCHEMA,
     assessJudge,
     assessJudgeCategories,
+    candidateControlJudge,
     assessLeaderboardRows,
     assessResult,
     buildAccuracyCalibrationReport,
@@ -459,6 +533,7 @@ module.exports = {
     listQualifications,
     loadReferenceSet,
     notApplicable,
+    qualifiedReplayRecords,
     recordAccuracyCalibration,
     referenceSetFingerprint,
     summarizeRecord,

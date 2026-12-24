@@ -2,7 +2,7 @@
 
 // The existing Forge runs on Core's origin, with its normal conversation routes
 // and family-device cookie. No cross-site exception, credential or new service.
-const { avatarModuleUrl, createScriptRelay } = require('./asset-relay');
+const { avatarModuleUrl, createScriptRelay, readAsset: readBoundedAsset } = require('./asset-relay');
 const { allowWasm } = require('../diskx');
 
 const PREFIX = '/api/household/llmx';
@@ -16,23 +16,7 @@ function assetUrl(relative, env) {
   return new URL('/assets/' + relative, avatarModuleUrl(env)).href;
 }
 
-async function readAsset(response) {
-  if (Number(response.headers.get('content-length')) > MAX_ASSET_BYTES) {
-    await response.body?.cancel();
-    throw new Error('Forge asset is too large');
-  }
-  const reader = response.body.getReader(), chunks = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return Buffer.concat(chunks, size);
-      size += value.byteLength;
-      if (size > MAX_ASSET_BYTES) throw new Error('Forge asset is too large');
-      chunks.push(Buffer.from(value));
-    }
-  } finally { await reader.cancel().catch(() => {}); }
-}
+const readAsset = response => readBoundedAsset(response, MAX_ASSET_BYTES);
 
 function register({ app, env = process.env, fetchWithTimeout = require('../../src/services/voice/transport').fetchWithTimeout }) {
   const unavailable = (res, error) => res.status(error.status || 503).json({ ok: false, code: 'LLMX_UNAVAILABLE', message: 'La Forge est indisponible.' });

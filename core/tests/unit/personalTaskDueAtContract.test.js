@@ -129,14 +129,16 @@ describe('a date-only deadline lands in its household day and morning briefing (
     const row = view({ id: '2870', title: 'Dépôt de dimanche', dueAt: created }, morning);
     expect(row.dueAt).toBe('2026-10-05T03:59:59.999Z');
     expect(row).toMatchObject({ dueToday: true, overdue: false, lane: 'today' });
-    const result = brief([{ id: '2870', title: 'Dépôt de dimanche', dueAt: created }], morning);
+    const result = withHouseholdZone('America/Toronto', () =>
+      brief([{ id: '2870', title: 'Dépôt de dimanche', dueAt: created }], morning));
     expect(result.lines).toEqual([
       "Bonjour Dad — voici l'essentiel.",
-      "Aujourd'hui : Dépôt de dimanche",
-      'Pour la tâche #2870 : faite, à reporter (avec une date) ou encore utile ?'
+      "Aujourd'hui : #2870 Dépôt de dimanche",
+      'Pour la tâche #2870 (v0) : faite, à reporter (avec une date) ou encore utile ?'
     ]);
     expect(result.focus).toEqual({
-      id: '2870', title: 'Dépôt de dimanche', lane: 'today', dueAt: '2026-10-05T03:59:59.999Z'
+      id: '2870', title: 'Dépôt de dimanche', lane: 'today', dueAt: '2026-10-05T03:59:59.999Z',
+      revision: 0, dueDate: '2026-10-04', timeZone: 'America/Toronto'
     });
   });
 
@@ -145,8 +147,10 @@ describe('a date-only deadline lands in its household day and morning briefing (
     const morning = new Date('2026-10-04T09:00:00Z'); // Sunday 09:00 UTC.
     const row = view({ id: '2871', title: 'Dépôt de dimanche', dueAt: created }, morning);
     expect(row).toMatchObject({ dueToday: true, overdue: false, lane: 'today' });
-    expect(brief([{ id: '2871', title: 'Dépôt de dimanche', dueAt: created }], morning).lines[1])
-      .toBe("Aujourd'hui : Dépôt de dimanche");
+    const result = withHouseholdZone('UTC', () =>
+      brief([{ id: '2871', title: 'Dépôt de dimanche', dueAt: created }], morning));
+    expect(result.lines[1]).toBe("Aujourd'hui : #2871 Dépôt de dimanche");
+    expect(result.focus).toMatchObject({ timeZone: 'UTC', dueDate: '2026-10-04' });
   });
 
   test('spring-forward morning of 2026-03-08: the day-only deadline is in the brief for that day', () => {
@@ -155,7 +159,7 @@ describe('a date-only deadline lands in its household day and morning briefing (
     expect(view({ id: '2872', title: 'Tâche du jour', dueAt: created }, morning))
       .toMatchObject({ dueToday: true, lane: 'today' });
     expect(brief([{ id: '2872', title: 'Tâche du jour', dueAt: created }], morning).lines[1])
-      .toBe("Aujourd'hui : Tâche du jour");
+      .toBe("Aujourd'hui : #2872 Tâche du jour");
   });
 
   test('fall-back morning of 2026-11-01: the day-only deadline is in the brief for that day', () => {
@@ -164,7 +168,7 @@ describe('a date-only deadline lands in its household day and morning briefing (
     expect(view({ id: '2873', title: 'Tâche du jour', dueAt: created }, morning))
       .toMatchObject({ dueToday: true, lane: 'today' });
     expect(brief([{ id: '2873', title: 'Tâche du jour', dueAt: created }], morning).lines[1])
-      .toBe("Aujourd'hui : Tâche du jour");
+      .toBe("Aujourd'hui : #2873 Tâche du jour");
   });
 
   test('the deadline does not leak into the previous household day, east or west of UTC', () => {

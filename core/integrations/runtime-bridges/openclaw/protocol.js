@@ -11,6 +11,7 @@ const {
 } = require('../common');
 const { PIPELINE_MODEL_ALIAS } = require('../pipeline-attribution');
 const { PRINCIPAL_MODEL_ALIAS, resolvePrincipalAlias } = require('../principal-model');
+const { servicePrincipal } = require('../../../src/services/routing/servicePrincipal');
 const { currentMemoryInput } = require('../../../src/services/ownerMemoryTurn');
 const { settledStream } = require('../settled-stream');
 const { admitCellCall, isCellBudgetRefusal, meteredStream, responseCounts } = require('./cell-budget');
@@ -23,6 +24,15 @@ const {
 } = require('./conversation-fallback');
 
 const OPENCLAW_CONSUMER_CONTRACT = 'openclaw-runtime-v1';
+
+// A dedicated automation provider may wait for the principal's shared
+// admission. This never opts it into conversation, degradation or a busy reply.
+function waitForWorkload(req, mode, requestedModel) {
+  return requestedModel === PRINCIPAL_MODEL_ALIAS && mode !== 'embed'
+    && req.get('x-agentx-workload-yield') === 'wait'
+    && !req.get('x-agentx-busy-reply') && !req.get('x-agentx-continuity')
+    && !Object.keys(req.headers || {}).some(name => /^x-agentx-(?:benchmark|coding|code-|report|pipeline)/i.test(name));
+}
 
 function modelDetails(task) {
   return {
@@ -173,8 +183,11 @@ function registerOpenClawProtocol({
         error.code = 'PIPELINE_ATTRIBUTION_UNAVAILABLE';
         throw error;
       }
-      const snapshot = await runtimeServices.routing.getEffectiveSnapshot({ includeCatalog: false });
-      const principalTarget = !pipeline && resolvePrincipalAlias(snapshot, String(body.model || '').trim());
+      const requestedModel = String(body.model || '').trim();
+      const service = !pipeline && !benchmarkClaims && waitForWorkload(req, mode, requestedModel)
+        ? await servicePrincipal(runtimeServices.routing.getEffectiveSnapshot, { signal: abort.signal }) : null;
+      const snapshot = service?.snapshot || await runtimeServices.routing.getEffectiveSnapshot({ includeCatalog: false });
+      const principalTarget = service?.target || (!pipeline && resolvePrincipalAlias(snapshot, requestedModel));
       const effectiveBody = pipeline ? { ...body, model: pipeline.effectiveModel }
         : principalTarget ? { ...body, model: principalTarget.model } : body;
       const conversationTarget = principalTarget || (!pipeline && await resolveConversationTarget?.(String(body.model || '').trim()));
@@ -236,8 +249,9 @@ function registerOpenClawProtocol({
         // A conversational provider (e.g. Telegram) outranks evaluation work,
         // like a household turn. The wait stays under the gateway's provider
         // timeout (~50 s observed), so a still-busy host gets the busy reply.
-        ...(!pipeline && allowBusyReply && { retry: { interactive: true,
+        ...(!pipeline && !benchmarkClaims && allowBusyReply && { retry: { interactive: true,
           interactiveWaitMs: fallbackTask ? PRIMARY_WAIT_WITH_FALLBACK_MS : 45000 } }),
+        ...(service && { retry: service.retry }),
         ...(pipeline && { attribution: pipeline.attribution,
           ...(pipeline.codingCapacity && { codingCapacity: pipeline.codingCapacity, hostUrl: pipeline.hostUrl }),
           retry: { enabled: true, maxAttempts: 6, maxElapsedMs: Math.min(120000, request.timeoutMs) },

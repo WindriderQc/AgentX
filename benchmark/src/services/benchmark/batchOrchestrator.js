@@ -9,6 +9,7 @@ const BenchmarkTimelineEntry = require('../../../models/BenchmarkTimelineEntry')
 // hardwareProfileService removed — profiler handles hardware detection now
 const ConcurrencyQueue = require('./ConcurrencyQueue');
 const { resolveJudgeHost } = require('./judgeHostResolution');
+const { nativeHarnessHost } = require('./nativeHarnessHost');
 const { resolveBatchAdmissionScope } = require('./batchAdmissionScope');
 const { groupModelsByHost, createCurrentTestPersistenceStrategy } = require('./batchHelpers');
 const { detectDedication } = require('./dedicationLifecycle');
@@ -264,7 +265,8 @@ async function runBatchOrchestrator({
         setBatchPhase
     });
     const { allowanceMs: preflightAllowanceMs } = preflightCounts(preflightResult);
-    const hostUrls = executionHostGroups.map(([url]) => url);
+    const hostUrls = [...new Set([...executionHostGroups.map(([url]) => url),
+        ...harnessTargets.map(nativeHarnessHost).filter(Boolean)])];
 
     // Include judge hosts in dedication detection so pinned models get unloaded there too
     const judgeSourceHosts = hostUrls.length > 0
@@ -328,6 +330,7 @@ async function runBatchOrchestrator({
             kind: admissionScope.kind,
             admissionHosts: admissionScope.hosts,
             sharedHosts: admissionScope.sharedHosts,
+            ...(admissionScope.judges && { judges: admissionScope.judges }),
             source: 'benchmark'
         });
     } catch (error) {

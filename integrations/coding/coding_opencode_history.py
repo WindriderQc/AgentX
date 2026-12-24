@@ -1,7 +1,8 @@
-"""Host-owned request bindings and read-only snapshots of native OpenCode history."""
+"""Host-owned request bindings and read-only snapshots of native coding history."""
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,10 @@ from uuid import uuid4
 UUID = re.compile(r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$')
 SESSION = re.compile(r'^ses_[A-Za-z0-9]+$')
 SCHEMA = 'agentx.opencode-worker-binding/v1'
+HERMES_SCHEMA = 'agentx.hermes-worker-binding/v1'
+_spec = importlib.util.spec_from_file_location('coding_hermes_history', Path(__file__).with_name('coding_hermes_history.py'))
+hermes = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(hermes)
 MAX_BYTES = 16 * 1024 * 1024
 
 
@@ -58,14 +63,16 @@ def read_json(path, limit=65536):
 
 
 class Capture:
-    """Only the host runner can write this binding; worker stdout supplies its native id."""
-    def __init__(self, progress, home, workspace, *, read_only=False):
+    """Only the host runner can write this binding; Hermes gets its ID before spawn."""
+    def __init__(self, progress, home, workspace, *, read_only=False, harness='opencode'):
         if not UUID.fullmatch(progress.request_id) or not re.fullmatch(r'\d{4}', progress.task_id):
             raise SessionError('An exact Core request and task are required')
         invocation = str(uuid4())
         self.path = progress.path.parent / (progress.request_id + '.sessions') / (invocation + '.json')
         if self.path.parent.resolve().is_relative_to(home.resolve()) or self.path.parent.resolve().is_relative_to(workspace.resolve()):
             raise SessionError('Native bindings must remain outside worker-writable roots')
+        if harness not in ('opencode', 'hermes'):
+            raise SessionError('Unknown binding format')
         self.offset = 0
         self.value = {'schema': SCHEMA, 'harness': 'opencode', 'pipelineId': progress.task_id,
             'requestId': progress.request_id, 'invocationId': invocation, 'nativeSessionId': None,
@@ -73,9 +80,13 @@ class Capture:
             'directory': f'/home/agent/deliverables/{progress.request_id}' if read_only else '/workspace',
             'readOnly': read_only, 'stepOutput': (getattr(progress, 'step', None) or {}).get('output'),
             'state': 'running', 'createdAt': int(time.time() * 1000)}
+        if harness == 'hermes':
+            self.value.update(harness=harness, schema=HERMES_SCHEMA, nativeSessionId='hermes_' + uuid4().hex)
         atomic(self.path, self.value)
 
     def scan(self, output):
+        if self.value['harness'] == 'hermes':
+            return
         changed = False
         with output.open('rb') as stream:
             stream.seek(self.offset)
@@ -108,6 +119,10 @@ class Capture:
 
     def finish(self, returncode):
         # Local child completion is not Core model termination or task acceptance.
+        if self.value['harness'] == 'hermes' and returncode == 0:
+            data = bound_snapshot(self.value)
+            if not data['messages']:
+                raise SessionError('No committed messages for this Hermes invocation')
         self.value.update(state='exited' if returncode is not None else 'uncertain', returncode=returncode)
         atomic(self.path, self.value)
 
@@ -121,6 +136,12 @@ def database(home):
             or any(Path(str(path) + suffix).is_symlink() for suffix in ('-wal', '-shm'))):
         raise SessionError('The bound native database is unavailable')
     return path
+
+
+def bound_snapshot(binding, *, observing=False):
+    if binding.get('harness') == 'hermes':
+        return hermes.snapshot(binding, MAX_BYTES, SessionError, observing=observing)
+    return snapshot(binding['home'], binding['nativeSessionId'])
 
 
 def snapshot(home, sid):
@@ -193,8 +214,12 @@ def bindings(receipts, pipeline_id, request_id):
     values = []
     for path in sorted(root.glob('*.json')):
         value = read_json(path)
-        if (value.get('schema') != SCHEMA or value.get('pipelineId') != pipeline_id
-                or value.get('requestId') != request_id or value.get('harness') != 'opencode'
+        harness = value.get('harness')
+        if (harness not in ('hermes', 'opencode') or
+                value.get('schema') != (HERMES_SCHEMA if harness == 'hermes' else SCHEMA)
+                or run.get('harness', 'opencode') != harness
+                or harness == 'hermes' and not hermes.SESSION.fullmatch(value.get('nativeSessionId') or '')
+                or value.get('pipelineId') != pipeline_id or value.get('requestId') != request_id
                 or not UUID.fullmatch(value.get('invocationId', '')) or path.stem != value['invocationId']):
             raise SessionError('A native worker binding conflicts with its Core request')
         values.append(value)
@@ -209,7 +234,7 @@ def select(receipts, pipeline_id, request_id, invocation_id):
 
 
 def read(value, *, offset=0, expected_revision=None):
-    data = snapshot(value['home'], value['nativeSessionId'])
+    data = bound_snapshot(value)
     revision = digest(data)
     if expected_revision and expected_revision != revision:
         raise SessionError('Native history changed; reload its first page', 'CODING_SESSION_CHANGED')
@@ -225,5 +250,5 @@ def read(value, *, offset=0, expected_revision=None):
     end = offset + len(page)
     return {**public_binding(value), 'revision': revision, 'messages': page, 'totalMessages': len(data['messages']),
         'nextOffset': end if end < len(data['messages']) else None,
-        'canHandoff': value['state'] == 'exited' and not any(p.get('state', {}).get('status') in ('running', 'pending')
+        'canHandoff': value['harness'] == 'opencode' and value['state'] == 'exited' and not any(p.get('state', {}).get('status') in ('running', 'pending')
             for m in data['messages'] for p in m['parts'] if p.get('type') == 'tool')}

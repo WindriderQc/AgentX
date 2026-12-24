@@ -147,7 +147,7 @@ async function readExactToolQualification(model, host, artifact, deps = {}) {
   try {
     if (process.env.NODE_ENV === 'test' && !deps.benchmarkClient) return null;
     const client = deps.benchmarkClient || getBenchmarkServiceClient();
-    const evidence = await client.getInferenceEvidence(model, normalizeHostUrl(host), artifact);
+    const evidence = await client.getInferenceEvidence(model, normalizeHostUrl(host), artifact, { toolOnly: true });
     return evidence?.toolQualification || null;
   } catch {
     return null;

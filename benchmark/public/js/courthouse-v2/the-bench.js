@@ -18,7 +18,7 @@ function hostBadge(name) {
 }
 
 function calBadge(cal) {
-    if (!cal) return `<span class="tb-cal tb-cal-none">uncalibrated</span>`;
+    if (!cal) return `<span class="tb-cal tb-cal-none">no reference comparison</span>`;
     const passKnown = cal.pass_rate !== null && cal.pass_rate !== undefined
         && Number.isFinite(Number(cal.pass_rate));
     const deviationKnown = cal.avg_deviation !== null && cal.avg_deviation !== undefined
@@ -34,7 +34,7 @@ function calBadge(cal) {
         : 'unknown';
     const tone = pr >= 80 ? 'ok' : pr >= 50 ? 'warn' : 'bad';
     return `<span class="tb-cal tb-cal-${tone}" title="reference-judge agreement · entry pass ${pr.toFixed(0)}% · dev ${dv.toFixed(2)} · ${corpusCount} corpus entries">
-              ${pr.toFixed(0)}% · Δ${dv.toFixed(2)}
+              Reference agreement ${pr.toFixed(0)}% · Δ${dv.toFixed(2)}
             </span>`;
 }
 
@@ -51,7 +51,7 @@ function qualificationBadge(record, scorerVersion, available) {
     if (!available) return `<span class="tb-cal tb-cal-none" title="Qualification records could not be read">qualification unknown</span>`;
     const version = scorerVersion ? ` ${escHtml(scorerVersion)}` : '';
     if (!record) {
-        return `<span class="tb-cal tb-cal-none" title="No calibrate-accuracy record for this judge under scorer${version}; its rankings stay provisional">not qualified ·${version}</span>`;
+        return `<span class="tb-cal tb-cal-none" title="No matching accuracy calibration was returned for this judge under scorer${version}. Its rankings stay provisional.">no qualification record${version ? ' ·' + version : ''}</span>`;
     }
     const status = record.current?.status || 'unknown';
     const causes = (record.current?.causes || []).join(', ');
@@ -71,13 +71,14 @@ function candidateRow(host, judge, isActive, cal, qualification = {}) {
     const btn = isActive
         ? `<span class="tb-active-pill">ACTIVE</span>`
         : `<button class="tb-promote"
-                   title="Set this model as the selected judge target for this host. Batches still use one selected judge target; this does not add load balancing or capacity."
+                   title="Select the default for this host. This does not qualify the model and does not add load balancing or capacity."
                    data-host-url="${escHtml(host.hostUrl)}"
                    data-judge="${name}">set active</button>`;
     return `
         <div class="tb-cand ${isActive ? 'tb-cand-active' : ''}">
             <div class="tb-cand-top">
                 <span class="tb-cand-name">${name}</span>
+                ${judge.pinned ? `<span class="tb-cal tb-pin" title="Core pin for this host. Current residency and compatibility require separate checks.">Pinned${judge.pinnedContext ? ` · ${Number(judge.pinnedContext).toLocaleString()} tokens` : ''}</span>` : ''}
                 ${calBadge(cal)}
                 ${(qualification.records?.length ? qualification.records : [null]).map(record =>
                     qualificationBadge(record, qualification.scorerVersion, qualification.available)).join('')}
@@ -94,31 +95,31 @@ function candidateRow(host, judge, isActive, cal, qualification = {}) {
 function hostColumn(host, calMap, index, qualifications = {}) {
     const tone = index % 3;
     const active = host.selectedJudgeModel || host.defaultJudgeModel || null;
-    const candidates = (host.judges || []).slice(0, 6);
-
-    // Keep the active judge on top even if it's not in the top-N
-    const ordered = active
-        ? [
-            ...candidates.filter(j => j.modelName === active),
-            ...candidates.filter(j => j.modelName !== active)
-          ]
-        : candidates;
-
-    const rows = host.evidenceUnavailable
-        ? `<div class="tb-empty">Judge roster evidence is unavailable. Use Retry check to try again.</div>`
-        : ordered.length
-        ? ordered.map(j => candidateRow(
-            host,
-            j,
-            j.modelName === active,
-            calMap[calibrationKey(host.hostUrl, j.modelName)],
-            {
-                available: qualifications.available,
-                scorerVersion: qualifications.scorerVersion,
-                records: qualifications.map?.[calibrationKey(host.hostUrl, j.modelName)] || []
-            }
-        )).join('')
-        : `<div class="tb-empty">No judge-capable models discovered on this host.</div>`;
+    const keyFor = judge => calibrationKey(host.hostUrl, judge.modelName);
+    const isSelected = judge => active && keyFor(judge) === calibrationKey(host.hostUrl, active);
+    // Keep selection, pins and recorded verdicts visible regardless of evaluation count.
+    const rank = judge => isSelected(judge) ? 0 : judge.pinned ? 1
+        : qualifications.map?.[keyFor(judge)]?.length ? 2 : 3;
+    const ordered = [...(host.judges || [])].sort((a, b) => rank(a) - rank(b));
+    const render = judge => candidateRow(host, judge, isSelected(judge), calMap[keyFor(judge)], {
+        available: qualifications.available,
+        scorerVersion: qualifications.scorerVersion,
+        records: qualifications.map?.[keyFor(judge)] || []
+    });
+    const visible = Math.max(3, ordered.filter(judge => rank(judge) < 3).length);
+    const others = ordered.slice(visible);
+    let rows;
+    if (host.evidenceUnavailable) {
+        rows = '<div class="tb-empty">Judge roster evidence is unavailable. Use Retry check to try again.</div>';
+    } else if (!ordered.length) {
+        rows = '<div class="tb-empty">No judge candidates discovered on this host.</div>';
+    } else {
+        rows = ordered.slice(0, visible).map(render).join('');
+        if (others.length) {
+            rows += `<details class="tb-more"><summary>Other candidates (${others.length})</summary>
+                <div class="tb-cand-list">${others.map(render).join('')}</div></details>`;
+        }
+    }
 
     const header = host.judgeReady
         ? `<div class="tb-host-active" title="Selected model is installed and the host answered the readiness probe">READY · ⚖ ${escHtml(active)}</div>`
@@ -136,6 +137,7 @@ function hostColumn(host, calMap, index, qualifications = {}) {
                 </div>
                 ${header}
             </div>
+            ${host.pinStatusAvailable === false && ordered.length ? '<div class="tb-empty">Pin status unavailable</div>' : ''}
             <div class="tb-cand-list">${rows}</div>
         </div>`;
 }
@@ -158,6 +160,8 @@ function readinessBanner(readiness) {
             <div>
                 <strong>${escHtml(title)}</strong>
                 <span>${escHtml(summary)} ${escHtml(judgeCopy)}</span>
+                <span>Set active chooses the default judge for one host. Qualification covers the recorded model, runtime and settings.
+                    An independent comparison requires a judge from a different model family.</span>
             </div>
         </div>
         <div class="tb-readiness-actions">
@@ -323,7 +327,7 @@ export async function renderBench(container, { dashboard } = {}) {
         readiness: () => apiFetch('/benchmark/api/benchmark/judge/readiness'),
         roster: () => apiFetch('/benchmark/api/benchmark/judge-roster'),
         calibration: () => apiFetch('/benchmark/api/benchmark/judge/calibration-status'),
-        qualifications: () => apiFetch('/benchmark/api/benchmark/judge/qualifications')
+        qualifications: () => apiFetch('/benchmark/api/benchmark/judge/qualifications?limit=200')
     });
 
     const rosterData = evidence.roster.ok ? evidence.roster.value?.data : null;

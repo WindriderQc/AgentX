@@ -420,7 +420,7 @@ describe('Batch lifecycle', () => {
             ([entry]) => entry?.event === 'execution_crash'
         )).toBe(false);
         expect(logger.info).toHaveBeenCalledWith(
-            'Suppressed batch crash because user stop won the terminal race',
+            'Suppressed batch crash because stop request won the terminal race',
             { batchId: BATCH_ID }
         );
     });
@@ -510,7 +510,8 @@ describe('Durable stop transition', () => {
         expect(BenchmarkBatch.findOneAndUpdate).toHaveBeenCalledWith(
             {
                 _id: BATCH_ID,
-                status: { $in: ['pending', 'running'] }
+                status: { $in: ['pending', 'running', 'judging'] },
+                control_caller: { $in: [null] }
             },
             expect.objectContaining({
                 $set: expect.objectContaining({
@@ -520,7 +521,7 @@ describe('Durable stop transition', () => {
                     execution_pid: null
                 })
             }),
-            { new: true }
+            { returnDocument: 'after' }
         );
         expect(abortActiveBatchRequests).toHaveBeenCalledTimes(2);
         expect(logger.warn).toHaveBeenCalledWith(

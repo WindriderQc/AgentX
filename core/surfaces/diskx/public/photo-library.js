@@ -38,10 +38,10 @@
       controlRevision = state.revision;
     }
     const note = $('analysis-control'); note.replaceChildren(); note.classList.toggle('unknown', !state);
-    note.append(el('strong', !state ? 'État des analyses indisponible' : state.paused ? 'Analyses en pause' : 'Analyses autorisées'));
+    note.append(el('strong', !state ? 'État des analyses USB indisponible' : state.paused ? 'Analyses en pause pour les imports USB' : 'Analyses autorisées pour les imports USB'));
     note.append(el('span', !state ? 'Réessaie pour vérifier la pause. La consultation ne lance aucune analyse.'
       : state.paused ? (state.inFlight?.some(row => row.state === 'UNKNOWN') ? 'Un traitement attend réconciliation. Tes fiches restent consultables.'
-        : state.inFlight?.length ? 'Les travaux déjà admis finissent. Tu peux consulter et choisir tes images.' : 'Aucun traitement photo en cours. Tu peux consulter, relire et choisir pour le cadre.')
+        : state.inFlight?.length ? 'Les travaux déjà admis finissent. Tu peux consulter et choisir tes images.' : 'Aucun import en cours d’analyse. Tu peux consulter, relire et choisir pour le cadre.')
         : 'La consultation utilise les résultats existants, sans lancer de traitement supplémentaire.'));
   }
   function controls() {
@@ -85,7 +85,7 @@
     copy.append(el('p', [date, exif.city || exif.country, 'Qualité '+row.proposal.quality].filter(Boolean).join(' · '), 'photo-meta'));
     const actions = el('div', undefined, 'photo-actions'), read = el('button', 'Ouvrir la fiche'), compare = el('button', 'Comparer', 'compare-photo');
     read.addEventListener('click', () => detail.open(row, read)); compare.addEventListener('click', () => toggle(row));
-    const frame = el('button', row.pendingIntent?.kind === 'frame' ? 'Reprendre mon choix Cadre' : row.frame?.selected ? 'Retirer du Cadre' : 'Ajouter au Cadre', 'frame-choice primary');
+    const frame = el('button', row.pendingIntent?.kind === 'frame' ? (row.pendingIntent.value?.selected === false ? 'Réessayer le retrait' : 'Réessayer l’ajout') : row.frame?.selected ? 'Retirer du Cadre' : 'Ajouter au Cadre', 'frame-choice primary');
     frame.disabled = saving.has(row.sha256) || !result?.frameEnabled || Boolean(row.pendingDecision && row.pendingIntent?.kind !== 'frame');
     frame.addEventListener('click', () => quickFrame(row, !row.frame?.selected));
     const frameActions = el('div', undefined, 'frame-actions'); frameActions.append(frame);
@@ -230,7 +230,7 @@
         restore.setAttribute('aria-label', 'Rétablir ' + folder.label);
         restore.addEventListener('click', async () => {
           restore.disabled = true;
-          try { await call({op:'folderRestore',group:folder.group}); await load(); await loadFolders(); }
+          try { await call({op:'folderRestore',group:folder.group}); void refreshInventory(); await load(); await loadFolders(); }
           catch (error) { status.textContent = error.message; restore.disabled = false; }
         });
         const item = el('li', folder.label + ' '); item.append(restore); list.append(item);
@@ -244,15 +244,45 @@
     if (!window.confirm('Exclure ce dossier de la Photothèque ?\n'+label+'\n'+count+' image(s) seront masquées. Les '+frameCount+' choix du cadre et les originaux sont conservés.')) return false;
     await call({op:'folderHide',sha256:row.sha256,expected:{group,count,frameCount}});
     compared.clear();
+    void refreshInventory();
     await load(); if ($('excluded-folders').open) await loadFolders();
     $('library-feedback').textContent = 'Dossier exclu de la Photothèque. Tu peux le rétablir dans « Dossiers exclus ».';
     return true;
   }
   const detail = window.PhotoLibraryDetail.create({ $, el, image, decide, folderAction, rows: () => result?.results || [] });
-  call({op:'mediaInventory'}).then(info => {
-    if (info.state === 'indexed') $('media-inventory').textContent = 'Dossier Images sur Media : ' +
-      new Intl.NumberFormat('fr-CA').format(info.total) + ' fichiers image indexés (copies comprises). Ce n’est pas le compteur des imports USB ci-dessus.';
-  }).catch(()=>{ /* The index is optional; nothing delays the photo gallery. */ });
+  let inventoryRequest = 0;
+  async function refreshInventory() {
+    const current = ++inventoryRequest;
+    const label = $('media-inventory'), count = $('media-pending-count');
+    const fmt = n => n.toLocaleString('fr-CA');
+    count.textContent = '—';
+    label.textContent = 'Vérification des empreintes de l’index Media…';
+    const info = await call({op:'mediaInventory'}).catch(() => null);
+    if (current !== inventoryRequest) return;
+    if (info?.state !== 'indexed') {
+      label.textContent = info?.state === 'unconfigured' ? 'Index Media non configuré.'
+        : 'Index Media indisponible. Actualise pour réessayer.';
+      return;
+    }
+    const indexed = fmt(info.total)+' fichiers image indexés sur Media.';
+    const c = info.coverage;
+    if (!c) {
+      label.textContent = indexed+' Le nombre d’images à analyser est indisponible.';
+      return;
+    }
+    // Missing fingerprints are neither pending nor complete.
+    const unknown = c.unconfirmed > 0 && c.distinct === 0;
+    if (!unknown) count.textContent = fmt(c.pending);
+    label.textContent = [
+      indexed,
+      unknown ? 'Aucune image identifiée.' : fmt(c.analyzed)+' sur '+fmt(c.distinct)+' images distinctes analysées.',
+      c.unconfirmed ? fmt(c.unconfirmed)+' fichiers à identifier.' : '',
+      c.duplicates ? fmt(c.duplicates)+' copies regroupées.' : '',
+      c.excluded ? fmt(c.excluded)+' fichiers exclus.' : '',
+    ].filter(Boolean).join(' ');
+  }
+  void refreshInventory();
+  for (const id of ['refresh-library','media-refresh']) $(id).addEventListener('click', refreshInventory);
   query = fromUrl(); controls();
   $('library-tabs').addEventListener('click', event => { const button = event.target.closest('[data-filter]'); if (button) { query.filter = button.dataset.filter; query.offset = 0;
     query.group = ''; query.similarity = query.filter === 'suggested' ? 'grouped' : 'all'; load({ push: true }); } });

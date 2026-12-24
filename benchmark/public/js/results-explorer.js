@@ -760,6 +760,58 @@ function renderEvidenceScope() {
     scope.textContent = `Showing ${start}–${end} of ${paginationState.total} matching results, newest first by default. Charts and detailed aggregates summarize this visible page.`;
 }
 
+// A diagnostic of the saved answer, independent of the score at run time.
+function renderAnswerChecks(result) {
+    const answer = result?.answer_diagnostics;
+    if (answer) {
+        const label = answer.kind === 'tuple' ? 'Number pair' : answer.kind === 'number' ? 'Number' : 'Full line';
+        const match = answer.contentCorrect == null ? 'Unknown' : answer.contentCorrect ? 'Matches key' : 'Differs from key';
+        const format = answer.formatCompliant == null ? 'Unknown' : answer.formatCompliant ? 'Pass' : 'Fail';
+        const formatLabel = answer.kind === 'exact' ? 'Recorded format' : 'Output format';
+        return `<div class="expanded-field" role="group" aria-label="Answer diagnostics">
+            <strong>${label} · ${match}</strong>
+            <div>${formatLabel} · ${format}</div>
+            <small>These checks leave the recorded grade unchanged.</small>
+        </div>`;
+    }
+    const check = result?.json_diagnostics;
+    if (!check) {
+        if (!Number.isFinite(result?.semantic_score) || !Number.isFinite(result?.format_score)) return '';
+        return `<div class="expanded-field" role="group" aria-label="Recorded score components">
+            <strong>Recorded content · ${result.semantic_score.toFixed(1)}/10</strong>
+            <div>Recorded format · ${result.format_score.toFixed(1)}/10</div>
+            <small>The recorded content score can include a format penalty.</small>
+        </div>`;
+    }
+    const detail = check.source === 'wrapped'
+        ? 'The JSON was embedded in other text or Markdown.'
+        : check.source === 'invalid'
+            ? 'No unambiguous JSON object or array could be read.'
+            : check.formatCompliant ? 'The response can be read directly.' : 'The JSON layout differs from the contract.';
+    return `<div class="expanded-field" role="group" aria-label="JSON diagnostics">
+        <strong>JSON content · ${check.source === 'invalid' ? 'Unknown' : check.contentCorrect ? 'Correct' : 'Incorrect'}</strong>
+        <div>Raw JSON format · ${check.formatCompliant ? 'Pass' : 'Fail'}</div>
+        <small>${detail} These checks leave the recorded grade unchanged.</small>
+    </div>`;
+}
+
+function renderScoreHistory(result) {
+    if (!Array.isArray(result.scorer_history) || !result.scorer_history.length) return '';
+    const grade = (value, version) => `${value}/10${version ? ` (v${escapeHtml(version)})` : ''}`;
+    const rows = result.scorer_history.map(entry => {
+        if (!Number.isFinite(entry?.quality_score)) return '';
+        const before = grade(entry.quality_score, entry.scorer_version);
+        const after = Number.isFinite(entry.target_quality_score)
+            ? ` → ${grade(entry.target_quality_score, entry.target_scorer_version)}` : '';
+        const label = entry.rules?.includes('numeric_replay') ? 'Numeric rescore' : 'Previous grade';
+        const when = entry.carried_at ? ` · ${formatRecordedAt({ timestamp: entry.carried_at })}` : '';
+        return `<div>${before}${after}</div><small>${label}${when}</small>`;
+    }).join('');
+    return rows ? `<section class="expanded-field" aria-label="Score history">
+        <strong>Score history</strong>${rows}
+    </section>` : '';
+}
+
 // Render expanded row content
 function renderExpandedContent(result) {
     return `
@@ -777,6 +829,8 @@ function renderExpandedContent(result) {
             </div>
             <div class="expanded-section">
                 <h4>Scoring Details</h4>
+                ${renderAnswerChecks(result)}
+                ${renderScoreHistory(result)}
                 <div class="expanded-field">
                     <label>Quality Score</label>
                     <div class="value">${result.quality_score != null ? result.quality_score.toFixed(1) : 'N/A'}</div>

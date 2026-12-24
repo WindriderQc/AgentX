@@ -5,7 +5,7 @@ const {createPersonaTurnHandler}=require('../../persona-turn');
 const {createConversationExecutor}=require('../../conversation-executor');
 const packs=require('../../packs'),prompt=require('../../persona-prompt'),records=require('../../persona-records');
 const RUN_ID='resp_33333333-3333-4333-8333-333333333333';
-function harness({ packId, backend, response = 'Réponse synthétique.', conversationImages, presentationCompanion, settle, sounds, screenPages, validClientTurnId = () => false, conversationEnv = {}, artx = null, ambient = null, hermesClient, routing, continuityExecute, failContext, visuals = null, familyTasks, plants, preferencesFor, kitchenTimer, tidySession, conversationStore, inferenceTarget, waitingReactions }) {
+function harness({ shortcuts, packId, backend, response = 'Réponse synthétique.', conversationImages, presentationCompanion, settle, sounds, screenPages, validClientTurnId = () => false, conversationEnv = {}, artx = null, ambient = null, hermesClient, routing, continuityExecute, failContext, visuals = null, familyTasks, plants, preferencesFor, kitchenTimer, tidySession, conversationStore, inferenceTarget, waitingReactions, onReview }) {
   const pack = packs.packById(packId);
   const session = { sessionId: 'synthetic-session', status: 'active', packId, modeId: pack.defaultMode, scopeId: pack.defaultScopeId,
     backend, agentId: pack.childSafe ? 'family' : 'main', turnCount: 0,
@@ -25,10 +25,13 @@ function harness({ packId, backend, response = 'Réponse synthétique.', convers
       const row = { ...turn, _id: `turn-${turns.length}`, createdAt: new Date() };
       turns.unshift(row); session.turnCount += 1;
       return row;
-    }
+    },
+    // A browser turn carries its own id: Core accepts it first, then settles the same row.
+    acceptTurn: async () => ({ duplicate: false }),
+    settleTurn: async turn => conversations.recordTurn(turn)
   };
   const executeConversation = createConversationExecutor({
-    hermesClient, routing, env: conversationEnv, conversations: conversationStore,
+    shortcuts, hermesClient, routing, env: conversationEnv, conversations: conversationStore,
     inference: { conversation: continuityExecute, execute: async (body, options) => {
       body = await require('../../../../tests/fixtures/local-model-offer.cjs').localRequest(body, options, inferenceTarget?.());
       sent.push({ prefix: body.messages[0].content, messages: body.messages, request: body.messages.at(-1).content, taskType: body.taskType, tools: body.tools });
@@ -44,7 +47,7 @@ function harness({ packId, backend, response = 'Réponse synthétique.', convers
     }
   });
   const handle = createPersonaTurnHandler({
-    screenPages, logger: null, runtimeServices: { attachments: { ids: () => [] }, household: { plants } }, conversations, conversationEnv, artx, ambient, preferencesFor, kitchenTimer, tidySession,
+    shortcuts, screenPages, logger: null, runtimeServices: { attachments: { ids: () => [] }, household: { plants } }, conversations, conversationEnv, artx, ambient, preferencesFor, kitchenTimer, tidySession,
     executeConversation: Object.assign(async request => { const result = await executeConversation(request); settle?.(request); return result; }, {familyPrimaryConfigured:executeConversation.familyPrimaryConfigured, reconcile: executeConversation.reconcile}), conversationImages, presentationCompanion,
     requireNativeAgent: async () => {},
     familyTasks: familyTasks || { listProfileDetails: async () => ({ profiles: state.profiles }), listProfiles: async () => ({ profiles: state.profiles }),
@@ -55,7 +58,7 @@ function harness({ packId, backend, response = 'Réponse synthétique.', convers
     knowledgeState: { config: null, status: { status: 'disabled', corpusFingerprint: null } },
     openHold: {}, openingPayload: () => ({}),
     sounds: sounds || { select: () => state.sound, get: () => null }, visuals: visuals || { sources: () => ['web'], present: async block => block },
-    brain: { cancel() {}, schedule() {}, contextFor: () => { failContext?.('review'); return state.advice; } },
+    brain: { cancel() {}, schedule() { onReview?.(); }, contextFor: () => { failContext?.('review'); return state.advice; } },
     activePersonaTurns: new Map(), validClientTurnId,
     envelope: (res, data) => { res.payload = data; }, fail: (res, status, message, code) => { res.failure = { status, message, code }; },
     cleanText: (value, max = 4000) => String(value || '').trim().slice(0, max),

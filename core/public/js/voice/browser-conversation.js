@@ -7,8 +7,8 @@
   const spokenPresentation = typeof module !== 'undefined' && module.exports ? require('./spoken-presentation') : root.AgentXSpokenPresentation;
   const PlaybackHold = (typeof module !== 'undefined' && module.exports ? require('./playback-hold') : root.NestorPlaybackHold)?.PlaybackHold;
   const VoiceTimeline = (typeof module !== 'undefined' && module.exports ? require('./voice-timeline') : root.AgentXVoiceTimeline)?.VoiceTimeline;
-  const { WakeWindow, controlWords, isStopControl, isStandbyControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS, MINIMUM_VOICE_MS,
-    EARLY_RECOGNITION_SILENCE_MS, RECOGNITION_WARM_INTERVAL_MS, MAX_CAPTURE_BYTES } =
+  const { WakeWindow, confirmFollowup, controlWords, isStopControl, standbyLanguage, isStandbyControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS, MINIMUM_VOICE_MS,
+    RECOGNITION_WARM_INTERVAL_MS, MAX_CAPTURE_BYTES } =
     typeof module !== 'undefined' && module.exports ? require('./voice-capture') : root.AgentXVoiceCapture;
   // Capture while this script is evaluating; currentScript is null once the user opens the microphone.
   const scriptUrl = root.document?.currentScript?.src;
@@ -42,7 +42,7 @@
     // Long unpunctuated prose cannot postpone speech indefinitely. Prefer a
     // word boundary and retain the tail for the next delta or final flush.
     if (text.length > maximum) {
-      const end = text.lastIndexOf(' ', maximum);
+      const end = speechLanguage.speechWordBoundary(text, maximum);
       if (end > 0) return end + 1;
     }
     return 0;
@@ -343,7 +343,8 @@
         this.cancelWakeAck();
         this.captureFollowup = this.wake.active();
         if (this.current(epoch)) this.show('hearing');
-      }, { progressive: typeof this.io.transcribeEarly === 'function',
+      }, { progressive: typeof this.io.transcribeEarly === 'function', standby: !!this.selection?.wakeWord && !this.captureFollowup,
+        pauseOnlyInStandby: !!this.io.naturalFamilySpeech, pauseFor: id => this.early?.id === id ? this.early.pauseMs : undefined,
         onEarly: (blob, info) => this.recognizeEarly(blob, epoch, info), onEarlyCancel: id => this.dropEarly(id) });
     }
     cancelWakeAck() {
@@ -525,13 +526,16 @@
         .catch(error => { this.fail(error, turn.epoch); throw error; });
       turn.interruption.catch(() => {}); // handled when the captured utterance arrives
     }
-    // Recognition of a pause that may be the end of the turn (see EARLY_RECOGNITION_SILENCE_MS).
     // Only a surface that offers `transcribeEarly` takes part; its failure is never the turn's.
     recognizeEarly(blob, epoch, { id, progressive = false } = {}) {
       this.dropEarly();
       if (typeof this.io.transcribeEarly !== 'function' || !this.current(epoch) || !['listening', 'hearing'].includes(this.state)) return;
       if (progressive) {
-        this.early = this.speculative.offer(blob, this.selection.language, this.abort.signal, { id, progressive });
+        const family = this.io.naturalFamilySpeech && !this.repairs?.pending && !this.repairs?.carry;
+        this.early = this.speculative.offer(blob, this.selection.language, this.abort.signal, { id, progressive,
+          familyLanguage: family && standbyLanguage(this.selection.language, this.session),
+          followup: this.selection.wakeWord ? this.captureFollowup : this.answeredEpoch === epoch,
+          standby: this.selection.wakeWord && !this.captureFollowup });
         return;
       }
       const abort = new AbortController(), cancel = () => abort.abort();
@@ -574,17 +578,15 @@
       const cancel = () => { turn.request.abort(); turn.speech.abort(); this.releaseCandidate(turn); };
       lifetimeSignal.addEventListener('abort', cancel, { once: true });
       try {
-        // Transcription may run while the explicit interruption settles, but
-        // another model turn must wait for the acknowledgement.
-        // The pause that ended the turn already had its recognition started: use it.
         const early = this.early && capture.earlyId != null && this.early.id === capture.earlyId ? this.early : null;
         if (!early) this.dropEarly();
         this.early = null;
-        const offered = early && (await early.result)?.value;
-        // An early decode can settle after Pause and a new listening epoch.
-        // Do not send the old capture to recognition using the new signal.
+        const preview = early && (await early.result)?.value;
         if (!this.current(epoch)) return;
-        const result = offered || await this.io.transcribe(blob, recognitionLanguage, lifetimeSignal);
+        const confirmed = preview && early.followup && !previous && await confirmFollowup(early, preview, blob, lifetimeSignal, this.io.confirmFollowup);
+        if (!this.current(epoch)) return;
+        const offered = !confirmed && preview;
+        const result = confirmed || offered || await this.io.transcribe(blob, recognitionLanguage, lifetimeSignal);
         let text = typeof result === 'string' ? result : String(result?.text || '');
         const stopControl = result?.control === 'stop' || isStopControl(text);
         if (!this.current(epoch)) return;
@@ -599,8 +601,8 @@
             captureBytes: blob.size, recognitionMode: offered ? early.progressive ? 'progressive' : 'early' : 'complete' });
         if (!stopControl && isSubtitleArtifact(text)) { text = ''; captureOutcome = 'subtitle_artifact'; }
         if (previous?.candidate && !stopControl && isSpokenEcho(text, previous.spoken)) { text = ''; captureOutcome = 'echo'; }
-        // Reserve the complete farewell before screen aliases or agent handoffs.
-        const standby = !stopControl && isStandbyControl(text);
+        const controlLanguage = standbyLanguage(recognitionLanguage, this.session);
+        const standby = !stopControl && isStandbyControl(text, controlLanguage);
         const local = !stopControl && !standby && text.trim()
           ? this.io.localControl?.(text, { followup: !this.selection.wakeWord || wakeFollowup }) : null;
         if (local) {
@@ -629,7 +631,7 @@
           return;
         }
         if (text.trim() && (standby || this.selection.wakeWord || (this.io.wakeReply && WakeWindow.standalone(text)))) {
-          const accepted = this.wake.accept(text, wakeFollowup);
+          const accepted = this.wake.accept(text, wakeFollowup, controlLanguage);
           captureOutcome = accepted.standby ? 'local' : accepted.activated ? 'activation' : accepted.text ? 'recognized' : 'not_addressed';
           if (accepted.standby) {
             if (!this.selection.wakeWord) this.selection = { ...this.selection, wakeWord: true };
@@ -853,6 +855,7 @@
       if (!this.owns(turn)) return;
       if (turn.timeline?.marks.firstAudio !== undefined) turn.timeline.finish('completed');
       if (this.selection.wakeWord) this.wake.extend();
+      this.answeredEpoch = epoch;
       this.activeTurn = null;
       if (!this.io.afterReply?.(reply)) this.listen(epoch);
     }
@@ -958,7 +961,7 @@
       if ((language === 'en' || localOnly) && !voice) throw new Error(`No ${localOnly ? 'local ' : ''}${language === 'en' ? 'English' : 'French'} speech voice is available on this device. The complete answer remains on screen.`);
       return new Promise((resolve, reject) => {
         let started = false;
-        const utterance = new root.SpeechSynthesisUtterance(language === 'fr' ? speechLanguage.frenchClockText(text) : text);
+        const utterance = new root.SpeechSynthesisUtterance(language === 'fr' ? speechLanguage.frenchSynthesisText(text) : text);
         utterance.lang = profile?.locale || (language === 'en' ? 'en-CA' : 'fr-CA');
         if (voice) utterance.voice = voice;
         const done = () => { signal.removeEventListener('abort', stop); resolve(); };
@@ -1129,15 +1132,12 @@
           try { await play(await wav(last.samples, context.sampleRate).arrayBuffer(), abort.signal, true); await settle(abort.signal); }
           finally { playSignal.removeEventListener('abort', cancel); if (replayAbort === abort) replayAbort = null; }
         },
-        listen(onUtterance, onSpeech, { interruptible = false, replyStarted = null, progressive = false, onEarly = null, onEarlyCancel = null, onProbe = null } = {}) {
+        listen(onUtterance, onSpeech, mode = {}) {
+          const { interruptible, replyStarted, onEarly, onEarlyCancel, onProbe } = mode;
           if (closed) return;
           history.breakCapture();
-          endpoint.reset(); echo.reset(); endpoint.minimumVoiceMs = capture.minimumVoiceMs;
-          endpoint.endSilenceMs = interruptible ? capture.interruptionSilenceMs : capture.endSilenceMs;
-          const earlyPauseMs = progressive ? 200 : EARLY_RECOGNITION_SILENCE_MS;
-          endpoint.earlySilenceMs = !interruptible && onEarly && earlyPauseMs < capture.endSilenceMs ? earlyPauseMs : 0;
-          endpoint.progressive = !interruptible && progressive;
-          endpoint.probeMs = interruptible && onProbe ? INTERRUPTION_PROBE_MS : 0;
+          echo.reset();
+          endpoint.listen(capture, { ...mode, probeMs: interruptible && onProbe ? INTERRUPTION_PROBE_MS : 0 });
           const expected = ++captureEpoch;
           let speechOnsetAt;
           node.port.onmessage = ({ data }) => {

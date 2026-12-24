@@ -71,10 +71,13 @@ Unavailable means the provider could not return the source; it does not certify
 preservation, analysis or eligibility for mailbox cleanup.
 
 `openclaw_gmail_secretary_watchdog.py` retains the stale-review, resumable
-mailbox and auto-disabled-job handling. It requires explicit `--account`,
-`--triage-job-id` and `--watchdog-job-id`; executable, audit/keyring paths and
-cadences are configurable. It can edit those selected native schedules, so it is
-not launched automatically by AgentX. Preserve deliberate owner pauses.
+mailbox and auto-disabled-job handling. It requires explicit `--account` and
+`--triage-job-id`. Choose one owner. The native OpenClaw cron command uses
+`--watchdog-job-id`. The [Operations worker](../../docs/OPERATIONS_JOBS.md#secretary-health)
+uses `--operations-legacy-id` to verify that the former watchdog is paused
+and idle before probing Gmail or adjusting triage. Operations records each
+failure and does not need OpenClaw's periodic non-error exit. Preserve
+deliberate owner pauses.
 
 No old installer containing private job IDs, contact prompts, or account paths is
 shipped. Configure the existing native job after reviewing its current state,
@@ -152,9 +155,12 @@ next try. See [personal dossier review](../../docs/SECRETARY_DOSSIER_REVIEW.md).
 Dad's desk shows the job's progress from `secretary_mail_desk.py
 catchup` (counts only). `--instructions-file` adds private
 owner instructions kept outside Git (for example which correspondence matters).
-While `catchup.lock` is fresh, `native_next` only collects new mail and returns
-`empty`, and the watchdog no longer holds triage at catch-up cadence for deep
-review. `--status` prints `catchup-status.json`: phase, per-lane counts,
+While `catchup.lock` is fresh, `native_next` leaves review to the catch-up job.
+During its single verified live dispatch, the cursor returns `empty` with
+`catchup: true` and pending counts without collecting or issuing another page.
+The original request stays fenced. An unconfirmed response, stale owner or
+mismatched dispatch still blocks review. The watchdog no longer holds triage
+at catch-up cadence for deep review. `--status` prints `catchup-status.json`: phase, per-lane counts,
 proposals, pages per hour, ETA, pause reason and last error, never content.
 
 ```bash
@@ -881,14 +887,53 @@ Core records provenance and indexes the text in RAG's private owner collection
 the people registry; a souvenir or person no longer active leaves the index, and
 a document the owner forgets (`DELETE /api/secretary/recall/documents/:id`) is
 never indexed again. Nestor's private owner tool `mail_recall` searches it by
-meaning; `/mcp`, the Family surface and children never reach it. The job pauses
-for runtime coordination and resumes from its private state; the first full
-indexing uses the heavy-work queue.
+meaning. The general `/mcp` endpoint, Family surface and children cannot search
+that corpus. Mailbox collection, human review and recall indexing have separate
+progress. A successful archive sync alone does not update recall.
+
+Use [Core's work queue](../../docs/HEAVY_WORK_QUEUE.md#custom-coding-work)
+before live indexing. Keep the progress file private and use the same one
+across batches. The operator supplies the original dispatch identity and
+records release after independently verifying the outcome.
+
+#### Recent mail
+
+`recall_refresh.py` selects one bounded batch, newest first. It keeps saved
+classification decisions, labels missing messages in memory using the same
+rules and full correspondence, and verifies the preserved originals by
+SHA-256. It accepts an optional private `--important-domains` file. The
+interval includes the start and excludes the end. Both need a UTC offset.
+Use fixed bounds for the run and check its next page with the same bounds.
+Planning reads the archive and progress locally. It does not contact Gmail,
+call Core, write classifications or change delivery state.
 
 ```bash
-python3 integrations/secretary/recall_index.py --root "$GMAIL_SECRETARY_ROOT" --state "$PRIVATE_RECALL_STATE" --plan
-python3 integrations/secretary/recall_index.py --root "$GMAIL_SECRETARY_ROOT" --state "$PRIVATE_RECALL_STATE" --max-documents 50
+python3 integrations/secretary/recall_refresh.py --root "$GMAIL_SECRETARY_ROOT" \
+  --state "$PRIVATE_RECALL_STATE" --since "$START" --until "$END" --max-documents 20 --plan
 ```
+
+To apply, keep these arguments and replace `--plan` with
+`--apply "$FINGERPRINT" --queue-id "$QUEUE_ID" --dispatch-id "$DISPATCH_ID"`.
+Use the fingerprint from that preview. A busy runtime, a changed batch or a
+denied dispatch stops the attempt. The command delivers only mail documents.
+An accepted batch with `morePending` or a `partial` receipt leaves work open.
+Resolve missing originals and conflicting records separately. A refused
+forgotten document is accounted for without being restored.
+
+#### Full archive and recovery
+
+`recall_index.py` uses the saved classifications. Its `--plan` reports pending
+documents, missing classifications and source gaps. `--max-documents` limits
+pending documents after comparison to the progress file. Each attachment
+counts separately. Use `--skip-sync` to leave people and souvenirs alone.
+Exit statuses for execution are 0 for done, 2 for a requested stop and 3 for
+partial coverage. Both commands serialize updates on the same state file.
+
+A pending request, an unconfirmed receipt or a legacy unresolved batch blocks
+automatic replay. Preserve that state and the queue identity. Compare the exact
+document identities, hashes, writer state and Core/RAG evidence before deciding
+whether a write completed. A timeout cannot establish a safe retry. Never drop
+progress or a writer lock to start another attempt.
 
 ### Compound attachment preservation and reading
 
@@ -1138,15 +1183,19 @@ without a message selection is refused and must refresh. The native `gog`
 installation must support `gmail messages search` with `nextPageToken` and
 `gmail batch modify`; there is no whole-thread mutation fallback.
 
-Use the same external `GMAIL_SECRETARY_ACCOUNT`, `GMAIL_SECRETARY_GOG` and
-`GMAIL_SECRETARY_KEYRING_FILE` settings as the evidence collector, or explicit
-CLI options. `GMAIL_SECRETARY_TIMEZONE` defaults to UTC. When no CLI or environment override is supplied, the helper reads the existing
-`gmail-secretary` plugin settings from `~/.openclaw/openclaw.json` (or
-`OPENCLAW_CONFIG_PATH`) on its native host. The OpenClaw profile remains the
-account/keyring authority; Core does not copy credentials into SSH commands.
+Install the sibling `integrations/google/agentx_google.py` with the desk
+helper. The [shared Google connection](../../docs/PERSONAL_CALENDAR.md#shared-google-connection)
+in `~/.config/agentx/google.json` supplies the credential host's settings.
+Explicit CLI options take precedence over `GMAIL_SECRETARY_ACCOUNT`,
+`GMAIL_SECRETARY_GOG`, `GMAIL_SECRETARY_KEYRING_FILE`, `GMAIL_SECRETARY_TIMEZONE`
+and `GMAIL_SECRETARY_ROOT`, which override the file. An invalid file
+refuses the request. Only when it is absent does the desk consult the
+`gmail-secretary` plugin settings in `~/.openclaw/openclaw.json` or
+`OPENCLAW_CONFIG_PATH`. Core keeps credentials out of SSH commands.
 
-Core uses `OPENCLAW_INVENTORY_SSH_TARGET` and an explicit
-`SECRETARY_MAIL_REMOTE_ROOT` (falling back to `CODING_DISPATCHER_REMOTE_ROOT`).
+Core uses `SECRETARY_MAIL_SSH_TARGET` and `SECRETARY_MAIL_REMOTE_ROOT`.
+The respective legacy defaults are `OPENCLAW_INVENTORY_SSH_TARGET` and
+`CODING_DISPATCHER_REMOTE_ROOT`.
 The root must be the canonical checkout on that host. With no native settings,
 mail actions report unavailable while the rest of the desk remains usable.
 Personal Secretary routes are accessible through the private LAN without a

@@ -349,6 +349,26 @@ describe('modelWarmup', () => {
         expect(result.pre_unloaded).toEqual(['gemma4:e4b']);
     });
 
+    it('cold-only warmup never unloads a resident, even on a context mismatch', async () => {
+        const _fetch = jest.fn()
+            .mockResolvedValueOnce(okJson({ models: [{ name: 'judge:test', context_length: 4096 }] }))
+            .mockResolvedValueOnce(okJson({ models: [{ name: 'judge:test', context_length: 8192 }] }))
+            .mockResolvedValueOnce(okJson({}))
+            .mockResolvedValueOnce(okJson({ models: [{ name: 'pin:test', context_length: 4096 }] }))
+            .mockResolvedValueOnce(okJson({ message: { content: 'ok' } }));
+        const run = () => warmupModel('http://localhost:11434', 'judge:test', {
+            _fetch, num_ctx: 8192, strict: true, coldOnly: true, preUnloadOthers: false
+        });
+        await expect(run()).rejects.toThrow('without reload');
+        await expect(run()).resolves.toMatchObject({ success: true, skipped: true });
+        await expect(run()).rejects.toThrow('without reload');
+        await expect(run()).resolves.toMatchObject({ success: true, pre_unloaded: [] });
+        expect(_fetch).toHaveBeenCalledTimes(5);
+        expect(JSON.parse(_fetch.mock.calls[4][1].body)).toMatchObject({
+            model: 'judge:test', options: { num_ctx: 8192, num_predict: 1 }
+        });
+    });
+
     it('unloads and reloads an already-resident target when num_ctx differs', async () => {
         const _fetch = jest.fn()
             .mockResolvedValueOnce(okJson({

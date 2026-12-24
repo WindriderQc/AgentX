@@ -17,7 +17,7 @@ async function readOccupation(target) {
 // the selected host/context, caller admission and original occupation. Every
 // additional model call has ordinary native admission and disables retries.
 function createRelayContinuation({ reduced, target, execute, options, hostUrl, routing, continuity, maxInputChars,
-  observeFamilyOccupation = readOccupation, occupation, signal, notice, requireOccupation = true }) {
+  observeFamilyOccupation = readOccupation, occupation, signal, requireOccupation = true }) {
   let calls = 0;
   async function assertOccupied() {
     signal?.throwIfAborted();
@@ -31,9 +31,9 @@ function createRelayContinuation({ reduced, target, execute, options, hostUrl, r
     signal?.throwIfAborted();
   }
   return { messages: reduced.messages, assertOccupied,
-    async execute(messages, tools, { announce = false } = {}) {
+    async execute(messages, tools, { toolRefused = false } = {}) {
       await assertOccupied();
-      if (announce && !tools?.length && messages[0]?.role === 'system') messages = [
+      if (toolRefused && !tools?.length && messages[0]?.role === 'system') messages = [
         { ...messages[0], content: messages[0].content + '\nThe selected runtime refused tools. No tools are available for this answer. Use supplied context only; do not claim a source read.' },
         ...messages.slice(1) ];
       if (++calls > 2 || !Array.isArray(messages) || messages.length > 24
@@ -46,8 +46,7 @@ function createRelayContinuation({ reduced, target, execute, options, hostUrl, r
           lane: { role: 'conversation', mode: 'continuity', group: null, laneContext: reduced.options.num_ctx } },
         retry: { enabled: false }
       });
-      return announce ? require('./conversationContinuityContext').decorate(result, {
-        notice: (notice ?? 'Nestor assure temporairement le relais.').replace('avec quelques outils de consultation', 'sans outils'), continuity }) : result;
+      return toolRefused ? require('./conversationContinuityContext').decorate(result, { continuity }) : result;
     }
   };
 }

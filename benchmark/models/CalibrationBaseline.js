@@ -438,7 +438,7 @@ for (const operation of ['updateOne', 'updateMany', 'findOneAndUpdate', 'findOne
     });
 }
 
-for (const operation of ['deleteOne', 'deleteMany', 'findOneAndDelete', 'findOneAndRemove']) {
+for (const operation of ['deleteOne', 'deleteMany', 'findOneAndDelete']) {
     CalibrationBaselineSchema.pre(operation, function blockCalibrationBaselineQueryDeletion() {
         throw calibrationBaselineStateImmutableError(`${operation} deletion`);
     });

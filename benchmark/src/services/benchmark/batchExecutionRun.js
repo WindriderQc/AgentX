@@ -553,7 +553,7 @@ async function executeBatch(batchId, defaultHost, models, prompts, options = {})
             admissionRetentionRequired = true;
         }
 
-        // A concurrent user stop is a successful terminal transition, not a
+        // A concurrent stop request is a successful terminal transition, not a
         // crash. Never overwrite it or emit misleading failure telemetry.
         if (failureTransition && failureTransition.matchedCount === 0) {
             let terminalBatch = null;
@@ -566,7 +566,7 @@ async function executeBatch(batchId, defaultHost, models, prompts, options = {})
             }
             if (terminalBatch?.status === 'stopped') {
                 terminalStatePersisted = true;
-                logger.info('Suppressed batch crash because user stop won the terminal race', {
+                logger.info('Suppressed batch crash because stop request won the terminal race', {
                     batchId
                 });
                 return { stopped: true, cancelled: true };

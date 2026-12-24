@@ -4,10 +4,9 @@
  * Where heavy work fits in time (#878). Shared by Core, which places queue
  * requests, and Benchmark, which previews a lane campaign before recording it.
  *
- * Heavy work loads its whole machine (GPU, CPU, memory bandwidth), so two
- * requests on the same machine never share a slot even when they use
- * different Ollama endpoints. Different machines run in parallel. A slot is
- * the first gap after work already reserved or running there.
+ * Default to whole-machine placement. Core may supply a capacity decision
+ * for a specific pair. Physical aliases always conflict. Planner simulations
+ * without current capacity data retain the whole-machine default.
  */
 
 const BUSY_STATES = ['reserved', 'dispatching', 'running', 'uncertain'];
@@ -26,13 +25,13 @@ function sharesMachine(target, job, machines = machinesOf(target)) {
 
 /** Estimated completion never releases an active request. Only reserved work
  * occupies a finite interval. Callers omit their own topology bracket. */
-function availability(target, jobs) {
+function availability(target, jobs, permits = () => false) {
   const machines = machinesOf(target);
   const blockedBy = [], taken = [];
   for (const job of jobs) {
     if (!BUSY_STATES.includes(job.state) || (target.id && target.id === job.id)) continue;
-    if (!sharesMachine(target, job, machines)
-      && !(job.resourceIds || []).some(id => target.resourceIds?.includes(id))) continue;
+    const sameResource = (job.resourceIds || []).some(id => target.resourceIds?.includes(id));
+    if (!sameResource && (!sharesMachine(target, job, machines) || permits(job))) continue;
     const { id, title, state, reservation } = job;
     const entry = { id, title, state, reservation };
     const start = Date.parse(reservation?.start), end = Date.parse(reservation?.end);

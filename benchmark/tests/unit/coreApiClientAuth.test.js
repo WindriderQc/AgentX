@@ -492,10 +492,11 @@ describe('Core API client scoped outbound execution', () => {
   test('asks Core to share a judge-only host and keeps the subset Core grants', async () => {
     const hosts = ['http://exec:11434', 'http://judge:11434'];
     queueWorkloadAcquire('batch-shared', hosts, { sharedHosts: ['http://judge:11434'] });
+    const judges = [{ host: hosts[1], model: 'resident', numCtx: 32768 }];
     const receipt = await acquireWorkloadAdmission('batch-shared', {
-      hosts, sharedHosts: ['http://judge:11434/', 'http://not-held:11434']
+      hosts, judges, sharedHosts: ['http://judge:11434/', 'http://not-held:11434']
     });
-    expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ hosts, sharedHosts: ['http://judge:11434'] });
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ hosts, judges, sharedHosts: ['http://judge:11434'] });
     expect(receipt.sharedHosts).toEqual(['http://judge:11434']);
 
     queueWorkloadAcquire('batch-unshared', hosts);

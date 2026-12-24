@@ -102,6 +102,7 @@ router.post('/host-preferences/:hostUrl(*)/benchmark-claim', async (req, res) =>
       generation: admissionGeneration,
       principal: requestPrincipal(req),
       workloadId: batchId,
+      requireReserved: true,
       host: hostUrl
     });
     if (!admission.admitted) {
@@ -255,6 +256,7 @@ router.post('/maintenance-leases', async (req, res) => {
   try {
     const result = await runtimeCoordinationService.acquireMaintenance({
       principal: requestPrincipal(req),
+      isVoiceQuiet: req.app.locals.isVoiceQuiet,
       requestId: req.body?.requestId || req.body?.idempotencyKey,
       scope: req.body?.scope,
       hosts: req.body?.hosts,
@@ -370,6 +372,7 @@ router.post('/workload-admissions', async (req, res) => {
       batchId: req.body?.batchId,
       hosts: req.body?.hosts,
       sharedHosts: req.body?.sharedHosts,
+      judges: req.body?.judges,
       recoveryRequestId: req.body?.recoveryRequestId,
       ttl: req.body?.ttlMs
     });
@@ -574,7 +577,9 @@ router.delete('/runtime-coordination/drain', (_req, res) => res.json({ status: '
 // What recreating a service would cut (#47): ?service=core|benchmark|all.
 router.get('/runtime-coordination/deploy-blockers', async (req, res) => {
   try {
-    const data = await runtimeCoordinationService.listDeployBlockers({ service: String(req.query.service || 'all') });
+    const data = await runtimeCoordinationService.listDeployBlockers({
+      service: String(req.query.service || 'all'), isVoiceQuiet: req.app.locals.isVoiceQuiet
+    });
     return res.json({ status: 'success', data });
   } catch (error) {
     return res.status(500).json({ status: 'error', code: 'RUNTIME_DEPLOY_BLOCKERS_FAILED', message: error.message });

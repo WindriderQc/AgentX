@@ -19,7 +19,7 @@ test('mail_recall forwards only the query and checks the Core receipt', async ()
     json: async () => ({ status: 'success', data: { authority: 'openclaw', results: [] } }) }) });
   await assert.rejects(broken({ query: 'lac' }), /receipt is invalid/);
   await assert.rejects(createCoreRecallClient({ baseUrl: 'http://127.0.0.1:3180',
-    fetchImpl: async () => ({ ok: false, status: 503 }) })({ query: 'lac' }), /unavailable \(503\)/);
+    fetchImpl: async () => ({ ok: false, status: 503 }) })({ query: 'lac' }), /Semantic owner recall unavailable \(503\)/);
 });
 
 test('only the private owner context receives mail_recall', async () => {
@@ -32,4 +32,23 @@ test('only the private owner context receives mail_recall', async () => {
   const tool = factory({ agentId: 'main', sessionKey: 'agent:main:telegram:direct:12345' });
   assert.equal(tool.name, 'mail_recall');
   assert.deepEqual((await tool.execute('call', { query: 'canoe' })).details.results, [result]);
+});
+
+test('the owner relay preserves mail coverage, never expanding the query into a journal read', async () => {
+  const requests = [];
+  let factory;
+  const mailCoverage = { horizonStatus: 'available', latestIndexedMailOccurredAt: '2026-10-19T08:00:00.000Z',
+    exhaustive: false, liveGmail: 'not_consulted',
+    journalKeywordSearch: { status: 'not_run', tool: 'mail_journal', action: 'search', requires: ['query'] } };
+  const data = { authority: 'agentx.core', query: 'canoe', results: [], mailCoverage };
+  registerMailRecall({ config, pluginConfig: { agentxUrl: 'http://core.test' }, registerTool(value) { factory = value; } },
+    { fetchImpl: async url => {
+      requests.push(url.pathname);
+      return { ok: true, json: async () => ({ status: 'success', data }) };
+    } });
+  const tool = factory({ agentId: 'main', sessionKey: 'agent:main:telegram:direct:12345' });
+  const response = await tool.execute('call', { query: data.query });
+  assert.deepEqual(response.details, data);
+  assert.deepEqual(JSON.parse(response.content[0].text), data);
+  assert.deepEqual(requests, ['/api/consumers/nestor/v1/memory/recall']);
 });

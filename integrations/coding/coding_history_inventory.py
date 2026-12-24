@@ -73,9 +73,13 @@ def compare(expected: dict, root: Path) -> dict:
     missing = sorted(set(old) - set(new))
     added = sorted(set(new) - set(old))
     changed = sorted(p for p in set(old) & set(new) if old[p] != new[p])
+    expected_dirs, actual_dirs = set(expected['directories']), set(actual['directories'])
+    missing_directories = sorted(expected_dirs - actual_dirs)
+    added_directories = sorted(actual_dirs - expected_dirs)
     directories_match = expected['directories'] == actual['directories']
     return {'matches': not (missing or added or changed) and directories_match,
-            'missing': missing, 'added': added, 'changed': changed, 'directoriesMatch': directories_match}
+            'missing': missing, 'added': added, 'changed': changed, 'directoriesMatch': directories_match,
+            'missingDirectories': missing_directories, 'addedDirectories': added_directories}
 
 
 def write_private(path: Path, value: dict, roots: list[Path]):

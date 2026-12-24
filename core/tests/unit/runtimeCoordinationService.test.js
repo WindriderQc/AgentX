@@ -38,6 +38,39 @@ describe('runtime maintenance and benchmark workload coordination', () => {
     expect(JSON.stringify(denied.failure)).not.toContain(workload.generation);
   });
 
+  test('a yielded workload still fences an exclusive turn even on a declared shared host', async () => {
+    const host = 'http://host-b:11434';
+    const workload = await service.acquireWorkload({ principal: 'benchmark-service', requestId: 'judge-request',
+      workloadId: 'judge-batch:a', kind: 'benchmark', hosts: ['http://host-a:11434', host], sharedHosts: [host] });
+    expect(workload.acquired).toBe(true);
+    await RuntimeCoordination.updateOne({ _id: 'runtime' }, { $set: {
+      'workloads.0.yieldedAt': new Date(), 'workloads.0.recoveryState': 'MUTATING'
+    } });
+    const request = { principal: 'core-service', requestId: 'turn', host, model: 'model-a' };
+    const denied = await service.acquireInference({ ...request, mode: 'exclusive' });
+    expect(denied).toMatchObject({ acquired: false, failure: { cause: 'admission_conflict_unclassified',
+      safeToRetry: true, retryable: false, retryAfterMs: null } });
+    expect(denied.failure.holder).toEqual({ type: 'workload', principal: 'benchmark-service',
+      kind: 'benchmark', since: expect.any(String), model: null, yielded: true });
+    await expect(service.acquireInference({ ...request, mode: 'shared' })).resolves.toMatchObject({ acquired: true });
+  });
+
+  test.each([
+    ['expired', { 'workloads.0.expiresAt': new Date(0) }, 'workload_recovery_required'],
+    ['quarantined', { 'workloads.0.recoveryState': 'UNKNOWN' }, 'workload_recovery_required'],
+    ['adopted', { 'workloads.0.recoveryOwnerId': 'recovery' }, 'admission_conflict_unclassified'],
+    ['restored', { 'workloads.0.recoveryState': 'RESTORED' }, 'admission_conflict_unclassified']
+  ])('a yielded workload never identifies a live holder when %s', async (_state, fields, cause) => {
+    const host = 'http://host-a:11434';
+    const workload = await service.acquireWorkload({ principal: 'benchmark-service', requestId: 'request',
+      workloadId: 'batch', kind: 'benchmark', hosts: [host] });
+    expect(workload.acquired).toBe(true);
+    await RuntimeCoordination.updateOne({ _id: 'runtime' }, { $set: { 'workloads.0.yieldedAt': new Date(), ...fields } });
+    await expect(service.acquireInference({ principal: 'core-service', requestId: 'turn', host,
+      model: 'model-a', mode: 'exclusive' })).resolves.toMatchObject({ acquired: false,
+      failure: { cause, retryable: false, holder: null } });
+  });
+
   test('durable quarantine forbids an unproven continuation after an interruption', async () => {
     const prior = await service.acquireInference({ principal: 'worker', requestId: 'prior-unknown',
       host: 'http://host-a:11434', model: 'model-a' });
@@ -51,6 +84,45 @@ describe('runtime maintenance and benchmark workload coordination', () => {
           recovery: { authorization: 'not_granted', requiredEvidence: expect.arrayContaining([
             'prior_execution_settled', 'restoration_verified',
           ]) } } } });
+  });
+
+  test.each(['core-recreate', 'runtime-deploy'])('%s defers through speech and the gap between turns', async scope => {
+    let clock = 0;
+    const quiet = require('../../surfaces/household/voice-quiet').createVoiceQuiet({ now: () => clock });
+    const request = { principal: 'operator', requestId: 'deploy', scope, isVoiceQuiet: quiet.isQuiet };
+    const serviceName = scope === 'core-recreate' ? 'core' : 'all';
+    const verdict = () => service.listDeployBlockers({ service: serviceName, isVoiceQuiet: quiet.isQuiet });
+    const busy = { blockers: [expect.objectContaining({ type: 'conversation', kind: 'voice', drainable: false })] };
+    clock += 60_000;
+    await expect(verdict()).resolves.toMatchObject({ allowed: true });
+    // Speech starts after the pre-build check. There are no active inferences.
+    const stream = new (require('node:events').EventEmitter)();
+    quiet.observe({ method: 'POST' }, stream, () => {});
+    clock += 70_000;
+    await expect(service.acquireMaintenance(request)).resolves.toMatchObject({ acquired: false, ...busy });
+    stream.emit('close');
+    clock += 59_999;
+    await expect(verdict()).resolves.toMatchObject({ allowed: false, ...busy });
+    await expect(service.acquireMaintenance(request)).resolves.toMatchObject({ acquired: false, ...busy });
+    await expect(service.listDeployBlockers({ service: 'benchmark', isVoiceQuiet: quiet.isQuiet }))
+      .resolves.toMatchObject({ allowed: true });
+    expect((await RuntimeCoordination.findById('runtime').lean()).maintenance).toBeNull();
+    clock++;
+    const acquired = await service.acquireMaintenance(request);
+    expect(acquired.acquired).toBe(true);
+    // A retry must return the same proof even if another turn has arrived.
+    quiet.observe({ method: 'POST' }, stream, () => {});
+    await expect(service.acquireMaintenance(request)).resolves.toMatchObject({
+      acquired: true, idempotent: true, leaseId: acquired.leaseId, generation: acquired.generation
+    });
+    stream.emit('finish');
+  });
+
+  test('a local voice witness only gates deploys and requires a positive reading', async () => {
+    const request = { principal: 'operator', requestId: 'guard', isVoiceQuiet: () => null };
+    await expect(service.acquireMaintenance(request)).resolves.toMatchObject({ acquired: false });
+    await expect(service.acquireMaintenance({ ...request, scope: 'host', hosts: ['http://localhost:1234'] }))
+      .resolves.toMatchObject({ acquired: true });
   });
 
   test('workload admission linearizes before maintenance and blocks it until exact release', async () => {

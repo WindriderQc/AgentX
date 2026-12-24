@@ -2,9 +2,12 @@
 
 const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
 const BenchmarkResult = require('../../../models/BenchmarkResult');
+const ranking = require('./currentGrades');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
 const { groupLeaderboard } = require('./leaderboardGrouping');
-const { attemptScope, attemptFields, summarizeAttempts } = require('./leaderboardPerformance');
+const { reasoningByEntry } = require('./leaderboardReasoning');
+const { collectBudgets, singleBudget } = require('./leaderboardBudget');
+const { attemptScope, attemptFields, summarizeAttempts, entryKey } = require('./leaderboardPerformance');
 const { selectComparisonCohort } = require('./qualityCohort');
 const {
     annotatePromptCoverage, annotateSharedWithLeader, currentPromptClause,
@@ -52,6 +55,7 @@ function observations(match, staleExpression, scoreField = null) {
                 },
                 promptNames: { $addToSet: '$prompt_name' },
                 target: { $first: '$execution_target' },
+                budgets: collectBudgets(),
                 latestTimestamp: { $first: '$timestamp' },
                 earliestTimestamp: { $min: '$timestamp' },
                 totalTests: { $sum: 1 },
@@ -62,9 +66,9 @@ function observations(match, staleExpression, scoreField = null) {
     );
     if (!scoreField) {
         pipeline.push({ $limit: 200 });
-        return BenchmarkResult.aggregate(pipeline);
+        return ranking.aggregate(pipeline);
     }
-    return BenchmarkResult.aggregate(pipeline, GENERALIST_AGGREGATION_OPTIONS);
+    return ranking.aggregate(pipeline, GENERALIST_AGGREGATION_OPTIONS);
 }
 
 function observationDetails(item) {
@@ -74,6 +78,7 @@ function observationDetails(item) {
     return {
         filterReason: item._id.stalePrompt ? 'prompt_content_changed' : reason,
         observationReasons: Object.fromEntries(reasons.map(key => [key, item[key]])),
+        executionBudget: singleBudget(item.budgets),
         attempts: summarizeAttempts(item)
     };
 }
@@ -101,6 +106,7 @@ async function allSeriesScope(base, scoreField) {
     const pinned = await BenchmarkResult.distinct('quality_cohort_fingerprint', {
         ...hasCohort, ...generalPromptFilter('prompt_name'), prompt_fingerprint: { $type: 'string' }
     });
+    pinned.push(...ranking.replayCohorts());
     const catalog = pinned.length ? await loadCatalogPrompts() : new Map();
     const promptScope = { pinned: pinned.length > 0, cohorts: new Set(pinned), catalog, fingerprints: [...catalog.keys()] };
     const summaryMatch = pinned.length ? within(base, { $or: [
@@ -108,17 +114,21 @@ async function allSeriesScope(base, scoreField) {
     ] }) : base;
     // Preserve every attempted model. Only scored results on obsolete prompt
     // content get a separate historical row; pending/failed rows have no grade.
-    const staleScoredPrompt = { $and: [
-        { $eq: ['$attemptReason', 'scored'] },
+    const stalePrompt = { $and: [
         { $in: ['$quality_cohort_fingerprint', pinned] },
         { $not: [{ $in: [{ $ifNull: ['$prompt_fingerprint', ''] }, promptScope.fingerprints] }] }
     ] };
+    const staleScoredPrompt = { $and: [{ $eq: ['$attemptReason', 'scored'] }, stalePrompt] };
+    const [nonComparableRows, modes] = await Promise.all([
+        observations(attemptScope(base), staleScoredPrompt, scoreField),
+        reasoningByEntry(base, stalePrompt)
+    ]);
     return {
         selectedQualityCohortFingerprint: null,
         scoreMatch: { ...summaryMatch, ...hasCohort },
         summaryMatch,
-        promptScope,
-        nonComparableRows: await observations(attemptScope(base), staleScoredPrompt, scoreField)
+        promptScope: { ...promptScope, reasoningModes: modes },
+        nonComparableRows
     };
 }
 
@@ -130,15 +140,24 @@ function leaderboardScope(base, allSeries, scoreField) {
 // All rows have already passed the caller's host, availability, residency,
 // difficulty and source filters. Each visible cohort supplies its own verdict,
 // prompt coverage and ranks. No score from a different cohort enters here.
-function groupSeries(rows, promptSets, scope) {
+function groupSeries(rows, promptSets, scope, mode = 'all') {
     const byCohort = new Map();
     for (const row of rows) {
         const cohort = row.qualityCohortFingerprint;
-        if (!byCohort.has(cohort)) byCohort.set(cohort, []);
-        byCohort.get(cohort).push(row);
+        const modes = row.promptContentStale ? scope.reasoningModes.historical : scope.reasoningModes.current;
+        const reasoningMode = modes.get(entryKey(row.model, row.host, cohort)) || 'unknown';
+        if (mode !== 'all' && mode !== reasoningMode) continue;
+        row.reasoningMode = reasoningMode;
+        // A roster can enable thinking for only some contenders. Partition
+        // before ranking or measuring shared coverage, keeping the original
+        // cohort fingerprint intact for the completion and evidence APIs.
+        const key = JSON.stringify([cohort, reasoningMode]);
+        if (!byCohort.has(key)) byCohort.set(key, []);
+        byCohort.get(key).push(row);
     }
     const series = [];
-    for (const [cohort, members] of byCohort) {
+    for (const members of byCohort.values()) {
+        const { qualityCohortFingerprint: cohort, reasoningMode } = members[0];
         const grouped = groupLeaderboard(members, { selectedQualityCohortFingerprint: cohort });
         const singleContender = grouped.comparableCount === 1;
         const firstComparable = grouped.groups.find(group => group.comparable);
@@ -154,6 +173,7 @@ function groupSeries(rows, promptSets, scope) {
             group.latestTimestamp && (!latest || group.latestTimestamp > latest) ? group.latestTimestamp : latest, null);
         series.push({
             qualityCohortFingerprint: cohort,
+            reasoningMode,
             latestTimestamp,
             groups: grouped.groups,
             comparison: {

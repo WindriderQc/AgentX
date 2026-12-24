@@ -92,8 +92,8 @@ function pictureName(value) {
     .replace(/[‐‑]/g, '-').trim().replace(/\s+/g, ' ');
 }
 
-// Only confirm an explicitly named public catalogue item after the model has
-// selected a web image. This value is never sent to a search provider.
+// Select only an explicitly named public catalogue item. The label is
+// checked locally and must never be sent to a search provider.
 function publicPhotoSelection(text) {
   const value = pictureName(text).replace(/[.!?]+$/, '');
   if (!/\b(?:web|public|publique|catalogue|catalog)\b/.test(value)) return '';
@@ -368,7 +368,8 @@ function createVisuals({ env = process.env, fetchImpl = (...args) => globalThis.
     router.get('/family/visuals/generated', (req, res) => sendGenerated(req, res, { family: true }));
   }
 
-  return { sources, present, reviewedFamilyPicturesEnabled, publicWebHint, register, sendFile, sendGenerated, bytesFor };
+  return { sources, present, reviewedFamilyPicturesEnabled, publicPhotoSelection, publicWebHint,
+    hasReviewedFamilyPicture: label => Boolean(reviewedPictures().get(pictureName(label))), register, sendFile, sendGenerated, bytesFor };
 }
 
 module.exports = { createVisuals, searchTerms, parseRoots, publicAddress, IMAGE_TYPES, SOURCE_LABELS, householdImageMount };

@@ -174,3 +174,104 @@ test('empty pool stays empty and changed membership can introduce new unseen ima
  rows.length=0;
  expect(await frame.next(undefined,[a,b].join(','))).toBeNull();
 });
+
+test.each([
+  ['directory', { prefix: source }, { originalPath: { startsWith: source + '/' } }],
+  ['album', { prefix: source, source: 'album', albumId: ID }, { albumIds: { any: [ID] } }],
+  ['combined', { prefix: source, albumId: ID }, { or: [{ originalPath: { startsWith: source + '/' } }, { albumIds: { any: [ID] } }] }],
+])('filename lookup uses the configured %s selection and current filename', async (_, config, scope) => {
+  const row = { ...asset(), originalFileName: 'triangle.png' };
+  const current = { ...row };
+  const json = jest.fn(async (path, options) => {
+    if (path === '/assets/' + ID) return current;
+    expect(path).toBe('/search/metadata');
+    const filter = options.body.filter;
+    if (filter.id) expect(filter.albumIds).toEqual({ any: [ID] });
+    else expect(filter).toEqual({ ...scope, originalFileName: { like: 'triangle' }, type: { eq: 'IMAGE' },
+      visibility: { eq: 'timeline' }, isOffline: { eq: false }, trashedAt: { eq: null } });
+    return { assets: { items: [row] } };
+  });
+  const frame = createPhotoFrameService({ client: { settings: () => ({ enabled: true }), json }, config: () => ({ ...config, conversationLookupEnabled: true }) });
+  expect(await frame.lookup('triangle')).toEqual({ id: ID });
+  current.originalFileName = 'other.png';
+  expect(await frame.lookup('triangle')).toBeNull();
+});
+
+test.each([undefined, false, 'true', { enabled: true }])('conversation reads require a literal opt-in (%p)', async setting => {
+  const client = { settings: () => ({ enabled: true }), json: jest.fn(), image: jest.fn() };
+  const frame = createPhotoFrameService({ client, config: () => ({ prefix: source, conversationLookupEnabled: setting }) });
+  await expect(frame.lookup('triangle')).rejects.toMatchObject({ code: 'PHOTO_FRAME_NOT_CONFIGURED' });
+  await expect(frame.conversationImage(ID)).rejects.toMatchObject({ code: 'PHOTO_FRAME_NOT_CONFIGURED' });
+  expect(client.json).not.toHaveBeenCalled();
+  expect(client.image).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['directory', {}, { originalPath: { startsWith: source + '/' } }],
+  ['album', { source: 'album', albumId: ID }, { albumIds: { any: [ID] } }],
+  ['combined', { albumId: ID }, { or: [{ originalPath: { startsWith: source + '/' } }, { albumIds: { any: [ID] } }] }],
+])('frame-only similarity search scopes its query to %s and rechecks the current asset', async (_, selection, scope) => {
+  const config = { prefix:source, ...selection, conversationLookupEnabled:true, conversationLookupMode:'frame-only' };
+  const row = asset();
+  let current = row, member = true;
+  const json = jest.fn(async (path, options) => {
+    if (path === '/assets/' + ID) return current;
+    const { filter } = options.body;
+    if (filter.id) {
+      expect(filter.albumIds).toEqual({ any: [ID] });
+      return { assets:{ items:member ? [row] : [] } };
+    }
+    if (path === '/search/metadata') return { assets:{ items:[] } };
+    expect(path).toBe('/search/smart');
+    expect(options.body).toEqual({ query:'randonnée en montagne', language:'fr', size:1,
+      filter:{ ...scope, type:{ eq:'IMAGE' }, visibility:{ eq:'timeline' }, isOffline:{ eq:false }, trashedAt:{ eq:null } } });
+    return { assets:{ items:[row] } };
+  });
+  const frame = createPhotoFrameService({ client:{ settings:() => ({ enabled:true }), json }, config:() => config });
+  expect(await frame.lookup('randonnée en montagne')).toEqual({ id:ID, ranked:true });
+  current = { ...row, visibility:'locked' };
+  expect(await frame.lookup('randonnée en montagne')).toBeNull();
+  current = { ...row, originalPath:source+'-sibling/a.jpg' };
+  member = false;
+  expect(await frame.lookup('randonnée en montagne')).toBeNull();
+});
+
+test('only a clean filename miss with explicit frame-only mode can start a ranked lookup', async () => {
+  const value = { prefix:source, conversationLookupEnabled:true };
+  const json = jest.fn().mockResolvedValue({assets:{items:[]}});
+  const frame = createPhotoFrameService({client:{settings:()=>({enabled:true}),json},config:()=>value});
+  expect(await frame.lookup('lake')).toBeNull();
+  expect(json).toHaveBeenCalledTimes(1);
+  value.conversationLookupMode = 'frame-only';
+  json.mockResolvedValueOnce({assets:{items:[{...asset(), isOffline:true}]}});
+  expect(await frame.lookup('lake')).toBeNull();
+  json.mockResolvedValueOnce({});
+  await expect(frame.lookup('lake')).rejects.toHaveProperty('code','PHOTO_FRAME_INVALID_RESULT');
+  json.mockImplementationOnce(async () => { value.conversationLookupEnabled=false; return {assets:{items:[]}}; });
+  await expect(frame.lookup('lake')).rejects.toHaveProperty('code','PHOTO_FRAME_NOT_CONFIGURED');
+  expect(json.mock.calls.map(([path]) => path)).toEqual(Array(4).fill('/search/metadata'));
+});
+
+test('another frame result excludes the prior image in both searches and rejects a repeated upstream ID', async () => {
+  const previous = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const value = { prefix:source, conversationLookupEnabled:true, conversationLookupMode:'frame-only' };
+  let result = asset();
+  const json = jest.fn(async (path, options) => {
+    if (path === '/assets/' + ID) return asset();
+    expect(options.body.filter).toMatchObject({ originalPath:{ startsWith:source+'/' }, id:{ ne:previous },
+      type:{ eq:'IMAGE' }, visibility:{ eq:'timeline' }, isOffline:{ eq:false }, trashedAt:{ eq:null } });
+    return { assets:{ items:path === '/search/smart' ? [result] : [] } };
+  });
+  const frame = createPhotoFrameService({client:{settings:()=>({enabled:true}),json},config:()=>value});
+  expect(await frame.lookup('lake', undefined, 'en', previous)).toEqual({ id:ID, ranked:true });
+  expect(json.mock.calls.map(([path]) => path)).toEqual(['/search/metadata','/search/smart','/assets/'+ID]);
+  result = { ...asset(), id:previous.toUpperCase() };
+  expect(await frame.lookup('lake', undefined, 'en', previous)).toBeNull();
+  json.mockResolvedValueOnce({assets:{items:[result]}});
+  expect(await frame.lookup('lake', undefined, 'en', previous)).toBeNull();
+  json.mockClear();
+  await expect(frame.lookup('lake', undefined, 'en', [previous])).rejects.toHaveProperty('code','PHOTO_FRAME_NOT_CONFIGURED');
+  delete value.conversationLookupMode;
+  await expect(frame.lookup('lake', undefined, 'en', previous)).rejects.toHaveProperty('code','PHOTO_FRAME_NOT_CONFIGURED');
+  expect(json).not.toHaveBeenCalled();
+});

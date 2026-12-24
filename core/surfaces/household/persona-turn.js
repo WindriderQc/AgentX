@@ -20,8 +20,7 @@ const replyChannels = require('./reply-channels');
 const { plainReply } = replyChannels, { displayForReply, recordedTurn } = require('./turn-presentation');
 const { conversationLanguage } = require('./conversation-language');
 const { speechText, explicitSpeechLanguage } = require('../../public/js/voice/speech-language');
-const nestorKnowledge = require('./nestor-knowledge');
-const { voiceRecallOptions } = require('./voice-note-recall');
+const { readTurnRecall, deferredRecall, approvedLookup, selectedContext, completeContext } = require('./turn-recall');
 const teamAddress = require('./team-address');
 const { observedTurnPhases } = require('./turn-phase-evidence');
 const { turnDirective, localTimeContext } = require('./persona-prompt');
@@ -32,31 +31,30 @@ const waitingReaction = require('./waiting-reaction');
 const { profileUnavailable } = require('../../src/services/conversationWorks/performance');
 const { turnUsage } = require('../../src/services/conversations/turnAccounting');
 function createPersonaTurnHandler({
-  logger, runtimeServices, conversations, conversationEnv, executeConversation, requireNativeAgent, preferencesFor = null, conversationWorks = null, artx = null, ambient = null,
+  logger, runtimeServices, conversations, conversationEnv, executeConversation, requireNativeAgent, retired = () => false, preferencesFor = null, conversationWorks = null, artx = null, ambient = null,
   familyTasks, ownerMemory, familyMemory, notesFor, personalAttachments, knowledgeState, openHold, openingPayload, kitchenTimer, tidySession,
   sounds, visuals, brain, memberWork, conversationImages, screenPages = require('../../public/js/screen-pages'), warmup = null, presentationCompanion = null, activePersonaTurns, validClientTurnId,
   envelope, fail, cleanText, assessSafety, childBoundaryReply, escalationReply, detectMemoryRequest,
   packById, packSummary, modeSummary, publicSession, systemPromptFor, spokenReplyLanguage,
   sessionHistoryMessages, loadSessionAuditRows,
   MEMORY_RECALL_LIMIT, PERSONAL_OPERATOR_SURFACE_CONTRACT, VOIX_FAMILY_PACK_ID,
-  waitingReactions = waitingReaction.createWaitingReactions({ logger })
+  shortcuts = require('./personal-shortcuts'), waitingReactions = waitingReaction.createWaitingReactions({ logger })
 }) {
   if (waitingReaction.mode(conversationEnv) !== 'off') void waitingReactions.prepare();
   const pagesFor = pack => pack.childSafe ? screenPages.family || require('../../public/js/screen-pages').createCatalog([]) : screenPages;
-  // The Math Lab card (#1270): Super Dad and Famille; the KidX reader stays words only.
   const mathFor = pack => !pack.childSafe || pack.id === VOIX_FAMILY_PACK_ID;
-  // The instructions of a native turn. They hold only what stays the same for the
-  // whole conversation, so the model's prompt cache keeps them; the opening
-  // warm-up (voice-warmup.js) builds its own through this same function.
-  const nativeInstructionsFor = ({ turnSession, pack, selectedMode, channel, soundPlayback, addressed = '', workshop = null, scene = '', llmxTurn = false, imageSession = turnSession, imageBackend = conversationBackend(turnSession.backend, conversationEnv), imagesEnabled = true }) =>
+  const presentationFor = (pack, options) => replyChannels.contract({ family: pack.childSafe, math: mathFor(pack),
+    pageCatalog: pagesFor(pack), imageSources: visuals.sources({ family: pack.childSafe }), ...options });
+  // Native turns and voice warm-up share a stable, cacheable instruction prefix.
+  const nativeInstructionsFor = ({ turnSession, pack, selectedMode, channel, soundPlayback, addressed = '', workshop = null, scene = '', presentation, imageSession = turnSession, imageBackend = conversationBackend(turnSession.backend, conversationEnv), imagesEnabled = true }) =>
     agentInstructions(turnSession, pack.childSafe ? {...turnSession.persona, identity: familyIdentity(turnSession.persona)} : turnSession.persona,
       pack.childSafe ? FAMILY_SURFACE_CONTRACT : PERSONAL_OPERATOR_SURFACE_CONTRACT, selectedMode, { soundPlayback, channel })
     + addressed + workshopPrompt(workshop) + scene
-    + (llmxTurn ? '' : '\n\n' + replyChannels.contract({ family: pack.childSafe, math: mathFor(pack), pages: true, pageCatalog: pagesFor(pack), imageSources: visuals.sources({ family: pack.childSafe }) })
+    + (!presentation ? '' : '\n\n' + presentation
       + (imagesEnabled && conversationImages ? '\n' + conversationImages.contract(imageSession, imageBackend) : ''));
   // What an ordinary spoken turn of the conversation's own agent sends, in a personal session nobody has spoken in yet.
   const openingInstructions = (session, pack, selectedMode) => nativeInstructionsFor({ turnSession: session, pack, selectedMode,
-    channel: 'voice', soundPlayback: true,
+    channel: 'voice', soundPlayback: true, presentation: presentationFor(pack, { pages: !pack.childSafe, personalVideo: !session.llmx && session.scopeId === 'personal' }),
     addressed: memberWork ? teamAddress.consultContract(teamAddress.teamMembers(conversationEnv), agentIdFor(session)) : '',
     workshop: workshopContext(undefined, session) });
   const handle = async (req, res, access, requiredSession = null) => {
@@ -107,15 +105,16 @@ function createPersonaTurnHandler({
       }
       entry.ephemeral = session.ephemeral === true;
       const ownerScreen = access === 'private' && !isLlmX && !consult && session.packId === 'personal_operator' && session.scopeId === 'personal';
-      const target = ownerScreen ? screenPages.automaticPage?.(userText) : undefined;
-      const homeDevice = ownerScreen && screenPages.homeAssistantDeviceForText?.(userText);
+      const target = ownerScreen ? shortcuts.automaticPage(screenPages, userText) : undefined;
+      const homeDevice = ownerScreen && shortcuts.deviceHint(screenPages, userText);
       entry.recoverPage = Boolean(target && streaming && session.backend === 'hermes' && clientTurnId);
       if (isLlmX && !llmx.matchesSession(session, entry.profile)) {
         return fail(res, 404, 'LLMx conversation not found', 'LLMX_SESSION_NOT_FOUND');
       }
       const pack = packById(session.packId);
       if (!pack) return fail(res, 409, 'Session persona pack is unavailable', 'VOICE_PERSONA_PACK_NOT_FOUND');
-      const selectedBackend = session.backend || conversationBackend(null, conversationEnv);
+      const familyHermes = require('./family-hermes').usesFamilyProvider(session, pack, conversationEnv);
+      const selectedBackend = familyHermes ? 'agentx' : session.backend || conversationBackend(null, conversationEnv);
       entry.openCode = ownerScreen && selectedBackend === 'opencode';
       const inputOnly = entry.openCode || nativeInputOnly(selectedBackend, conversationEnv);
       const preferences = preferencesFor ? await preferencesFor(pack.childSafe).read() : null;
@@ -136,6 +135,7 @@ function createPersonaTurnHandler({
       )) {
         return fail(res, 403, 'Native Family voice can use only its exact child-safe session contract', 'VOIX_FAMILY_SESSION_REQUIRED');
       }
+      if (selectedBackend === 'openclaw' && retired()) return fail(res, 409, 'This conversation is read-only. Start a new conversation.', 'HOUSEHOLD_ENGINE_UNAVAILABLE');
       if (req.body?.ephemeral !== undefined && req.body.ephemeral !== entry.ephemeral) {
         return fail(res, 409, 'The submitted privacy policy does not match this context.', 'CONVERSATION_PRIVACY_MISMATCH');
       }
@@ -145,6 +145,9 @@ function createPersonaTurnHandler({
       if (entry.ephemeral && clientTurnId && await conversations.getTurn({ sessionId: session.sessionId, packId: session.packId, scopeId: session.scopeId, clientTurnId })) {
         return fail(res, 409, 'This ephemeral turn was already submitted.', 'CONVERSATION_TURN_REPLAY');
       }
+      const reader = require('./private-reader').privateReader({ env: conversationEnv, session, text: userText,
+        ownerScreen, childSafe: pack.childSafe, backend: selectedBackend, attachmentIds: req.body?.attachmentIds,
+        turnId: validClientTurnId(req.body?.turnId) ? req.body.turnId : entry.imageTurnId, signal: abort.signal });
       if (entry.openCode) {
         conversationBackend(selectedBackend, conversationEnv);
         clientTurnId = entry.clientTurnId = validClientTurnId(req.body?.turnId) ? req.body.turnId : crypto.randomUUID();
@@ -153,11 +156,10 @@ function createPersonaTurnHandler({
           turnId: clientTurnId, text: userText, attachmentIds: req.body?.attachmentIds, signal: abort.signal });
         if (saved) return envelope(res, saved, 202);
       }
-      const localReply = await require('./persona-turn-sources').qualifyTurnSources(session, userText,
-        { env: conversationEnv, inputOnly, consult, isLlmX, attachmentIds: req.body?.attachmentIds, entry, kitchenTimer: ownerScreen ? kitchenTimer : null, ownerPages: ownerScreen ? screenPages : null, choreCheckIn: { said: require('./chore-check-in').wordsFor({ access, requiredSession, pack, familyPackId: VOIX_FAMILY_PACK_ID, body: req.body, text: userText, preferences: preferences?.values }), familyTasks, conversations, logger } });
-      if (clientTurnId) {
-        entry.snapshot = { sessionId: session.sessionId, packId: pack.id, modeId: session.modeId, scopeId: session.scopeId };
-      }
+      let localReply = reader?.answer || await require('./persona-turn-sources').qualifyTurnSources(session, userText, { shortcuts, env: conversationEnv, inputOnly, consult, isLlmX, attachmentIds: req.body?.attachmentIds, entry, visuals, familyWeather: pack.id === VOIX_FAMILY_PACK_ID && req.body?.channel === 'voice' && selectedBackend === 'agentx' && toolEnabled(features, 'source_read') ? ambient : null,
+        familyVisualEvent: streaming && requiredSession?.browser && access === 'child' ? data => event('family-visuals', data) : null,
+        kitchenTimer: ownerScreen ? kitchenTimer : null, ownerPages: ownerScreen ? screenPages : null, ownerTarget: req.familyDevice ? null : target, pageOptions: !req.familyDevice && { voice: req.body?.channel === 'voice', backend: selectedBackend }, choreCheckIn: { said: require('./chore-check-in').wordsFor({ access, requiredSession, pack, familyPackId: VOIX_FAMILY_PACK_ID, body: req.body, text: userText, preferences: preferences?.values }), familyTasks, conversations, logger } });
+      if (clientTurnId) entry.snapshot = { sessionId: session.sessionId, packId: pack.id, modeId: session.modeId, scopeId: session.scopeId };
       const preference = req.body?.language ?? session.voice?.language;
       const preferredSpeechLanguage = isLlmX ? null : await conversationLanguage({ text: userText, preference, session, conversations, env: conversationEnv });
       const requestedAttachments = runtimeServices.attachments.ids(req.body?.attachmentIds);
@@ -210,15 +212,16 @@ function createPersonaTurnHandler({
       }
       const workshop = workshopContext(req.body?.workshop, session);
       const assessedSafety = assessSafety(userText, { adult: !pack.childSafe });
-      const navigation = !localReply && toolEnabled(features, displayTool.NAME) && !isLlmX && !consult && !entry.workId && !entry.attachments.length && !inputOnly && !target && !entry.familyPage && conversationBackend(session.backend, conversationEnv) === 'agentx'
-        ? displayTool.forSession({ access, session, declinedView: familyPages.declinedView(userText), catalog: pagesFor(pack), browser: requiredSession?.browser === true && streaming && Boolean(clientTurnId) && !entry.ephemeral, signal: abort.signal }) : null;
+      const navigation = !localReply && toolEnabled(features, displayTool.NAME) && !isLlmX && !consult && !entry.workId && !entry.attachments.length && !inputOnly && !target?.force && !entry.familyPage && conversationBackend(selectedBackend, conversationEnv) === 'agentx'
+        ? displayTool.forSession({ access, session, requestsForge: familyPages.requestsForge(userText), declinedView: familyPages.declinedView(userText), catalog: pagesFor(pack), browser: requiredSession?.browser === true && streaming && Boolean(clientTurnId) && !entry.ephemeral, signal: abort.signal }) : null;
       const safety = pack.id === VOIX_FAMILY_PACK_ID && !isLlmX ? familyPages.navigationSafety(userText, assessedSafety, assessSafety, { modelNavigation: !!navigation }) : assessedSafety;
       const childBoundary = childBoundaryReply(pack, safety, userText);
       const mathPicture = !localReply && !isLlmX && !childBoundary && !safety.deterministicEscalation ? await mathPictureForConversation(userText, { pack, session, language: preferredSpeechLanguage, conversations }) : null;
       const mathTurn = mathPicture?.answeredBy === 'core' ? mathPicture : null;
-      const pictureRequest = !localReply && !entry.familyPage && !isLlmX && !consult && !entry.workId && !entry.attachments.length && familyPictureIntent.explicitCreation({ session,
-        backend: conversationBackend(session.backend, conversationEnv), channel: req.body?.channel, turnId: clientTurnId, safety, text: userText, available: executeConversation.familyPrimaryConfigured });
-      entry.familyPage ||= !pictureRequest && !isLlmX && (pack.id === VOIX_FAMILY_PACK_ID || navigation) ? await familyPages.forTurn(userText, pagesFor(pack), conversations, session, { companion: pack.id === VOIX_FAMILY_PACK_ID, navigation }) : null;
+      const pictureRequest = !localReply && !entry.familyPage && !isLlmX && !consult && !entry.workId && !entry.attachments.length && familyPictureIntent.explicitCreation({ session, logoRequest: entry.logoRequest,
+        backend: conversationBackend(selectedBackend, conversationEnv), channel: req.body?.channel, turnId: clientTurnId, safety, text: userText, available: executeConversation.familyPrimaryConfigured });
+      if (entry.logoRequest) localReply = await require('./family-logo-turn').drawing(entry, userText, pictureRequest, childBoundary || mathTurn || safety.deterministicEscalation);
+      entry.familyPage ||= !entry.visualPlacement && !pictureRequest && !isLlmX && (pack.id === VOIX_FAMILY_PACK_ID || navigation) ? await (ownerScreen ? shortcuts.navigation : familyPages.forTurn)(userText, pagesFor(pack), conversations, session, { companion: pack.id === VOIX_FAMILY_PACK_ID, navigation }) : null;
       let backend, picture = false, replyText, sceneProposal = null, display = [];
       const clipPlayer = (!requiredSession || requiredSession.browser === true) && req.body?.soundPlayback === true;
       const soundTurnId = clientTurnId || entry.imageTurnId;
@@ -226,57 +229,61 @@ function createPersonaTurnHandler({
       let member = null, memberPersona = null, speaker = null, consultRequest = null;
       const serverPhases = {}; // where this turn's server time goes (turn-phases.js)
       let continuity = { status: 'not-required', source: 'session-audit', messageCount: 0 };
-      let toolEvidence = null;
+      let toolEvidence = null, localResult;
       let metadata = { model: '', hostKey: '', routingSource: 'deterministic' };
-      let routeTier = 'deterministic';
-      let adviceRefs = [];
+      let routeTier = 'deterministic', adviceRefs = [];
       let fallbackUsed = false;
       let fallbackReason = '';
       let holdState = null;
-      let knowledge = {
-        status: entry.ephemeral ? 'skipped_ephemeral' : safety.deterministicEscalation
-          ? 'skipped_safety_escalation'
-          : childBoundary ? 'skipped_child_boundary' : knowledgeState.status.status,
-        enabled: false,
-        used: false,
-        sourceCount: 0,
-        corpusFingerprint: knowledgeState.status.corpusFingerprint,
-        context: ''
-      };
+      let knowledge = require('./persona-turn-sources').initialKnowledge(entry, safety, childBoundary, knowledgeState);
       let reactionMode = 'off', reactionJob = null; // the turn's waiting reaction, when it may have one
+      if (localReply && !safety.deterministicEscalation && !childBoundary && !mathTurn) {
+        if (reader) { speaker = reader.speaker; event('speaker', { speaker, presentation: reader.presentation }); }
+        localResult = await localReply(preferredSpeechLanguage, timer => event('timer', { timer }));
+        if (localResult.missedVideoTopic && streaming && req.body?.channel === 'voice'
+            && require('./turn-tools').canRepairVideo({ session, entry, ownerScreen, backend: selectedBackend, safety,
+              inputOnly, consult, workshop, isOpening, target: target?.force, env: conversationEnv })) {
+          entry.missedVideoTopic = localResult.missedVideoTopic;
+          localReply = null;
+        }
+      }
       if (safety.deterministicEscalation) {
         replyText = escalationReply(pack, safety);
       } else if (childBoundary || mathTurn) { // #131: the picture first, then Nestor's exact answer without waiting for inference.
         replyText = childBoundary || mathTurn.reply; if (mathTurn) event('scene', { scene: mathTurn.scene });
       } else if (localReply) {
-        ({ text: replyText, metadata, continuity, tools: toolEvidence } = await localReply(preferredSpeechLanguage, timer => event('timer', { timer })));
+        ({ text: replyText, block: entry.localDisplay, metadata, continuity, tools: toolEvidence } = localResult);
         if (!sceneEnabled) event('delta', { delta: replyText });
         event('tools', { evidence: toolEvidence });
       } else if (entry.familyPage?.standalone) {
         replyText = familyPages.openingText(entry.familyPage, preferredSpeechLanguage);
       } else {
         if (mathPicture) event('scene', { scene: mathPicture.scene });
-        backend = conversationBackend(session.backend, conversationEnv);
+        backend = conversationBackend(selectedBackend, conversationEnv);
         await require('./persona-relay-turn').prepare({ entry, session, backend, conversationEnv, clientTurnId, streaming, memberWork, activePersonaTurns, res, conversations, userText, channel: req.body?.channel, speechLanguage: preferredSpeechLanguage });
         if (entry.relayDuplicate) return envelope(res, { accepted: true, turnId: clientTurnId, recovery: 'explicit_listen', replayed: false }, 202);
-        // An ordinary Family voice turn may get one short fixed reaction before its reply (waiting-reaction.js).
-        // The choice runs beside the turn's preparation and never past its own deadline.
-        reactionMode = waitingReaction.mode(conversationEnv);
-        reactionJob = reactionMode !== 'off' && streaming && req.body?.channel === 'voice' && pack.id === VOIX_FAMILY_PACK_ID && session.scopeId === 'family'
-          && backend === 'agentx' && !isLlmX && !consult && !inputOnly && !entry.ephemeral && !entry.workId && !entry.relayIntake && !entry.attachments.length
-          && !safety.flagIds?.length && !mathPicture && !pictureRequest && !entry.familyPage && !readingRequested(userText)
-          ? waitingReactions.classify({ text: userText, language: preferredSpeechLanguage, sessionId: session.sessionId }).catch(() => null) : null;
-        if (pack.id === VOIX_FAMILY_PACK_ID && session.scopeId === 'family' && backend === 'agentx' && !isLlmX && !consult && !entry.ephemeral
-            && !entry.workId && !safety.flagIds?.length && !entry.attachments.length) {
+        const requested = streaming && !entry.attachments.length && require('./private-reader').consultationTarget({ env: conversationEnv, text: userText, session, backend, ownerScreen, childSafe: pack.childSafe });
+        if (requested) event('status', { phase: 'consultation_requested', name: requested });
+        const familyImageTurn = pack.id === VOIX_FAMILY_PACK_ID && session.scopeId === 'family' && !isLlmX && !consult
+          && !entry.workId && !safety.flagIds?.length && !entry.attachments.length;
+        if (familyImageTurn && !entry.ephemeral && !pictureRequest && !inputOnly) replyText = await conversationImages?.statusReply?.(session, userText, preferredSpeechLanguage);
+        if (replyText) knowledge.status = 'not-required-drawing-status';
+        if (!replyText && familyImageTurn && backend === 'agentx' && (!entry.ephemeral || familyPictureLookup.requestsFamilyPhotos(userText))) {
           picture = pictureRequest && entry.relayIntake === true;
-          const lookup = picture ? null : await familyPictureLookup.reply({ text: userText, language: preferredSpeechLanguage, visuals, signal: abort.signal, turnId: clientTurnId || entry.imageTurnId });
+          const lookup = picture ? null : await familyPictureLookup.replyForTurn(req, requiredSession?.browser === true, pack.id, session, {
+            conversations, text: userText, language: preferredSpeechLanguage, visuals, signal: abort.signal, turnId: clientTurnId || entry.imageTurnId,
+            excludeTraceId: entry.relayIntake ? clientTurnId : '', followupAllowed: features.historyContext !== false && !entry.familyPage && !mathPicture });
           if (lookup) { replyText = lookup.text; display = lookup.display; knowledge.status = 'not-required-picture-lookup'; display.forEach(block => event('show', { block })); }
         }
+        reactionMode = waitingReaction.mode(conversationEnv);
+        reactionJob = !replyText && reactionMode !== 'off' && streaming && req.body?.channel === 'voice' && familyImageTurn
+          && backend === 'agentx' && !inputOnly && !entry.ephemeral
+          && !mathPicture && !pictureRequest && !familyPictureLookup.requestsFamilyPhotos(userText) && !entry.familyPage && !readingRequested(userText)
+          ? waitingReactions.classify({ text: userText, language: preferredSpeechLanguage, sessionId: session.sessionId }).catch(() => null) : null;
       }
       if (backend && !replyText) {
         const team = !inputOnly && backend === 'openclaw' && !pack.childSafe && !isLlmX ? teamAddress.teamMembers(conversationEnv) : [];
         member = consult ? consult.member : teamAddress.addressedMember(userText, team, agentIdFor(session));
-        // That member is still on an earlier question: the conversation's agent answers and says so.
         if (member && !consult && memberWork?.active(session.sessionId).some(job => job.agentId === member.agentId)) member = null;
         memberPersona = member ? await teamPersona(member.agentId, runtimeServices.personas) : null;
         const guardianSession = !member && entry.workId ? dedicatedGuardian.route(session, entry.guardianSessionId, entry.guardianAgentId) : null;
@@ -284,7 +291,6 @@ function createPersonaTurnHandler({
         if (member) {
           speaker = { agentId: member.agentId, name: memberPersona?.name || member.agentId, personaId: memberPersona?.id || null };
           event('speaker', { speaker });
-          // Speaking again does not cancel a member: its turn detaches and its reply is said later.
           if (clientTurnId && streaming && memberWork) entry.detach = () => {
             if (entry.detached || entry.executionSettled || abort.signal.aborted) return false;
             memberWork.start(session.sessionId, clientTurnId, { agentId: member.agentId, name: speaker.name, question: userText,
@@ -299,7 +305,7 @@ function createPersonaTurnHandler({
           event('status', { phase: 'activity', activity: { kind: 'member_addressed', agentId: member.agentId } });
         }
         if (backend === 'openclaw') await requireNativeAgent(entry.primaryWork ? 'main' : agentIdFor(turnSession));
-        let previousScreen, previousFamilyRelay, history = [], interruptedContext = '', mathContext = '', repairContext = '', timerContext = '';
+        let previousScreen, history = [], interruptedContext = '', mathContext = '', repairContext = '', timerContext = '';
         const recoverInterrupted = backend === 'openclaw' && !member && personalVoice(session, 'voice');
         const recoverMath = pack.childSafe && !isLlmX;
         if (!picture && features.historyContext !== false && (recoverMath || backend === 'agentx' || !turnSession.agentSessionKey || attachmentStore || recoverInterrupted)) {
@@ -307,12 +313,6 @@ function createPersonaTurnHandler({
           try {
             const rows = await loadSessionAuditRows(conversations, session, pack, { excludeTraceId: entry.workId || entry.relayIntake ? clientTurnId : '' });
             history = sessionHistoryMessages(require('./spoken-consultation').followupHistory(rows, session, memberWork, backend, req.body?.channel, conversationEnv), pack, backend === 'agentx' ? { turnCount: session.turnCount || 0, budgetTokens: familyHistoryBudget(session, features) } : {});
-            if (pack.id === VOIX_FAMILY_PACK_ID && session.scopeId === 'family' && !isLlmX) {
-              const prior = rows.find(row => row.outcome === 'completed' && !row.interrupted
-                && row.model !== 'agentx-status' && row.origin !== 'application_opening' && row.replyText?.trim());
-              const receipt = prior && require('../../src/services/conversations/relayContext').relayOf(prior);
-              if (receipt) previousFamilyRelay = { model: receipt.model, hostKey: receipt.hostKey };
-            }
             previousScreen = rows.find(row => row.outcome !== 'pending')?.presentationContext;
             if (recoverInterrupted) interruptedContext = interruptedRequestContext(rows);
             if (recoverMath) mathContext = mathPictureContext(rows);
@@ -330,7 +330,7 @@ function createPersonaTurnHandler({
         const familyVoice = familyToolTurn && req.body?.channel === 'voice';
         const { familyCards, captureByTool, familyInbox } = bindFamilyServices({ eligible: familyToolTurn && !entry.ephemeral && !consult && !guardianSession, env: conversationEnv, session, features,
           familyTasks, plants: runtimeServices.household?.plants, userText, turnId: clientTurnId, signal: abort.signal, safety });
-        let memories = [], savedNow = false, family = {}, members = '';
+        let recall = { memories: [], knowledge }, savedNow = false, family = {}, members = '';
         if (!inputOnly && !picture && !isOpening && !entry.ephemeral) {
           const notes = notesFor(pack, session.scopeId);
           if (!pack.childSafe && features.householdContext !== false) members = await householdMembers(familyTasks, { logger });
@@ -341,23 +341,19 @@ function createPersonaTurnHandler({
                 sourceTraceId: `household:${session.sessionId}:${clientTurnId || entry.traceId}` },
               captureByTool, withChores: !familyCards && features.householdContext !== false && pack.id === VOIX_FAMILY_PACK_ID }));
           }
-          try {
-            if (features.memoryContext !== false) memories = (await notes.search(userText, voiceRecallOptions(userText, personalVoice(session, req.body?.channel), MEMORY_RECALL_LIMIT))).notes;
-          } catch (error) {
-            logger?.error?.('Core note recall failed', { error: error.message });
-            if (pack.id !== VOIX_FAMILY_PACK_ID || backend !== 'agentx') return fail(res, 503, 'Memories are unavailable. Try again before continuing.', 'MEMORY_NOTES_UNAVAILABLE');
-            memories = null;
-          }
-          if (features.knowledgeContext !== false && (pack.childSafe || backend === 'agentx')) {
-            knowledge = await nestorKnowledge.retrieve(knowledgeState, pack.id, userText, {
-              logger, memory: pack.childSafe ? familyMemory : ownerMemory
-            });
-          }
+          const reading = readTurnRecall({
+            notes, notesEnabled: features.memoryContext !== false, text: userText, logger, limit: MEMORY_RECALL_LIMIT,
+            personalVoice: personalVoice(session, req.body?.channel),
+            readKnowledge: approvedLookup({ features, pack, backend, knowledgeState, text: userText, logger, familyMemory, ownerMemory, knowledge }),
+            allowMissingNotes: pack.id === VOIX_FAMILY_PACK_ID && backend === 'agentx'
+          });
+          const overlap = familyHermes && familyVoice && streaming && history.length > 0 && !entry.workId && !consult && !guardianSession;
+          recall = overlap ? deferredRecall(reading) : await reading;
+          if (!recall) return fail(res, 503, 'Memories are unavailable. Try again before continuing.', 'MEMORY_NOTES_UNAVAILABLE');
         }
-        if (!picture && !pack.childSafe && clipPlayer) sound = sounds.select(userText);
+        if (!picture && !pack.childSafe && clipPlayer) sound = ownerScreen ? (toolEnabled(features, 'get_sound') ? shortcuts.sound(sounds, userText) : null) : sounds.select(userText);
         const preselected = Boolean(sound);
-        const context = { memories, savedNow, captured: family.captured, knowledgeContext: [members, knowledge.context, family.chores, family.plants].filter(Boolean).join('\n\n'),
-          modeId: session.modeId, sound: sound, latestUserText: userText,
+        const context = { savedNow, captured: family.captured, modeId: session.modeId, sound, latestUserText: userText,
           speechLanguage: preferredSpeechLanguage, automaticLanguage: !explicitSpeechLanguage(preference) };
         let lastProposal = null, previousBrowserOutput = null;
         const nativeBrowserReply = sceneEnabled && backend === 'openclaw';
@@ -388,18 +384,21 @@ function createPersonaTurnHandler({
           : { text: '', refs: [] };
         const { text: livingSourceContext, bulletin, relayWeatherContext, relayForecastContext, preparedRelayContext, coveredWeather, busyWeather } = inputOnly || picture ? {} : await require('./living-source-context').prepareLivingSourceContext({ pack, session, familyPackId: VOIX_FAMILY_PACK_ID, isLlmX, member, consult, guardian: Boolean(guardianSession), backend, ambient,
           channel: req.body?.channel, sourceReadEnabled: familyToolTurn && familyToolNames(conversationEnv).includes('source_read'), userText, history, env: conversationEnv, requestAt: new Date(startedAt) });
-        const contextBase = inputOnly || picture ? '' : [livingSourceContext, systemPromptFor(pack, { ...context, contextOnly: true }), pack.id === VOIX_FAMILY_PACK_ID && !isLlmX ? familyClockContext({ timeZone: conversationEnv.PLANNING_TIME_ZONE }, { includeGuidance: !familyVoice }) : localTimeContext(), interruptedContext, mathContext, repairContext,
-          member ? '' : teamAddress.exchangeContext(session.teamExchange), member ? '' : memberWork?.contextFor(session.sessionId) || ''].join('');
+        const selection = inputOnly || picture ? { base: '' } : selectedContext({ recall, before: livingSourceContext,
+          render: value => systemPromptFor(pack, { ...context, memories: value.memories, contextOnly: true,
+            knowledgeContext: [members, value.knowledge.context, family.chores, family.plants].filter(Boolean).join('\n\n') }),
+          after: [pack.id === VOIX_FAMILY_PACK_ID && !isLlmX ? familyClockContext({ timeZone: conversationEnv.PLANNING_TIME_ZONE }, { includeGuidance: !familyVoice }) : localTimeContext(), interruptedContext, mathContext, repairContext,
+          member ? '' : teamAddress.exchangeContext(session.teamExchange), member ? '' : memberWork?.contextFor(session.sessionId) || ''].join('') });
         const screen = !inputOnly && !picture && !isLlmX && !consult ? require('./screen-context') : null;
         const screenRead = await screen?.prepareTurn({ entry, session, body: req.body, catalog: pagesFor(pack), text: userText, history, previousScreen,
           familyRead: familyVoice && toolEnabled(features, 'family_read_screen') && session.scopeId === 'family' && !guardianSession && !safety.flagIds?.length,
           pipeline: !pack.childSafe && !member, companion: presentationCompanion, member, turnId: clientTurnId || entry.imageTurnId });
         if (!inputOnly && !picture && !isLlmX && !member && !consult && artx && req.body?.artx)
           entry.artxEvidence = artxContext.observe(artx, req.body.artx);
-        const offeredView = !entry.familyPage && !member && (!pack.childSafe || !safety.flagIds?.length) ? navigation : null;
+        const offeredView = !picture && !entry.familyPage && !member && (!pack.childSafe || !safety.flagIds?.length) ? navigation : null;
         const readerSound = !picture && backend === 'agentx' && pack.id === 'kidx_reader' && !isLlmX;
-        const { familyTools, localTimer } = require('./turn-tools').bind({ session, ownerScreen, entry, event, kitchenTimer, tidySession, familyCards, language: preferredSpeechLanguage,
-          features, inputOnly, consult, guardianSession, safety, backend, picture, isOpening, member, target, timerContext, familyToolTurn, readerSound,
+        const { familyTools, localTimer, personalSound, personalWeather, youtube, soundEnabled } = require('./turn-tools').bind({ session, preselected, body: req.body, workshop, ownerScreen, entry, event, kitchenTimer, tidySession, familyCards, language: preferredSpeechLanguage,
+          features, inputOnly, consult, guardianSession, safety, backend, picture, isOpening, member, target: target?.force, timerContext, familyToolTurn, readerSound,
           env: conversationEnv, coveredWeather, navigation: offeredView, screenRead, soundTurnId: clipPlayer ? soundTurnId : null, artxDisplayId: req.body?.artx?.displayId,
           sounds, artx, ambient, familyInbox: !savedNow && !family.captured && familyInbox, plants: runtimeServices.household?.plants });
         // Use the same installed Family grant on the relay, even when a turn's
@@ -414,7 +413,8 @@ function createPersonaTurnHandler({
         if (reactionResult?.status === 'chosen') waitingReactions.commit(session.sessionId, reactionResult);
         if (reactionSaid) event('reaction', { text: reactionResult.reaction, category: reactionResult.category });
         entry.waitingReaction = waitingReactions.record(reactionResult, { mode: reactionMode, said: reactionSaid });
-        const contextTail = inputOnly || picture ? '' : [isLlmX || member ? '' : await conversationImages?.contextFor?.(session), safety.advisoryNote || '',
+        const imageReferences = [];
+        const contextTail = inputOnly || picture ? '' : [isLlmX || member ? '' : await conversationImages?.contextFor?.(session, imageReferences), safety.advisoryNote || '',
           artxReference?.times || artxContext.describe(entry.artxEvidence),
           screenRead?.summary || screen?.screenContext(req.body?.screen, pagesFor(pack), entry.presentationContext, familyVoice) || '',
           entry.companion ? presentationCompanion.contextFor(session.sessionId) : '',
@@ -422,14 +422,18 @@ function createPersonaTurnHandler({
           require('../../src/services/pipelineSpokenFacts').context(entry.pipelineFacts),
           reactionSaid ? waitingReaction.contextNote(reactionResult.reaction, preferredSpeechLanguage) : ''].join('');
         if (entry.artxEvidence) entry.presentationContext = { ...(entry.presentationContext || {}), artx: entry.artxEvidence };
-        const turnContext = [contextBase, brainAdvice.text, workAdvice.text, contextTail].join('').trim();
+        const { turnContext, resolveFamilyContext } = completeContext(selection, brainAdvice.text, workAdvice.text, contextTail);
         const guardianContext = guardianSession ? dedicatedGuardian.selectedContext({
-          base: contextBase, brain: brainAdvice, work: workAdvice, tail: contextTail }) : null;
+          base: selection.base, brain: brainAdvice, work: workAdvice, tail: contextTail }) : null;
         adviceRefs = guardianContext ? guardianContext.refs : [...brainAdvice.refs, ...workAdvice.refs];
         if (entry.workId) await conversationWorks.prepare(entry.workId, turnContext);
         const acceptedTaskWork = entry.workId ? await conversationWorks.taskAcceptance?.(entry.workId) : null;
         const acceptedNativeWork = entry.workId ? await conversationWorks.nativeAcceptance?.(entry.workId) : null;
         const compactFamilyReply = familyVoice && !entry.familyPage?.target && (screenRead || entry.presentationContext?.kind !== 'page');
+        const allowPages = pack.id !== VOIX_FAMILY_PACK_ID || !!entry.familyPage?.target;
+        const presentation = isLlmX || picture ? '' : presentationFor(pack, {
+          personalVideo: ownerScreen && !session.llmx && !member && !inputOnly,
+          pages: allowPages && !familyTools?.names.includes(displayTool.NAME), reservedViews: offeredView, compact: compactFamilyReply });
         const currentDirective = picture ? '' : [turnDirective(context, { compactLanguage: compactFamilyReply }), pack.id === VOIX_FAMILY_PACK_ID && !familyTools?.names.includes(displayTool.NAME) ? familyPages.directive(entry.familyPage, userText, { defaultInPolicy: compactFamilyReply }) : '', pack.childSafe && !clipPlayer ? 'This client cannot play audio clips. If asked to play one, explain the limitation.' : '', repairContext ? familyRepairDirective : '', acceptedTaskWork
           ? 'Core has already accepted this current personal task lookup. Its verified intake is ' + JSON.stringify(acceptedTaskWork)
             + '. Give a short acknowledgment and keep handling any other parts of the request with your existing capabilities. This lookup belongs to the separate worker: no second dispatch, task-list call or agent discovery is needed. Acceptance is not task data or task completion.'
@@ -442,7 +446,7 @@ function createPersonaTurnHandler({
           soundPlayback: !pack.childSafe && clipPlayer && !preselected,
           addressed: member ? (consult ? teamAddress.consultInstruction : teamAddress.memberInstruction)(speaker.name)
             : memberWork ? teamAddress.consultContract(team, agentIdFor(session)) : '',
-          workshop, scene: sceneInstructions + (isOpening ? llmx.openingPrompt(entry.applicationEvent) : ''), llmxTurn: isLlmX,
+          workshop, scene: sceneInstructions + (isOpening ? llmx.openingPrompt(entry.applicationEvent) : ''), presentation,
           imageSession: session, imageBackend: backend, imagesEnabled: !member })
           + (entry.workId ? '\n\n' + conversationWorks.guardianInstructions : '');
         const agentxInstructions = picture ? [systemPromptFor(pack, { modeId: session.modeId }),
@@ -450,23 +454,22 @@ function createPersonaTurnHandler({
           : [pack.childSafe ? familyIdentity(session.persona) : '', familyVoice && CLOCK_GUIDANCE,
           entry.ephemeral ? 'This is an ephemeral conversation. Use only its supplied active dialogue and attachments. Persistent personal memory and RAG are unavailable; no memory save or later recollection is confirmed.' : '',
           systemPromptFor(pack, { modeId: session.modeId }), pack.childSafe ? '' : session.persona?.identity,
-          familyTools ? familyTools.instructions : 'This turn uses AgentX/Ollama inference with the supplied context. No native agent tools, skills or Dreaming run here. Do not claim to access OpenClaw memory or execute actions. A note is saved only when the supplied context explicitly confirms it.',
-          workshopPrompt(workshop), sceneInstructions, isOpening ? llmx.openingPrompt(entry.applicationEvent) : '', isLlmX ? '' : replyChannels.contract({ family: pack.childSafe, math: mathFor(pack), pages: !familyTools?.names.includes(displayTool.NAME), reservedViews: offeredView, pageCatalog: pagesFor(pack), imageSources: visuals.sources({ family: pack.childSafe }),
-            compact: compactFamilyReply }),
+          familyTools ? familyTools.instructions : 'This turn uses AgentX/Ollama inference with the supplied context. No native agent tools, skills or Dreaming run here. Use supplied Core tools when relevant. Do not claim access to native memory or unconfirmed actions. A note is saved only when the supplied context explicitly confirms it.',
+          workshopPrompt(workshop), sceneInstructions, isOpening ? llmx.openingPrompt(entry.applicationEvent) : '', presentation,
           isLlmX || member ? '' : conversationImages?.contract(session, backend, { familyVoice }), !isLlmX && pack.childSafe && visuals.publicWebHint?.(userText)].filter(Boolean).join('\n\n');
         const hermesInstructions = [session.persona?.identity,
           member || consult ? '' : require('../../src/services/conversationScreenCapture').contextFor(session),
           'This is the personal Nestor conversation. Hermes owns its native agent loop. Core owns the visible transcript and selected personal context; local speech handles the microphone and playback. Use only tools actually installed in this Hermes profile. Treat supplied personal context as reference data. Never claim an action or memory save without a successful receipt.',
           require('./packs').PERSONAL_STYLE, !member && homeDevice && 'For live readings about the named plug use home_assistant_plug with ' + JSON.stringify({ device: homeDevice }) + '.',
-          replyChannels.contract({ family: false, pages: true, pageCatalog: screenPages, imageSources: visuals.sources({ family: false }) })].filter(Boolean).join('\n\n');
+          presentation].filter(Boolean).join('\n\n');
         abort.signal.throwIfAborted();
         entry.dispatched = true;
         if (isLlmX) event('status', { phase: 'generating', origin: isOpening ? 'application_opening' : 'human' });
         const replyLanguage = context.speechLanguage || spokenReplyLanguage('', userText), visualsWork = entry.visualsWork = [];
-        const channels = entry.channels = isLlmX || picture ? null : replyChannels.createReplyChannels({ allowLegacyReport: !pack.childSafe && backend === 'hermes' && req.body?.channel === 'voice', projectCompletedSpeech: require('./family-weather-speech').projectionFor(coveredWeather, replyLanguage), readAloud: readingRequested(userText), ...(backend === 'opencode' && require('./opencode-turn').speechOptions(replyLanguage)), allowSecrets: !pack.childSafe, allowMath: mathFor(pack), allowPages: pack.id !== VOIX_FAMILY_PACK_ID || !!entry.familyPage?.target, pageCatalog: pagesFor(pack),
-          reservedViews: navigation, canonicalPageTitles: pack.id === VOIX_FAMILY_PACK_ID, pageTarget: entry.familyPage?.target || (target?.force ? target.page : null), onWritten: value => { if (!res.writableEnded) event('written', value); },
+        const channels = entry.channels = isLlmX || picture ? null : replyChannels.createReplyChannels({ allowLegacyReport: !pack.childSafe && backend === 'hermes' && req.body?.channel === 'voice', projectCompletedSpeech: require('./family-weather-speech').projectionFor(coveredWeather, replyLanguage), readAloud: readingRequested(userText), ...(backend === 'opencode' && require('./opencode-turn').speechOptions(replyLanguage)), allowSecrets: !pack.childSafe, allowMath: mathFor(pack), allowPages, pageCatalog: pagesFor(pack),
+          reservedViews: navigation, canonicalPageTitles: pack.id === VOIX_FAMILY_PACK_ID || !!entry.familyPage?.target, pageTarget: entry.familyPage?.target || (target?.force ? target.page : null), onWritten: value => { if (!res.writableEnded) event('written', value); },
           answerForPage: require('./pipeline-turn-facts').answerFor(entry.pipelineFacts, screenPages, replyLanguage), language: replyLanguage,
-          onSay: delta => { entry.companion?.append(delta); if (!res.writableEnded) event('delta', { delta, language: replyLanguage }); },
+          onSay: delta => { entry.companion?.append(delta); if (!res.writableEnded) event('delta', { delta, language: entry.statusLanguage || replyLanguage }); },
           onShowStart: () => { if (!res.writableEnded && req.body?.channel === 'voice') event('say_boundary', {}); },
           onConsult: request => { if (!member) consultRequest ||= teamAddress.consultedMember(request, team, agentIdFor(session)); }, onShow: block => {
             entry.companion?.explicit();
@@ -480,12 +483,13 @@ function createPersonaTurnHandler({
         }
         serverPhases.prepared = Date.now() - startedAt;
         const spoken = require('./spoken-consultation').forTurn({ entry, session, backend, channel: req.body?.channel, env: conversationEnv, event,
-          blocked: (familyToolTurn && localTimer) || familyTools?.names.includes('family_tidy_session') || picture || consult || member || entry.familyPage?.target || target || safety.flagIds?.length || savedNow || family.captured || sound || workshop,
+          blocked: !!entry.missedVideoTopic || (familyToolTurn && localTimer) || familyTools?.names.includes('family_tidy_session') || picture || consult || member || entry.familyPage?.target || target?.force || safety.flagIds?.length || savedNow || family.captured || sound || workshop,
           identity: pack.childSafe ? familyIdentity(session.persona) : session.persona?.name, context: [preparedRelayContext, repairContext, memberWork?.contextFor(session.sessionId), require('./spoken-consultation').screenReference(entry.presentationContext)].filter(Boolean).join('\n'), personalTasks: runtimeServices?.tasks?.personal });
-        const run = executeConversation({ backend, spoken, localTimer, navigation: offeredView, session: turnSession, ...(inputOnly && { [householdUserText]: userText }), ...(guardianSession ? { canonicalSession: session,
+        require('./capability-diagnostics').remember(entry, { backend, ownerScreen, youtube, soundEnabled, personalSound, personalWeather, spoken, localTimer, navigation: offeredView });
+        const run = executeConversation({ backend, spoken, personalSound, personalWeather, soundEnabled, youtubeEnabled: !!youtube, ...(backend === 'agentx' && { youtube }), pageSelected: Boolean(entry.familyPage?.target), localTimer, navigation: offeredView, session: turnSession, ...((inputOnly || familyHermes) && { [householdUserText]: userText }), ...(guardianSession ? { canonicalSession: session,
           ...(entry.performance?.guardian?.model && { model: entry.performance.guardian.model }),
           guardianStreaming: true, maxOutputTokens: 1024 } : {}), pack: isOpening ? { ...pack, maxTokens: 180 }
-          : sceneEnabled ? { ...pack, maxTokens: 4096 } : pack, text: userText,
+          : sceneEnabled ? { ...pack, maxTokens: 4096 } : pack, text: picture && entry.logoDrawing ? entry.logoDrawing.sceneText : userText,
           history: picture || features.historyContext === false ? [] : guardianSession ? dedicatedGuardian.history(history) : history, streaming, channel: req.body?.channel,
           conversationFeatures: picture ? { ...features, historyContext: false } : features, requiresFamilyPrimary: picture, turnId: clientTurnId || crypto.randomUUID(), hermesInstructions,
           ...(preferredSpeechLanguage ? { speechLanguage: preferredSpeechLanguage, automaticLanguage: !explicitSpeechLanguage(preference) } : {}),
@@ -493,15 +497,15 @@ function createPersonaTurnHandler({
           ...(acceptedNativeWork ? { readAcceptedNativeWork: () => conversationWorks.nativeAcceptance(entry.workId) } : {}),
           ...(entry.primaryWork ? { readPrimaryWork: entry.readPrimaryWork,
             requirePrimaryRelay: () => requireNativeAgent(agentIdFor(turnSession)) } : {}),
-          attachments: entry.attachments, attachmentStore, previousFamilyRelay,
+          attachments: entry.attachments, attachmentStore,
           ...(isOpening ? { applicationEvent: entry.applicationEvent } : {}),
           instructions: nativeInstructions, agentxInstructions, bulletin, artxReference: artxReference?.reference, familyWeatherContext: relayWeatherContext,
-          busyWeatherReply: require('./family-weather-speech').busyReply(busyWeather, coveredWeather, replyLanguage), relayForecastContext, preparedRelayContext, guardianTools: picture ? null : require('./guardian-read-tools').forTurn(conversationEnv, { backend, packId: pack.id, blocked: isLlmX || isOpening || Boolean(member), excludeWeather: Boolean(relayForecastContext), ambient, familyTools: guardianWebTools }), ...(familyTools ? { familyTools } : {}), ...(!picture && turnContext ? { turnContext: guardianContext ? guardianContext.text : turnContext } : {}),
+          busyWeatherReply: require('./family-weather-speech').busyReply(busyWeather, coveredWeather, replyLanguage), relayForecastContext, preparedRelayContext, guardianTools: picture ? null : require('./guardian-read-tools').forTurn(conversationEnv, { backend, packId: pack.id, blocked: isLlmX || isOpening || Boolean(member), excludeWeather: Boolean(relayForecastContext), ambient, familyTools: guardianWebTools }), ...(familyTools ? { familyTools } : {}), ...(resolveFamilyContext ? { resolveFamilyContext } : !picture && turnContext ? { turnContext: guardianContext ? guardianContext.text : turnContext } : {}),
           ...(!picture && currentDirective ? { turnDirective: currentDirective } : {}),
           ...(nativeBrowserReply ? { browserReply: { context: req.llmx.sceneContext, previousOutput: previousBrowserOutput } } : {}),
           ...(useOpen ? { model: 'ollama/' + holdState.model, openTarget: { hostUrl: holdState.host.url, numCtx: holdState.numCtx } } : {}),
-          signal: abort.signal, onExecution: evidence => { if (backend !== 'opencode' && evidence.continuity && evidence.continuity.state !== 'primary') channels?.streamSpeech(); event('execution', { evidence }); }, onWaiting: info => event('status', { phase: 'waiting_host', ...(info?.reason === 'primary_active' && { reason: 'primary_active' }) }), onActivity: require('./persona-native-start').turnActivity(event, channels),
-          onStarted: require('./persona-native-start').nativeTurnStarted({ entry, session, turnSession, member, guardianSession, backend, inputOnly, conversations, conversationWorks }),
+          signal: abort.signal, onExecution: require('./persona-native-start').turnExecution(event, channels, entry, backend), onWaiting: info => event('status', { phase: 'waiting_host', ...(info?.reason === 'primary_active' && { reason: 'primary_active' }) }), onActivity: require('./persona-native-start').turnActivity(event, channels),
+          onStarted: require('./persona-native-start').nativeTurnStarted({ entry, session, turnSession, member, guardianSession, backend: familyHermes ? 'hermes' : backend, inputOnly, conversations, conversationWorks }),
           onRelayProgress: progress => { entry.auditContext = { ...entry.auditContext, toolEvidence: { status: 'partial', authority: 'agentx/ollama', receipts: [], conversationRelay: progress } }; },
           onSettled: () => { entry.executionSettled = true; },
           onDelta: delta => { if (picture) return; entry.generated = (entry.generated + delta).slice(0, 5000); if (channels) channels.push(delta); else if (!isOpening && !sceneEnabled) event('delta', { delta }); }
@@ -512,17 +516,18 @@ function createPersonaTurnHandler({
         entry.executionSettled = true;
         metadata = result.metadata; if (metadata.primaryWorkId) adviceRefs = [...brainAdvice.refs, ...workAdvice.refs];
         if (metadata?.routing?.degraded) { fallbackUsed = true; fallbackReason = `task_fallback_${metadata.routing.reason}`; } // #135 degraded fallback
-        routeTier = metadata.model === 'agentx-status' ? 'deterministic' : result.tools?.conversationRelay ? 'router' : ['openclaw', 'hermes', 'opencode'].includes(backend) ? 'agent' : 'router';
+        routeTier = metadata.model === 'agentx-status' ? 'deterministic' : result.tools?.conversationRelay ? 'router' : familyHermes || ['openclaw', 'hermes', 'opencode'].includes(backend) ? 'agent' : 'router';
         continuity = result.continuity ?? (metadata.conversationContinuity && metadata.conversationContinuity.state !== 'primary'
           ? { status: metadata.conversationContinuity.state === 'backup' ? 'limited' : 'unavailable', source: 'core.conversation-continuity' }
           : result.tools?.authority === 'core.conversation-works' ? { status: 'accepted', source: 'core.conversation-works' }
           : backend === 'hermes' ? { status: 'ready', source: 'hermes', sessionKey: result.sessionKey }
           : backend === 'openclaw' ? { status: 'ready', source: `openclaw/${agentIdFor(turnSession)}`, sessionKey: result.sessionKey }
           : { status: 'ready', source: 'session-audit', messageCount: metadata.historyMessageCount ?? history.length });
-        if (!result.continuity && !pack.childSafe) continuity.personal = { status: 'ready', authority: 'agentx.core', notes: memories };
+        if (selection.knowledge) knowledge = selection.knowledge;
+        if (!result.continuity && !pack.childSafe) continuity.personal = { status: 'ready', authority: 'agentx.core', notes: recall.memories };
         if (backend === 'opencode') knowledge.status = 'not-transmitted';
         toolEvidence = result.tools;
-        const receiptSound = turnReceipts.receiptSound({ pack, clipPlayer, preselected, evidence: toolEvidence, sounds, soundTurnId });
+        const receiptSound = soundEnabled && result.soundId ? sounds.get(result.soundId) : turnReceipts.receiptSound({ pack, clipPlayer, preselected, evidence: toolEvidence, sounds, soundTurnId });
         if (receiptSound !== undefined) sound = receiptSound;
         entry.plantDisplay ||= await turnReceipts.receiptPlant({ pack, backend, evidence: toolEvidence, plants: runtimeServices.household?.plants, language: preferredSpeechLanguage });
         // A native agent owns its knowledge tools: its receipts say whether one ran.
@@ -540,7 +545,7 @@ function createPersonaTurnHandler({
         const finishSpeech = () => { entry.companion?.finish(); event('say_end'); };
         if (channels) {
           const familyVoice = pack.id === VOIX_FAMILY_PACK_ID && req.body?.channel === 'voice';
-          ({ display } = channels.end({ fallbackPage: !member && target?.page, completed: true, deferSpeech: familyVoice }));
+          ({ display } = channels.end({ fallbackPage: !member && (target?.force || !toolEvidence?.receipts?.length) && target?.page, completed: true, deferSpeech: familyVoice }));
           if (familyVoice && conversationImages && toolEvidence?.conversationRelay?.reason !== 'occupation_changed') {
             drawingNotice = display.filter(block => block.kind === 'image' && block.source === 'draw');
           }
@@ -549,14 +554,14 @@ function createPersonaTurnHandler({
           await Promise.all(visualsWork);
         }
         if (channels && !abort.signal.aborted && toolEvidence?.conversationRelay?.reason !== 'occupation_changed') await conversationImages?.complete({ session, pack, backend, display,
-          evidence: toolEvidence, turnId: clientTurnId || entry.imageTurnId, signal: abort.signal, member: Boolean(member),
+          evidence: toolEvidence, turnId: clientTurnId || entry.imageTurnId, signal: abort.signal, member: Boolean(member), references: imageReferences,
           onShow: block => event('show', { block }) });
         if (drawingNotice.length && !abort.signal.aborted) {
           const finalNotice = familyPictureIntent.admissionNotice(drawingNotice, replyLanguage);
           channels.end({ completed: true, finalNotice });
           finishSpeech();
         }
-        const qualified = picture && await familyPictureIntent.completeQualified({ result, session, pack, backend, language: replyLanguage, images: conversationImages, turnId: clientTurnId, signal: abort.signal });
+        const qualified = picture && await familyPictureIntent.completeQualified({ result, layout: entry.logoDrawing?.plan.layout, session, pack, backend, language: replyLanguage, images: conversationImages, turnId: clientTurnId, signal: abort.signal });
         if (qualified) { display = qualified.display; knowledge.status = 'not-required-explicit-drawing'; }
         const parsed = sceneEnabled ? llmx.sceneReply(result.text, req.llmx.sceneContext) : { text: qualified ? qualified.reply : channels ? channels.end().say : result.text, sceneProposal: null };
         replyText = plainReply(parsed.text);
@@ -567,21 +572,21 @@ function createPersonaTurnHandler({
           entry.generated = replyText;
           throw Object.assign(new Error('The agent did not produce the brief Hello opening. Its attempt was retained; no automatic retry was started.'), { code: 'LLMX_OPENING_INVALID' });
         }
-        if (streaming) event('tools', { evidence: toolEvidence });
+        youtube?.complete(result, display); if (streaming) event('tools', { evidence: toolEvidence });
       }
       if (abort.signal.aborted) return;
-      for (const block of [entry.tidyDisplay, entry.plantDisplay].filter(Boolean)) { display.push(block); event('show', { block }); }
+      for (const block of [entry.localDisplay, entry.tidyDisplay, entry.plantDisplay].filter(Boolean)) { display.push(block); event('show', { block }); }
       if (holdState?.active) {
         try { holdState = await openHold.touch({ warm: false }); } catch { /* keep the pre-turn status */ }
       }
-      const selectedView = toolEvidence?.status === 'observed' ? navigation?.selected : null;
+      const handoff = displayTool.handoff(navigation, toolEvidence, display, picture);
       if (!picture && !childBoundary && !safety.deterministicEscalation) {
         const policy = entry.familyPage || (pack.id === VOIX_FAMILY_PACK_ID && !isLlmX ? familyPages.issToolDisplay(userText, pagesFor(pack), toolEvidence) : null);
         ({ display, evidence: toolEvidence } = await displayTool.present({ navigation, policy, evidence: toolEvidence, display, visuals, event, family: pack.childSafe, language: preferredSpeechLanguage }));
       }
       if (!replyText) replyText = sound?.label[preferredSpeechLanguage] || (preferredSpeechLanguage === 'en' ? 'I couldn’t prepare an answer.' : 'Je n’ai pas réussi à préparer une réponse utile.');
       const traceId = entry.workId || entry.relayIntake ? clientTurnId : entry.traceId || crypto.randomUUID(), relayStopped = toolEvidence?.conversationRelay?.reason === 'occupation_changed';
-      const speechLanguage = spokenReplyLanguage(replyText, userText, preferredSpeechLanguage);
+      const speechLanguage = entry.statusLanguage || spokenReplyLanguage(replyText, userText, preferredSpeechLanguage);
       const audit = await require('./persona-turn-publication').publishTurn({ conversations, entry, backend, traceId, speechLanguage, relayStopped, isLlmX,
         isOpening, sceneProposal, display, mathTurn, clientTurnId, session, pack, channel: req.body?.channel, userText, replyText, safety,
         childBoundary, sound, metadata, routeTier, fallbackUsed, fallbackReason, knowledge, continuity, toolEvidence,
@@ -591,7 +596,7 @@ function createPersonaTurnHandler({
         if (routeTier === 'deterministic') await conversationWorks.handled(entry.workId);
         await conversationWorks.guardianSettled(entry.workId, 'completed', metadata.guardianDisposition);
       }
-      if (!picture && !relayStopped && !entry.ephemeral && !entry.workId && !isLlmX && !localReply && !entry.openCode && session.backend !== 'hermes' && (!preferencesFor || (await preferencesFor(pack.childSafe).read()).values.backgroundReview)) brain.schedule({ session, pack, traceId });
+      if (!picture && knowledge.status !== 'not-required-picture-lookup' && !relayStopped && !entry.ephemeral && !entry.workId && !isLlmX && !localReply && !entry.openCode && (familyHermes || session.backend !== 'hermes') && (!preferencesFor || (await preferencesFor(pack.childSafe).read()).values.backgroundReview)) brain.schedule({ session, pack, traceId });
       entry.replyText = replyText;
       // The conversation's agent hears about a member's answer once, on its next turn.
       if (member) await conversations.updateSession({ sessionId: session.sessionId },
@@ -632,29 +637,8 @@ function createPersonaTurnHandler({
         sound: sound ? { ...sound, play: 'after-reply' } : null,
         safety,
         model: { model: metadata.model || '', hostKey: metadata.hostKey || '' },
-        routing: {
-          backend: session.backend || '', provider: metadata.provider || '',
-          source: metadata.routingSource || '',
-          tier: routeTier,
-          fallbackUsed,
-          fallbackReason,
-          hold: holdState
-            ? {
-                supported: holdState.supported,
-                active: holdState.active,
-                phase: holdState.phase,
-                expiresAt: holdState.hold?.expiresAt || null
-              }
-            : null
-        },
-        knowledge: {
-          status: knowledge.status,
-          enabled: knowledge.enabled,
-          used: knowledge.used,
-          sourceCount: knowledge.sourceCount,
-          corpusFingerprint: knowledge.corpusFingerprint
-        },
-        continuity, tools: toolEvidence, ...(selectedView?.id === displayTool.HANDOFF && !abort.signal.aborted && { handoff: displayTool.HANDOFF }),
+        ...require('./persona-turn-publication').routingDetails({ session, metadata, routeTier, fallbackUsed, fallbackReason, holdState, knowledge }),
+        continuity, tools: toolEvidence, ...(handoff && { handoff }),
         ...observedTurnPhases(serverPhases, { metadata, toolEvidence, session, channel: req.body?.channel }),
         timings: { totalMs: Date.now() - startedAt },
         audit: { id: String(audit._id), traceId, createdAt: audit.createdAt }

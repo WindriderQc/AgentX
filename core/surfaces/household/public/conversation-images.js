@@ -17,6 +17,9 @@
     creation: 'Local creation',
     missing: 'This image is no longer available.',
     download: 'Download the image',
+    decorate: 'Add a sticker',
+    collage: 'Open with logos',
+    original: 'Download original',
     gone: 'This request is no longer available in the conversation.',
     retry: 'Connection interrupted. Checking the drawing…',
   };
@@ -41,6 +44,9 @@
     creation: 'Création locale',
     missing: 'Cette image est indisponible.',
     download: 'Télécharger l’image',
+    decorate: 'Ajouter un autocollant',
+    collage: 'Ouvrir avec les logos',
+    original: 'Télécharger l’original',
     gone: 'Cette demande est introuvable dans la conversation.',
     retry: 'Connexion interrompue. Vérification du dessin…',
   };
@@ -100,12 +106,28 @@
     holder._presentationState = () => presentationState;
     const operation = block.operation;
     let timer, displayTimer, controller, disposed = false;
-    let drawing;
-    holder._dispose = () => { disposed = true; clearTimeout(timer); clearTimeout(displayTimer); controller?.abort(); drawing?.hide(); };
+    let drawing, phase, observer;
+    function updatePhase(next) {
+      if (phase === next) return;
+      phase = next;
+      observer?.(phase);
+    }
+    holder._dispose = () => { disposed = true; updatePhase(null); clearTimeout(timer); clearTimeout(displayTimer); controller?.abort(); drawing?.hide(); releaseDrawing(); };
     if (!valid(operation, space)) { status.textContent = block.body || labels.unavailable; return holder; }
     const statusUrl = operation.statusUrl, id = operation.id;
     // The workshop is the adult Atelier: a family drawing stays in its conversation.
     const family = space === 'family';
+    if (family && block.presentation !== 'illustration') {
+      holder._followDrawing = (base, onChange) => {
+        if (statusUrl !== base + '/images/' + id || phase === null) return;
+        // The reply can arrive before the first poll. Wait for that read
+        // instead of showing work from the initial or restored snapshot.
+        if (!phase && (!fetcher || !ACTIVE.has(operation.state))) return;
+        observer = onChange;
+        if (phase) onChange(phase);
+        return () => { if (observer === onChange) observer = null; };
+      };
+    }
     if (!family) {
       const links = node('div'); links.className = 'display-block-actions';
       const atelier = node('a', labels.workshop); atelier.href = `/images?operation=${id}`; atelier.target = '_blank'; atelier.rel = 'noopener noreferrer';
@@ -118,8 +140,14 @@
       return known ? labels.states[state] : labels.states.unknown;
     }
     let figure, artifactKey;
+    function releaseDrawing() {
+      if (!holder.dataset?.familyDrawing) return;
+      delete holder.dataset.familyDrawing;
+      root.FamilyComposer?.closeForDrawing?.(statusUrl + '/image');
+    }
     function clearFigure() {
       clearTimeout(displayTimer);
+      releaseDrawing();
       figure?.remove();
       figure = null; artifactKey = null;
     }
@@ -133,6 +161,20 @@
         const download = node('a', labels.download); download.href = url; download.download = 'image-' + id + '.png';
         drawing?.hide();
         img.hidden = false; current.hidden = false; current.append(download);
+        if (family && block.presentation !== 'illustration' && root.FamilyComposer) {
+          holder.dataset.familyDrawing = 'ready';
+          const placement = typeof block.openLogos === 'function' ? block.openLogos : null;
+          const decorate = node('button', placement ? labels.collage : labels.decorate);
+          if (placement) download.textContent = labels.original;
+          decorate.type = 'button'; decorate.className = 'family-compose-open';
+          decorate.addEventListener('click', () => {
+            if (disposed || figure !== current) return;
+            if (placement) placement(url, false);
+            else root.FamilyComposer.open({ language, imageUrl: url, use: 'sticker' });
+          });
+          current.append(decorate);
+          if (placement && holder.isConnected) placement(url, true);
+        }
         presentationState = 'visible';
         status.textContent = labels.states.completed;
       }, { once: true });
@@ -189,9 +231,13 @@
         const data = await response.json();
         if (!response.ok || !data.ok) throw Object.assign(new Error('Read unavailable'), { terminal: response.status === 404 });
         if (data.operation?.id !== id || data.operation.statusUrl !== statusUrl || !valid(data.operation, space)) throw Object.assign(new Error('Invalid receipt'), { terminal: true });
-        if (!disposed && show(data.operation)) timer = setTimeout(poll, delay);
+        if (disposed) return;
+        const active = show(data.operation);
+        updatePhase(active ? data.operation.state : null);
+        if (active) timer = setTimeout(poll, delay);
       } catch (error) {
         if (disposed) return;
+        updatePhase(null);
         if (error.terminal) {
           clearFigure(); drawing?.hide(); presentationState = 'unavailable'; status.textContent = labels.gone;
         } else {

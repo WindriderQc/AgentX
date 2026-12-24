@@ -164,3 +164,31 @@ test('the judge roster keeps qualifications for different settings separate', ()
     expect(html).toContain('failed qualification · contract bbbbbbbb');
     expect(html).toContain('only for the recorded artifact, runtime and settings');
 });
+
+test('the bench keeps all candidates accessible and prioritizes active, pinned and evaluated contracts', () => {
+    const { loadBrowserModule } = require('../helpers/browserModule');
+    const { hostColumn, readinessBanner } = loadBrowserModule(
+        'courthouse-v2/the-bench.js', 'hostColumn, readinessBanner', { escHtml: String });
+    const host = {
+        hostUrl: 'http://judge:11434', hostName: 'Judge', selectedJudgeModel: 'model-9',
+        judges: Array.from({ length: 10 }, (_, i) => ({ modelName: 'model-' + i, evalCount: 10 - i }))
+    };
+    Object.assign(host.judges[7], { pinned: true, pinnedContext: 8192 });
+    const html = hostColumn(host, {}, 0, { available: true, scorerVersion: 'current', map: {
+        'http://judge:11434@@model-8': [{ current: { status: 'unqualified' } }]
+    } });
+    const [primary, others] = html.split('<details');
+    expect(primary).toContain('model-9</span>');
+    expect(primary).toContain('ACTIVE</span>');
+    expect(primary).toContain('model-7</span>');
+    expect(primary).toContain('Pinned · ' + (8192).toLocaleString() + ' tokens');
+    expect(primary).toContain('failed qualification');
+    expect(primary).toContain('no qualification record');
+    expect(others).toContain('<summary>Other candidates (7)</summary>');
+    expect(others).toContain('data-judge="model-6">set active</button>');
+    expect(html.match(/class="tb-cand-name"/g)).toHaveLength(10);
+    expect(host.judges[0].modelName).toBe('model-0');
+    expect(readinessBanner({ ready: true })).toContain('different model family');
+    expect(hostColumn({ ...host, pinStatusAvailable: false, judges: [host.judges[0]] }, {}, 0))
+        .toContain('Pin status unavailable');
+});

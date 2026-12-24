@@ -10,12 +10,13 @@ const fail = (message, code = 'CODING_AUTONOMY_CONFLICT', statusCode = 409) =>
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const basis = task => digest([task.title, task.spec, task.service, task.automation?.fingerprint]);
 function limits(raw = {}) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).some(k => !(k in DEFAULT_LIMITS)))
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).some(k => k !== 'reviewResumes' && !Object.hasOwn(DEFAULT_LIMITS, k)))
     throw fail('Unsupported coding budget', 'CODING_AUTONOMY_INVALID', 400);
   const value = { ...DEFAULT_LIMITS, ...raw };
   for (const [key, item] of Object.entries(value)) {
-    const minimum = key === 'maxResumes' ? 0 : key === 'workSeconds' ? 10 : 1;
-    if (!Number.isSafeInteger(item) || item < minimum || item > DEFAULT_LIMITS[key])
+    const minimum = ['maxResumes', 'reviewResumes'].includes(key) ? 0 : key === 'workSeconds' ? 10 : 1;
+    const maximum = key === 'reviewResumes' ? 2 : DEFAULT_LIMITS[key];
+    if (!Number.isSafeInteger(item) || item < minimum || item > maximum)
       throw fail(`Invalid ${key}`, 'CODING_AUTONOMY_INVALID', 400);
   }
   return value;
@@ -57,14 +58,41 @@ function totalLimits(state) {
   const value = { ...state.limits };
   for (const grant of state.budgetGrants || []) for (const [key, amount] of Object.entries(grant.budget))
     value[key] += amount;
+  // A continuation replaces the total ceiling, retaining any unspent reserve.
   if (state.resumeCeiling !== undefined) value.maxResumes = state.resumeCeiling;
+  else if (value.reviewResumes) value.maxResumes += value.reviewResumes;
   return value;
 }
 function remaining(task) {
   const state = task.codingAutonomy;
   const consumed = spent(state);
+  // Debit on durable selection, never on receipt submission or launch replay.
+  consumed.reviewResumes = (state.runs || []).filter(run => run.reservedReviewRequestId).length;
   return Object.fromEntries(Object.entries(totalLimits(state)).map(([key, value]) => [key,
     key === 'maxResumes' ? Math.max(0, value - Math.max(0, state.runs.length - 1)) : Math.max(0, value - (consumed[key] || 0))]));
+}
+function reviewBudget(task, rem = remaining(task)) {
+  const reserved = task.codingAutonomy.limits.reviewResumes || 0;
+  const remainingReview = rem.reviewResumes || 0;
+  return { reserved, remaining: remainingReview, regularRemaining: Math.max(0, rem.maxResumes - remainingReview) };
+}
+function correctionBudget(task) {
+  const state = task.codingAutonomy;
+  const rem = remaining(task);
+  if (!rem.maxResumes || task.automationAttemptCount >= task.automation.budgets.maxAttempts) return { reason: 'resume_limit' };
+  const { remaining: review, regularRemaining } = reviewBudget(task, rem);
+  if (state.correction?.kind === 'codex_review') {
+    const parent = state.runs.at(-1);
+    const verdict = state.codexReviews?.at(-1);
+    if (state.correction.by !== 'codex' || !state.pr || state.correction.head !== state.pr.head
+      || !parent?.finishedAt || parent.harness !== 'hermes' || !parent.executorId || parent.result !== 'review'
+      || parent.head !== state.pr.head || verdict?.verdict !== 'request_changes' || !verdict.requestId
+      || verdict.codingRequestId !== parent.requestId || verdict.head !== state.pr.head
+      || verdict.pullRequest !== state.pr.number || state.runs.some(run => run.reservedReviewRequestId === verdict.requestId))
+      return { reason: 'codex_review_changed' };
+    if (review) return { reservedReviewRequestId: verdict.requestId };
+  }
+  return regularRemaining ? {} : { reason: 'resume_limit' };
 }
 function exhausted(task) {
   const rem = remaining(task);
@@ -87,4 +115,4 @@ function verdict(observation, expected) {
   if (current.some(c => ['failure', 'cancelled', 'timeout'].includes(c.state))) return 'failure';
   return current.every(c => c.state === 'success') ? 'success' : 'pending';
 }
-module.exports = { DEFAULT_LIMITS, CHECKS, fail, digest, basis, limits, totalLimits, assertTask, nativeModelMs, usage, spent, remaining, exhausted, compare, verdict };
+module.exports = { DEFAULT_LIMITS, CHECKS, fail, digest, basis, limits, totalLimits, assertTask, nativeModelMs, usage, spent, remaining, reviewBudget, correctionBudget, exhausted, compare, verdict };
