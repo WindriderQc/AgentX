@@ -206,6 +206,11 @@ function register(api) {
     app.use(cockpit.mountPath, cockpit.registerWorkCockpit({
       express, scope: workScope,
       readPipeline: require('../../surfaces/work-cockpit/pipeline').readPipeline,
+      readDock: dockScope => require('../../surfaces/work-cockpit/dock').readDock(dockScope, {
+        heavyList: () => require('../../src/services/heavyWorkQueueService').list(),
+        overview: require('../../src/services/nestorWorkQueue').overview,
+        executors: () => require('../../src/services/pipelineCodingAutonomyService').readExecutorRegistry({})
+      }),
       readTeam: async () => withTeam(await evidence.getAgentOpsProjection(), personaProvider, logger)
     }));
   }

@@ -79,4 +79,4 @@ async function operate(body, actor = 'nestor') {
     summary: state.summary, offset, limit,
     jobs: state.jobs.slice(offset, offset + limit).map(job => view(job, { now: Date.parse(state.observedAt) })), observedAt: state.observedAt };
 }
-module.exports = { operate, view };
+module.exports = { operate, view, overview };
