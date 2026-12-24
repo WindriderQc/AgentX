@@ -189,7 +189,12 @@ applies orientation to JPEG, PNG or WebP pixels, and encodes a fresh PNG with a
 maximum edge of 1280 pixels. Unsupported or unreadable previews are unavailable.
 The slideshow keeps its own preview transport and activation.
 
-For direct spoken photo requests on Family, an instance can also set
+An instance can select a separate [conversation photo scope](FAMILY_CURATED_PHOTO_LOOKUP.md)
+instead of the frame. The optional owner-library scope makes unshared, archived
+and hidden owner photos available on pinned Family devices. Consult its scope
+and exclusions before enabling it.
+
+With the frame scope, for direct spoken photo requests on Family, an instance can also set
 `"conversationLookupMode": "frame-only"`. With the lookup flag above,
 ordinary photo requests search the frame directly. An explicit Web photo
 request receives a local scope explanation. Neither case starts a drawing
@@ -242,7 +247,7 @@ proposals do not establish frame eligibility.
 | `GET /api/photos/frame/status` | Enabled state and intervals. No directory or Immich credentials. |
 | `GET /api/photos/frame/next?exclude=<previous-id>` | One random `{id, src}`, or `null` when none matches. |
 | `GET /api/photos/frame/:id/image` | Preview image after checking current membership again. |
-| `GET /api/photos/frame/lookup/:receipt/image` | Short-lived conversation preview bound to browser and session. |
+| `GET /api/photos/frame/lookup/:receipt/image` | Short-lived, single-use conversation preview bound to its original selection, Family session and browser or device. |
 
 Selection sends one bounded `POST /search/random` to Immich, constrained to
 the configured directory and its descendants, timeline images, available
@@ -310,8 +315,8 @@ when it is off, the on-screen button and touch/click/Escape remain available.
 This feature changes no listening preference and enables no
 new wake word or permanent capture. Family mounts the same component; its Flow
 button opens the existing family voice workshop, without owner workflow data.
-Pinned family devices can GET only frame status, next image and the configured
-image and conversation preview routes. Library search, metadata and other photo routes remain blocked.
+Pinned family devices can GET only frame status, next image, the configured
+image proxy and their own authorized conversation preview. Library search, metadata and other photo routes remain blocked.
 Browser/OS kiosk startup, screen power, audio permission and real-device voice
 acceptance are separate instance steps.
 

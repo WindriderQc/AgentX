@@ -4,7 +4,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createImmichClient, photoError } = require('./immichClient');
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const { UUID, fold } = require('./photoFilters');
+const { conversationGrant, conversationSelection, lookupOwnerPhoto, verifyOwnerPhoto } = require('./conversationPhotoLibrary');
+const pending = fold(require('./photoService').REVIEW_PENDING_TAG);
+const missing = () => photoError(404, 'PHOTOS_NOT_FOUND', 'No such approved photo');
 const fail = () => photoError(503, 'PHOTO_FRAME_NOT_CONFIGURED', 'Photo frame is not configured');
 
 function loadFrameConfig(env = process.env) {
@@ -30,7 +33,9 @@ function loadFrameConfig(env = process.env) {
   if (raw.albumId !== undefined && !UUID.test(raw.albumId)) throw fail();
   if (raw.source !== undefined && !['directory-and-album', 'album'].includes(raw.source)) throw fail();
   if (raw.source === 'album' && !raw.albumId) throw fail();
-  return { prefix, ...(raw.conversationLookupEnabled === true && { conversationLookupEnabled: true }),
+  const grant = raw.conversationLookupEnabled === undefined && conversationGrant(raw.conversationLookup);
+  return { prefix, ...(raw.conversationLookupEnabled === true && raw.conversationLookup === undefined && { conversationLookupEnabled: true }),
+    ...(grant && { conversationLookup: grant }),
     ...(raw.conversationLookupScreens === true && { conversationLookupScreens: true }),
     ...(raw.conversationLookupMode === 'frame-only' && { conversationLookupMode: 'frame-only' }),
     ...(raw.albumId ? { albumId: raw.albumId } : {}),
@@ -38,15 +43,21 @@ function loadFrameConfig(env = process.env) {
     idleSeconds: seconds(raw.idleSeconds, 120, 30), intervalSeconds: seconds(raw.intervalSeconds, 30, 5) };
 }
 
-function createPhotoFrameService({ client = createImmichClient(), config = () => loadFrameConfig() } = {}) {
+function createPhotoFrameService({ client = createImmichClient(), config = () => loadFrameConfig(),
+  processingConfig = () => require('./photoProcessingConfig').loadProcessingConfig() } = {}) {
   function settings() {
     const value = config();
     if (!value || !client.settings().enabled) throw fail();
     return value;
   }
   function conversationSettings() {
-    const value = settings();
-    if (value.conversationLookupEnabled !== true) throw fail();
+    const value = conversationSelection(settings(), processingConfig, client.settings().url);
+    if (!value) throw fail();
+    return value;
+  }
+  function requireGrant(grantKey) {
+    const value = conversationSettings();
+    if (grantKey !== value.grantKey) throw missing();
     return value;
   }
   // Also verify upstream results: a prefix without its slash must not match a sibling.
@@ -54,22 +65,29 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
     return asset && typeof asset.id === 'string' && UUID.test(asset.id) && asset.type === 'IMAGE'
       && asset.visibility === 'timeline' && !asset.isTrashed && !asset.isOffline;
   }
-  async function allowed(asset, value) {
+  function eligibleInScope(asset, value) {
     if (!eligible(asset)) return false;
+    if (!value.privateLibraryId) return true;
+    return asset.isTrashed === false && asset.isOffline === false && typeof asset.libraryId === 'string'
+      && UUID.test(asset.libraryId) && asset.libraryId.toLowerCase() !== value.privateLibraryId;
+  }
+  async function allowed(asset, value) {
+    if (!eligibleInScope(asset, value)) return false;
+    if (value.privateLibraryId && (!Array.isArray(asset.tags)
+      || asset.tags.some(tag => typeof tag?.value !== 'string' || fold(tag.value) === pending))) return false;
     if (value.source !== 'album' && typeof asset.originalPath === 'string' && asset.originalPath.startsWith(value.prefix + '/')
       && path.posix.normalize(asset.originalPath) === asset.originalPath) return true;
     if (!value.albumId) return false;
     const result = await client.json('/search/metadata', { method: 'POST', body: { size: 1,
-      filter: { id: { eq: asset.id }, albumIds: { any: [value.albumId] },
-        type: { eq: 'IMAGE' }, visibility: { eq: 'timeline' }, isOffline: { eq: false }, trashedAt: { eq: null } } } });
+      filter: { ...frameFilter({ ...value, source: 'album' }), id: { eq: asset.id } } } });
     const items = result?.assets?.items;
-    return Array.isArray(items) && items.length === 1 && items[0].id === asset.id && eligible(items[0]);
+    return Array.isArray(items) && items.length === 1 && items[0].id === asset.id && eligibleInScope(items[0], value);
   }
   function frameFilter(value) {
     const scope = value.source === 'album' ? { albumIds: { any: [value.albumId] } }
       : value.albumId ? { or: [{ originalPath: { startsWith: value.prefix + '/' } }, { albumIds: { any: [value.albumId] } }] }
       : { originalPath: { startsWith: value.prefix + '/' } };
-    return { ...scope, type: { eq: 'IMAGE' },
+    return { ...scope, ...(value.privateLibraryId && { libraryId: { ne: value.privateLibraryId } }), type: { eq: 'IMAGE' },
       visibility: { eq: 'timeline' }, isOffline: { eq: false }, trashedAt: { eq: null } };
   }
   async function reference(id, value) {
@@ -125,6 +143,11 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
         throw photoError(400, 'PHOTOS_BAD_REQUEST', 'Invalid photo search');
       }
       signal?.throwIfAborted();
+      if (value.source === 'owner-library') {
+        const found = await lookupOwnerPhoto(client, value.ownerId, query, signal);
+        requireGrant(value.grantKey);
+        return found && { id: found.id, grantKey: value.grantKey };
+      }
       const filter = { ...scope(value), originalFileName: { like: query } };
       const result = await client.json('/search/metadata', { method: 'POST', body: { size: 1, filter } });
       let rows = result?.assets?.items;
@@ -143,27 +166,35 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
       if (!Array.isArray(rows) || rows.length > 1) {
         throw photoError(502, 'PHOTO_FRAME_INVALID_RESULT', 'Photo frame received an invalid result');
       }
-      if (!rows.length || !eligible(rows[0]) || rows[0].id.toLowerCase() === exclude?.toLowerCase()) return null;
+      if (!rows.length || !eligibleInScope(rows[0], value) || rows[0].id.toLowerCase() === exclude?.toLowerCase()) return null;
       signal?.throwIfAborted();
       const current = await client.json('/assets/' + rows[0].id);
       signal?.throwIfAborted();
       const active = conversationSettings();
-      if (current?.id !== rows[0].id || ((ranked || exclude) && active.conversationLookupMode !== 'frame-only')
+      if (current?.id !== rows[0].id || active.grantKey !== value.grantKey
+        || ((ranked || exclude) && active.conversationLookupMode !== 'frame-only')
         || (!ranked && (typeof current.originalFileName !== 'string'
           || !current.originalFileName.toLowerCase().includes(query.toLowerCase())))
         || !await allowed(current, active)) return null;
-      return { id: current.id, ...(ranked && { ranked: true }) };
+      requireGrant(value.grantKey);
+      return { id: current.id, grantKey: value.grantKey, ...(ranked && { ranked: true }) };
     },
     async image(id) {
       await reference(id, settings());
       return client.image('/assets/' + id + '/thumbnail?size=preview');
     },
-    async conversationImage(id) {
-      await reference(id, conversationSettings());
+    async conversationImage(id, grantKey) {
+      const value = requireGrant(grantKey);
+      if (typeof id !== 'string' || !UUID.test(id)) throw missing();
+      if (value.source === 'owner-library') await verifyOwnerPhoto(client, value.ownerId, id);
+      else await reference(id, value);
+      requireGrant(grantKey);
       const preview = await client.image('/assets/' + id + '/thumbnail?size=preview');
       const clean = await require('./conversationPreview').encode(preview);
-      // The image may have left the frame during download or conversion.
-      await reference(id, conversationSettings());
+      // The image may have left its source, or its grant changed, during download or conversion.
+      const after = requireGrant(grantKey);
+      if (after.source === 'owner-library') await verifyOwnerPhoto(client, after.ownerId, id);
+      else await reference(id, after);
       return clean;
     },
   };

@@ -80,7 +80,7 @@ function createPhotoRoutes({ service = createPhotoService(), frame = createPhoto
         || session.packId !== 'kidx_nestor' || session.scopeId !== 'family') {
         return noPhoto();
       }
-      const preview = await frame.conversationImage(receipt.assetId);
+      const preview = await frame.conversationImage(receipt.assetId, receipt.grantKey);
       if (!familyFrameReceipts.claim(principal, req.params.receipt)) {
         return noPhoto();
       }
