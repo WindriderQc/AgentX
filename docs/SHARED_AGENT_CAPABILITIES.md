@@ -63,12 +63,6 @@ owner’s automatic notes.
 
 Install the [Hermes owner memory plugin](../integrations/hermes/owner-memory-turn)
 in the trusted personal API profile with its `agentx-owner` MCP connection.
-Turns from the native API qualify by default. To give the same tools to that
-profile's private dashboard and terminal chat, set
-`plugins.entries.agentx-owner-memory-turn.owner_platforms: [tui]` in its
-configuration. Use it only where everyone who can open the dashboard is the owner.
-The local model route is still checked on each call, and no setting admits
-messaging, webhook or scheduled turns.
 These hooks govern the projection and those named reads. Previously saved
 conversations, tools outside these connections, workspace files and instructions
 can independently contain private information. Cloud qualification uses a separate synthetic

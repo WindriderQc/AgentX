@@ -91,17 +91,6 @@ def _private_gateway(config, server):
     return None
 
 
-def _owner_platforms(config):
-    # The API is always an owner surface here. A profile can add its interactive
-    # dashboard and terminal chat, which Hermes reports as "tui". Messaging,
-    # webhook and scheduled turns have other senders and can never be added.
-    plugins = config.get("plugins")
-    entries = plugins.get("entries") if isinstance(plugins, dict) else None
-    entry = entries.get("agentx-owner-memory-turn") if isinstance(entries, dict) else None
-    extra = entry.get("owner_platforms") if isinstance(entry, dict) else None
-    return {"api_server"} | ({"tui"} & set(p for p in extra if isinstance(p, str)) if isinstance(extra, list) else set())
-
-
 def register(ctx, read=None, config=None):
     load_config = None
     if config is None:
@@ -111,7 +100,6 @@ def register(ctx, read=None, config=None):
         config = load_config()
     server = config.get("mcp_servers", {}).get("agentx-owner", {})
     gateway = _private_gateway(config, server)
-    platforms = _owner_platforms(config)
     if read is None and gateway:
         read = _client(server)
 
@@ -121,15 +109,13 @@ def register(ctx, read=None, config=None):
     def prepare(session_id="", turn_id="", user_message=None, platform="", parent_session_id="", **_):
         with lock:
             turns.pop((session_id, turn_id), None)
-        if not gateway or not session_id or not turn_id or parent_session_id or getattr(platform, "value", platform) not in platforms:
+        if not gateway or not session_id or not turn_id or parent_session_id or getattr(platform, "value", platform) != "api_server":
             return
         if load_config:
             # Native API sessions can refresh their fallback chain without
             # restarting the plugin. Refuse if the profile has since changed.
             latest = load_config()
             if _private_gateway(latest, latest.get("mcp_servers", {}).get("agentx-owner", {})) != gateway:
-                return
-            if getattr(platform, "value", platform) not in _owner_platforms(latest):
                 return
         if isinstance(user_message, list):
             user_message = "\n".join(part["text"] for part in user_message if isinstance(part, dict) and isinstance(part.get("text"), str))
