@@ -37,6 +37,15 @@ test('instance pages override the generic product fallback', async () => {
   expect((await request(app()).get('/images/labo/').expect(200)).text).toBe('<h1>instance lab</h1>');
   expect((await request(app()).get('/images/labo/campaign').expect(200)).text).toBe('instance cockpit');
 });
+test('the bare Lab entry normalizes the slash for both public and instance index pages', async () => {
+  const server = app();
+  await request(server).get('/images/labo?pair=a%2Fb').expect(308).expect('Location', '/images/labo/?pair=a%2Fb');
+  await request(server).head('/images/labo').expect(308).expect('Location', '/images/labo/');
+  expect((await request(server).get('/images/labo').redirects(1).expect(200)).text).toBe('<h1>lab</h1>');
+  write('index.html', 'custom lab');
+  expect((await request(server).get('/images/labo').redirects(1).expect(200)).text).toBe('custom lab');
+  await request(server).post('/images/labo').expect(404);
+});
 test('the lab is read-only and cannot reach outside its folder', async () => {
   await request(app()).get('/images/labo/.secret').expect(404);
   await request(app()).get('/images/labo/%2e%2e/%2e%2e/etc/passwd').expect(404);
@@ -71,6 +80,8 @@ test('a lot deposited on the shared drive becomes a comparison without any edit'
     { trial: 'P2', case: 'M01', arm: 'oom', pass: 1, recipe: 'Never rendered', state: 'failed' }] };
   write('lots/2026-10-08-trial/lot.json', JSON.stringify(record)); write('lots/2026-10-08-trial/a.png', 'png'); write('lots/2026-10-08-trial/.hidden', 'no');
   write('lots/not-a-lot/readme.txt', 'x'); write('lots/broken/lot.json', '{');
+  write('lots/null/lot.json', 'null');
+  write('lots/invalid/lot.json', JSON.stringify({ schema: record.schema, images: [null, { file: 'absent.png', dimensions: {} }] }));
   const { body } = await request(app()).get('/images/labo/api/lab').expect(200);
   expect(body.groups).toHaveLength(2); expect(body.revision).toMatch(/-1$/);
   const group = body.groups[1];

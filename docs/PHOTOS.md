@@ -165,6 +165,14 @@ is limited to 4 KiB; inactivity is 30–3600 seconds and rotation 5–3600 secon
 The defaults are two minutes and thirty seconds, with no transition effect.
 
 An optional `albumId` extends the source with explicitly selected album images.
+Moving the pointer or pressing Tab reveals the frame controls. The microphone
+hint distinguishes paused, listening, hearing and transcribing. It can also
+show that the last capture had no detected wake, no recognized words or a
+transcription error. This is a local decision, not a count of missed calls.
+The hint retains no audio or transcript. A new capture, a pause or leaving
+the slideshow clears the previous decision. Ambient speech alone keeps the
+controls hidden.
+
 For a curated album to be the complete slideshow, set `source: "album"` with
 that album ID. The configured directory then grants no selection or image access;
 every image delivery rechecks current album membership. Missing album identity
@@ -186,12 +194,60 @@ instead of the frame. The optional owner-library scope makes unshared, archived
 and hidden owner photos available on pinned Family devices. Consult its scope
 and exclusions before enabling it.
 
+With the frame scope, for direct spoken photo requests on Family, an instance can also set
+`"conversationLookupMode": "frame-only"`. With the lookup flag above,
+ordinary photo requests search the frame directly. An explicit Web photo
+request receives a local scope explanation. Neither case starts a drawing
+or sends the subject to a public provider. If a retrieval request mentions
+a photo but its subject cannot be safely parsed, Family asks for clarification
+locally. Without this mode, an ambiguous photo request asks which source to use.
+
+An explicit public photograph request such as “Affiche la photo publique de la
+Lune” selects an exact entry in `HOUSEHOLD_FAMILY_PUBLIC_PICTURES_JSON`
+when Family allows the `web` source. Core returns the reviewed image and credit
+directly, including in frame-only mode. A missing entry never triggers an
+Internet search or a frame lookup.
+
+With conversation history enabled, a recent frame result also supports
+short follow-ups on the same Family device or browser. Core can explain
+how it selected the photo. It cannot see the pixels or confirm the scene
+or location. These replies make no model, Web or photo request. An explicit
+request for another photo repeats the original frame search and excludes
+the immediately preceding image. The search words and selection method
+stay with the short-lived preview receipt. Core checks the binding, active
+session and frame settings again. The reference lasts at most two minutes
+and spans up to six adjacent photo turns. An unrelated turn ends it.
+
+With lookup enabled in frame-only mode, `"conversationLookupScreens": true` also enables
+Family photo search in ordinary browsers that can already open the frame.
+This option defaults to off. An enabled frame status or a successful next
+request establishes a signed, HttpOnly session cookie scoped to the API.
+The Family page requests status as it loads. A running slideshow renews
+the binding on its next request after a Core restart. Reopen Family if the
+browser has not contacted the frame since the restart.
+
+The cookie binds previews to that browser without changing its Family pin or
+personal page access. It is accepted only on the Family browser conversation
+route and for the corresponding preview. An unverified or temporarily
+unlocked pin cannot fall back to the cookie. Turning off the screen option
+also blocks pending previews for those browsers. Pinned devices retain their
+existing rules.
+
+In frame-only mode a clean filename miss can make one Immich similarity
+query, scoped to the same timeline images in the frame directory or album.
+Core checks the current result against frame membership before issuing a
+preview receipt and checks again before and after preparing the preview.
+Similarity ranks the closest candidate and cannot certify what the picture
+depicts. The reply describes the result accordingly. A disabled or
+unavailable source never falls back to a wider collection. Media analysis
+proposals do not establish frame eligibility.
+
 | Route | Answer |
 |---|---|
-| `GET /api/photos/frame/status` | Enabled state and intervals; no directory or credential. |
+| `GET /api/photos/frame/status` | Enabled state and intervals. No directory or Immich credentials. |
 | `GET /api/photos/frame/next?exclude=<previous-id>` | One random `{id, src}`, or `null` when none matches. |
 | `GET /api/photos/frame/:id/image` | Preview image after checking current membership again. |
-| `GET /api/photos/frame/lookup/:receipt/image` | Re-encoded conversation preview bound to its original selection, Family session and device. |
+| `GET /api/photos/frame/lookup/:receipt/image` | Short-lived, single-use conversation preview bound to its original selection, Family session and browser or device. |
 
 Selection sends one bounded `POST /search/random` to Immich, constrained to
 the configured directory and its descendants, timeline images, available

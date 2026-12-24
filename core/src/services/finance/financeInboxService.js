@@ -20,6 +20,7 @@ function config(env = process.env) {
   const pollMs = Number.parseInt(env.FINANCE_INBOX_POLL_MS, 10);
   return {
     enabled: path.isAbsolute(inbox) && path.isAbsolute(archive) && path.isAbsolute(review),
+    scheduleEnabled: !/^(false|off|no|0)$/i.test(String(env.FINANCE_INBOX_SCHEDULE_ENABLED ?? '').trim()),
     inbox, archive, review,
     pollMs: Number.isFinite(pollMs) && pollMs >= 60000 ? pollMs : DEFAULT_POLL_MS
   };
@@ -45,7 +46,7 @@ async function moveInto(dir, filePath) {
 function createFinanceInbox({ env = process.env, ingest = ingestDocument, logger = console,
   refreshAlerts = () => require('./financeAlerts').refresh() } = {}) {
   const settings = config(env);
-  const state = { pending: null, stopped: false, lastScanAt: null, lastResults: [], timer: null };
+  const state = { pending: null, lifecycle: 'idle', lastScanAt: null, lastResults: [], timer: null };
 
   async function processFile(filePath, ledger = 'perso') {
     const archiveRoot = ledger === 'corp' ? path.join(settings.archive, 'corp') : settings.archive;
@@ -104,7 +105,7 @@ function createFinanceInbox({ env = process.env, ingest = ingestDocument, logger
     if (!settings.enabled) {
       throw Object.assign(new Error('Finance inbox is not configured'), { code: 'FINANCE_INBOX_DISABLED', status: 409 });
     }
-    if (state.stopped) return { started: false, reason: 'stopped' };
+    if (state.lifecycle === 'stopped') return { started: false, reason: 'stopped' };
     if (state.pending) return { started: false, reason: 'scan_in_progress' };
     // Manual and scheduled scans own the entire admission, including opening
     // and releasing Finance's durable reader, even after the HTTP 202 reply.
@@ -119,9 +120,27 @@ function createFinanceInbox({ env = process.env, ingest = ingestDocument, logger
     }
   }
 
+  // An external clock replaces only the interval. Core still owns leadership,
+  // admission, draining and the decision that this particular scan completed.
+  async function scanForOperations(requestId) {
+    if (settings.scheduleEnabled || state.lifecycle !== 'active') return null;
+    const scan = await scanOnce();
+    if (!scan.started) return null;
+    const receipt = { requestId, started: true, completedAt: state.lastScanAt };
+    // scanFiles stops at the first deferral. Admission has been released,
+    // so a later occurrence can check again without replaying this request.
+    const deferred = scan.results.at(-1)?.outcome === 'deferred';
+    const settled = deferred ? scan.results.slice(0, -1) : scan.results;
+    if (!settled.every(({ outcome }) => ['reconciled', 'duplicate', 'needs_review'].includes(outcome))) {
+      throw new Error('Finance inbox scan incomplete');
+    }
+    return deferred ? { ...receipt, deferred: true } : receipt;
+  }
+
   function start() {
-    if (!settings.enabled || state.timer || (state.stopped && state.pending)) return false;
-    state.stopped = false;
+    if (!settings.enabled || state.lifecycle === 'active' || (state.lifecycle === 'stopped' && state.pending)) return false;
+    state.lifecycle = 'active';
+    if (!settings.scheduleEnabled) return true;
     const timer = setInterval(() => {
       // A queued callback from a cleared timer cannot start work, even if
       // this process has since regained the singleton lease.
@@ -134,7 +153,7 @@ function createFinanceInbox({ env = process.env, ingest = ingestDocument, logger
   }
 
   async function stop() {
-    state.stopped = true;
+    state.lifecycle = 'stopped';
     if (state.timer) clearInterval(state.timer);
     state.timer = null;
     await state.pending;
@@ -147,7 +166,7 @@ function createFinanceInbox({ env = process.env, ingest = ingestDocument, logger
     };
   }
 
-  return { scanOnce, start, stop, status, settings };
+  return { scanOnce, scanForOperations, start, stop, status, settings };
 }
 
 let shared = null;

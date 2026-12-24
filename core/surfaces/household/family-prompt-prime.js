@@ -22,6 +22,9 @@
 //
 // Off unless the instance sets HOUSEHOLD_FAMILY_PROMPT_PRIME=true.
 
+const { SELECTED_CONTEXT_HEADER } = require('./conversation-agent');
+const { previousTimerReceipt } = require('./family-timer-tool');
+
 const LIMITS = Object.freeze({ waitMs: 5000, releaseMs: 1000, deadlineMs: 20000, conversations: 8 });
 const running = new Map(); // sessionId -> { done: a promise that never rejects, controller, startedAt }
 // A request that ignores its cancellation is forgotten, so it cannot hold later replies.
@@ -33,6 +36,7 @@ function applies(request = {}, env = {}) {
   return String(env.HOUSEHOLD_FAMILY_PROMPT_PRIME || '').trim().toLowerCase() === 'true'
     && request.backend === 'agentx' && request.channel === 'voice'
     && session.packId === 'kidx_nestor' && session.scopeId === 'family'
+    && request.conversationFeatures?.historyContext !== false
     && !session.ephemeral && !session.llmx && !request.openTarget && !request.relayOccupation && !request.attachments?.length;
 }
 
@@ -56,23 +60,32 @@ async function settled({ waitMs = LIMITS.waitMs, releaseMs = LIMITS.releaseMs } 
  * what Core reported for it, `prefix` its messages before the final one and
  * `history` where the dialogue sits in them ({ start, count }).
  */
-function start({ sessionId, inference, consumerContract, base, metadata = {}, prefix, history, text, reply, deadlineMs = LIMITS.deadlineMs }) {
+function start({ sessionId, inference, consumerContract, base, metadata = {}, receipts, prefix, history, text, reply, deadlineMs = LIMITS.deadlineMs }) {
   const continuity = metadata.conversationContinuity?.state;
   // The relay-aware path named its target: the preparation names the same one.
   const target = continuity === 'primary' ? { model: metadata.model, hostUrl: metadata.hostUrl, numCtx: metadata.options?.num_ctx } : null;
-  if (!sessionId || running.has(sessionId) || running.size >= LIMITS.conversations || !base?.body || !Array.isArray(prefix)
+  if (!sessionId || running.has(sessionId) || running.size >= LIMITS.conversations || !Array.isArray(base?.body?.messages) || !Array.isArray(prefix)
       || (continuity && continuity !== 'primary') || (target && !(target.model && target.hostUrl && target.numCtx > 0))
       || !String(text || '').trim() || !String(reply || '').trim()) return false;
   const controller = new AbortController(), entry = { controller, startedAt: Date.now() };
   const timer = setTimeout(() => { controller.abort(new Error('The next-turn preparation timed out.')); forget(sessionId, entry); }, deadlineMs);
   timer.unref?.();
+  // Only the opening delimiter is stable. The next turn supplies its own
+  // clock, notes, approved sources, directives and actual user request.
+  const last = base.body.messages.at(-1);
+  const opening = target && last?.role === 'user' && typeof last.content === 'string' && last.content.startsWith(SELECTED_CONTEXT_HEADER)
+    ? SELECTED_CONTEXT_HEADER : '.';
   const body = { ...base.body,
     ...(target && { model: target.model, exclusiveHost: false, options: { ...base.body.options, num_ctx: target.numCtx } }),
-    messages: [...prefix, { role: 'user', content: text }, { role: 'assistant', content: reply }, { role: 'user', content: '.' }],
+    messages: [...prefix, { role: 'user', content: text }, { role: 'assistant', content: reply }, { role: 'user', content: opening }],
     stream: false, max_tokens: 1, callerDetail: `agentx-household/prompt-prime/${base.body.callerDetail?.split('/')[1] || 'family'}` };
   const options = { signal: controller.signal, consumerContract, retry: { enabled: false }, requireIdleHost: true,
+    ...(base.sourcePolicy && { sourcePolicy: base.sourcePolicy }),
     ...(target && { hostUrl: target.hostUrl, ...(metadata.topology && { topology: metadata.topology }) }),
-    ...(base.localToolOffer && { localToolOffer: { ...base.localToolOffer, granted: false } }),
+    // The exchange that just ended is the next turn's previous exchange.
+    // Recheck local weights before rendering any timer instructions or evidence.
+    ...(base.localToolOffer && { localToolOffer: { ...base.localToolOffer, granted: false,
+      previousExchange: previousTimerReceipt(receipts && { toolEvidence: { receipts } }) } }),
     ...(history && { dialogueHistory: { start: history.start, count: history.count + 2,
       ...(metadata.topology?.laneContext && { laneContext: metadata.topology.laneContext }) } }) };
   entry.done = Promise.resolve().then(() => inference.execute(body, options)).catch(() => null)

@@ -13,9 +13,15 @@ const VOIX_LONG_TIMEOUT_MS = () => Math.max(5000, Number(process.env.VOIX_LONG_T
 
 function registerVoixRoutes(app, {
   express, standardJsonParser, fail, envelope, cleanText, normalizeVoixTranscriptionMultipart,
-  voixUpstream = getVoiceUpstream(), interceptTranscript = null
+  voixUpstream = getVoiceUpstream(), interceptTranscript = null, logger
 }) {
   const voix = express.Router();
+  const quiet = require('./voice-quiet').createVoiceQuiet();
+  // The deploy gate reads this same signal immediately before taking a lease.
+  app.locals.isVoiceQuiet = quiet.isQuiet;
+  voix.use(['/transcribe', '/synthesize'], quiet.observe);
+  app.use('/api/voice-personas/family/sessions/:id/turns', quiet.observe);
+  voix.get('/quiet', quiet.status);
   voix.get('/health', async (_req, res) => {
     try { return envelope(res, await upstreamJson('/health')); }
     catch (error) { return fail(res, error.status || 503, error.message, error.code || 'VOIX_UNAVAILABLE'); }
@@ -39,7 +45,8 @@ function registerVoixRoutes(app, {
   const speechRecognition = require('../../src/services/voice/voix-transcription');
   speechRecognition.registerTranscriptionProxy(voix, {
     express, normalizeMultipart: normalizeVoixTranscriptionMultipart, upstream: voixUpstream,
-    fetchWithTimeout, timeoutMs: VOIX_LONG_TIMEOUT_MS, fail, interceptTranscript
+    fetchWithTimeout, timeoutMs: VOIX_LONG_TIMEOUT_MS, fail, interceptTranscript,
+    observeUpload: require('./recognition-counts').createRecognitionCounts({ logger })
   });
   speechRecognition.registerRecognitionWarmProxy(voix, { upstream: voixUpstream, fetchWithTimeout });
   voix.use(standardJsonParser);

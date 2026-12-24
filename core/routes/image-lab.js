@@ -64,12 +64,13 @@ function lotGroups(dir) {
   for (const folder of fs.readdirSync(dir).sort()) {
     let record;
     try { record = JSON.parse(fs.readFileSync(path.join(dir, folder, 'lot.json'), 'utf8')); } catch { continue; }
-    if (record.schema !== 'agentx-image-lot-record-v1' || !/^[a-zA-Z0-9._-]+$/.test(folder)) continue;
+    if (record?.schema !== 'agentx-image-lot-record-v1' || !Array.isArray(record.images) || !/^[a-zA-Z0-9._-]+$/.test(folder)) continue;
     const address = file => `/images/labo/lots/${folder}/${file}`;
-    const words = (record.humanReceptions || []).flatMap(r => r.userWords || []);
+    const words = Array.isArray(record.humanReceptions) ? record.humanReceptions.flatMap(r => r?.userWords || []) : [];
     const trials = new Map();
-    for (const image of record.images || []) {
-      if (!image.file || !image.dimensions) continue;
+    for (const image of record.images) {
+      if (typeof image?.file !== 'string' || !image.file || !Array.isArray(image.dimensions)
+          || image.dimensions.length !== 2 || !image.dimensions.every(n => Number.isSafeInteger(n) && n > 0)) continue;
       const key = `${image.trial}-${image.case}`, [width, height] = image.dimensions, m = image.measurements || {};
       if (!trials.has(key)) trials.set(key, { image, items: [] });
       trials.get(key).items.push({ id: `${folder}-${image.arm}-${image.pass}`, title: image.recipe, src: address(image.file), original: address(image.file),
@@ -91,6 +92,13 @@ function lotGroups(dir) {
 
 function createRouter({ code = CODE, data = dataRoot, lots = lotsRoot, sources = liveSources } = {}) {
   const router = express.Router();
+  // express.static declines a mounted directory without its slash. Canonicalize it
+  // before looking for either index so relative links in instance pages also work.
+  router.get('/', (req, res, next) => {
+    const [pathname] = req.originalUrl.split('?');
+    if (pathname !== req.baseUrl) return next();
+    return res.redirect(308, '/images/labo/' + req.originalUrl.slice(pathname.length));
+  });
   const intentResponse = handler => (req, res) => {
     res.set('Cache-Control', 'private, no-store').set('X-Content-Type-Options', 'nosniff');
     try { handler(req, res); }

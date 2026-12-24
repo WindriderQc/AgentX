@@ -78,7 +78,7 @@ function createConversationImages({ conversations, service = images, visuals = n
     if (spaceFor(session) !== 'family') return '';
     return require('./drawing-status').statusReply({ text, language, session, conversations, service, scope: scopeFor(session) });
   }
-  async function complete({ session, pack, backend, display, evidence, turnId, signal, onShow, member = false, qualified = false, references }) {
+  async function complete({ session, pack, backend, display, evidence, turnId, signal, onShow, member = false, qualified = false, references, layout }) {
     const space = !member && spaceFor(session), native = space === 'private' && backend === 'openclaw';
     // Scene blocks are never shown, stored or replayed as cards.
     const scenes = [];
@@ -105,10 +105,13 @@ function createConversationImages({ conversations, service = images, visuals = n
         const edit = block.from ? await editReference(block.from, session, space, quick, references) : null;
         delete block.from;
         signal.throwIfAborted();
+        const scene = qualified && space === 'family' && !edit && layout
+          ? require('./family-logo-turn').composeBrief(description, layout) : description;
         const prompt = (space === 'family' ? 'Age-appropriate illustration for children.\n' : '')
-          + (edit ? 'Edit the reference image. Keep its subject, composition and style, except for this change:\n' : '') + description;
+          + (edit ? 'Edit the reference image. Keep its subject, composition and style, except for this change:\n' : '') + scene;
         const actionKey = 'household:' + createHash('sha256').update(JSON.stringify([scopeFor(session), turnId, 'image'])).digest('hex');
-        const request = { actionKey, prompt, profile: quick.id, width: quick.width, height: quick.height,
+        const preset = space === 'family' && !edit && config.familyCreationProfile || quick;
+        const request = { actionKey, prompt, profile: preset.id, width: preset.width, height: preset.height,
           ...(edit && { ...edit.size, references: [edit.reference] }) };
         const options = { conversation: scopeFor(session), signal };
         // A profile that only qualifies its square preset still edits, in that preset.

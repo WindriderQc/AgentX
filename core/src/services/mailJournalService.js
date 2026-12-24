@@ -10,6 +10,16 @@ const DEFAULT_RETENTION_DAYS = 365;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const error = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode, code: 'MAIL_JOURNAL_INVALID' });
+const COMMON = ['action', 'operation', 'threadId', 'messageId'];
+const RECORD = new Set([...COMMON, 'occurredAt', 'subject', 'counterpart', 'summary', 'tags', 'sourceRef',
+  'source', 'sensitivity', 'preserveExisting']);
+const SEARCH = new Set([...COMMON, 'entryId', 'query', 'since', 'until', 'limit', 'offset']);
+
+function checkFields(input, action, allowed) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw error('Expected a journal request');
+  if (['action', 'operation'].some(key => Object.hasOwn(input, key) && input[key] !== action)) throw error('Conflicting journal action');
+  if (Object.keys(input).some(key => !allowed.has(key))) throw error('Unexpected field for journal ' + action);
+}
 
 function retentionDays(env = process.env) {
   const raw = env.MAIL_JOURNAL_RETENTION_DAYS;
@@ -51,6 +61,7 @@ function project(row) {
 }
 
 async function record(input = {}, { now = new Date(), days = retentionDays() } = {}) {
+  checkFields(input, 'record', RECORD);
   if (input.preserveExisting !== undefined && typeof input.preserveExisting !== 'boolean') throw error('preserveExisting must be boolean');
   const preserve = input.preserveExisting === true;
   const threadId = identifier(input.threadId, 'threadId', { required: true });
@@ -79,40 +90,56 @@ async function record(input = {}, { now = new Date(), days = retentionDays() } =
   values.summary = (await sealText(values.summary, { seenIn: 'mail-journal' })).text;
   values.subject = (await sealText(values.subject, { seenIn: 'mail-journal' })).text;
   const key = `${threadId}\n${messageId}`;
-  const update = preserve ? { $setOnInsert: { key, ...values } } : { $set: values, $setOnInsert: { key } };
-  const write = upsert => MailJournalEntry.findOneAndUpdate({ key }, update,
-    { new: true, upsert, runValidators: true, includeResultMetadata: true });
+  // A conditional delivery may replace a logically expired digest even while
+  // Mongo's TTL monitor still holds its unique key. A live digest must win.
+  const filter = { key, scope: 'owner', ...(preserve ? { expiresAt: { $lte: now } } : {}) };
+  const write = upsert => MailJournalEntry.findOneAndUpdate(filter, { $set: values },
+    { returnDocument: 'after', upsert, runValidators: true, includeResultMetadata: true });
   let result;
   try {
     result = await write(true);
   } catch (failure) {
     if (failure.code !== 11000) throw failure;
-    // A concurrent first record won; retain the caller's insert/update policy.
+    if (preserve) {
+      const existing = await MailJournalEntry.findOne({ key, scope: 'owner', ...liveAt(now) }).lean();
+      if (!existing) throw failure; // Never acknowledge a delivery without a readable digest.
+      return { ok: true, authority: 'agentx.core', recorded: false, created: false,
+        reason: 'already journaled', entry: project(existing) };
+    }
     result = await write(false);
+    if (!result.value) throw failure;
   }
   const created = Boolean(result.lastErrorObject?.upserted);
-  return { ok: true, authority: 'agentx.core', recorded: !preserve || created, created,
-    ...(preserve && !created ? { reason: 'already journaled' } : {}), entry: project(result.value) };
+  return { ok: true, authority: 'agentx.core', recorded: true, created, entry: project(result.value) };
 }
 
+const liveAt = now => ({ $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] });
 const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-async function search(input = {}) {
-  const filter = {};
+async function search(input = {}, { now = new Date() } = {}) {
+  checkFields(input, 'search', SEARCH);
+  // TTL deletion is asynchronous. Apply the same owner and expiry rules as
+  // recall links to the records and the count, even when opening a known id.
+  const filter = { scope: 'owner', $and: [liveAt(now)] };
+  if (Object.hasOwn(input, 'entryId')) {
+    if (typeof input.entryId !== 'string' || !/^[a-f0-9]{24}$/i.test(input.entryId)) throw error('entryId must be 24 hexadecimal characters');
+    filter._id = input.entryId;
+  }
   const query = text(input.query, 'query', 500);
   if (query) {
     const pattern = { $regex: escapeRegex(query), $options: 'i' };
-    filter.$or = [{ summary: pattern }, { subject: pattern }, { counterpart: pattern }, { tags: query.toLowerCase() }];
+    filter.$and.push({ $or: [{ summary: pattern }, { subject: pattern }, { counterpart: pattern }, { tags: query.toLowerCase() }] });
   }
-  if (input.threadId !== undefined) filter.threadId = text(input.threadId, 'threadId', 200, { required: true });
+  if (input.threadId !== undefined) filter.threadId = identifier(input.threadId, 'threadId', { required: true });
   if (input.messageId !== undefined) filter.messageId = identifier(input.messageId, 'messageId', { required: true });
   if (input.since !== undefined || input.until !== undefined) {
     filter.occurredAt = {};
     if (input.since !== undefined) filter.occurredAt.$gte = dateOf(input.since, 'since');
     if (input.until !== undefined) filter.occurredAt.$lte = dateOf(input.until, 'until');
   }
-  const limit = Math.max(1, Math.min(50, Math.trunc(Number(input.limit)) || 10));
-  const offset = Number(input.offset ?? 0);
+  const { limit: requested = 10, offset = 0 } = input;
+  if (!Number.isSafeInteger(requested) || requested < 1) throw error('limit must be a positive safe integer');
+  const limit = Math.min(50, requested);
   if (!Number.isSafeInteger(offset) || offset < 0) throw error('offset must be a nonnegative safe integer');
   const [rows, total] = await Promise.all([
     MailJournalEntry.find(filter).sort({ occurredAt: -1, _id: -1 }).skip(offset).limit(limit).lean(),
@@ -124,7 +151,7 @@ async function search(input = {}) {
 }
 
 async function operate(input = {}) {
-  const action = input.action || input.operation;
+  const action = input?.action || input?.operation;
   if (action === 'record') return { ...await record(input), action };
   if (action === 'search') return { ...await search(input), action };
   throw error('Choose record or search');

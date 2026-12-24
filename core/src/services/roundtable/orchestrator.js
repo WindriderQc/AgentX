@@ -15,11 +15,11 @@ const Roundtable = require('../../../models/Roundtable');
 const {
   DEFAULT_PANEL,
   DEFAULT_SYNTHESIZER,
-  REBUTTAL_PREAMBLE,
   DEFAULT_TIMEOUT_MS,
   DEFAULT_TOTAL_TIMEOUT_MS,
   withCouncilAdvisoryGuard
 } = require('./defaults');
+const { buildRebuttalMessages, buildSynthesisRequest, panelEvidence, answered } = require('../../../../shared/councilProtocol');
 const { normalizePanel, normalizeSynthesizer, normalizeTurnOrder, spokenBefore } = require('./panelConfig');
 const {
   formatInterjectionContext,
@@ -56,10 +56,6 @@ function withInterjectionContext(messages, interjections) {
   return [...messages, { role: 'user', content: context }];
 }
 
-function buildSynthesisRequest(question, transcript) {
-  return `Original question: ${question}\n\n---\n\nPanel Discussion:\n\n${transcript}\n\n---\n\nAnswer the original question using the panel evidence. Preserve consensus, material dissent, evidence, and risks when the requested format permits. This verdict is advisory and must not claim that any action was approved or executed.\n\nOUTPUT CONTRACT: Every explicit format or length constraint in the original question is mandatory. If it requests an exact shape (for example, exactly two bullets), return exactly that shape and nothing else—no preamble, headings, appendix, or open-questions section.`;
-}
-
 async function recordAppliedInterjections(roundtableDoc, interjections, round, emitter) {
   if (!interjections.length) return [];
   await markInterjectionsApplied(roundtableDoc._id, interjections, round);
@@ -75,7 +71,7 @@ async function recordAppliedInterjections(roundtableDoc, interjections, round, e
 
 // ─── one round (all agents in order) ─────────────────────────────────────
 async function executeRound(roundtableDoc, roundNum, agents, buildMessages, timeoutMs, emitter, options = {}) {
-  const results = {};
+  const results = Object.create(null);
   const failedRoutes = new Map();
   const participantCaller = options.callParticipantImpl || callParticipant;
 
@@ -167,6 +163,7 @@ async function runRoundtable(roundtableId, emitter) {
     return;
   }
 
+  let totalTimer;
   try {
     doc.status = 'running';
     await doc.save();
@@ -176,7 +173,7 @@ async function runRoundtable(roundtableId, emitter) {
     const controller = new AbortController();
     runControllers.set(String(roundtableId), controller);
     const runOptions = { signal: controller.signal };
-    const totalTimer = setTimeout(async () => {
+    totalTimer = setTimeout(async () => {
       controller.abort();
       logger.error('Roundtable total timeout exceeded', { roundtableId });
       const totalDurationMs = Date.now() - startTime;
@@ -199,52 +196,40 @@ async function runRoundtable(roundtableId, emitter) {
       { role: 'user', content: doc.question + (doc.turnOrder === 'conversation' ? spokenBefore(agents, earlier) : '') }
     ], r1Interjections), DEFAULT_TIMEOUT_MS, emitter, runOptions);
     // Cancelled or timed out: the status already says so.
-    if (controller.signal.aborted) { clearTimeout(totalTimer); return; }
+    if (controller.signal.aborted) return;
     await recordAppliedInterjections(doc, r1Interjections, 1, emitter);
     if (emitter) emitter.emit('chunk', { type: 'round-done', round: 1 });
-    if (!Object.values(r1Results).some(result => String(result?.response || '').trim())) {
+    if (!Object.values(r1Results).some(answered)) {
       throw new Error('Council stopped: no panelist returned a response. Review host readiness and retry.');
     }
 
     // Rounds 2..N — rebuttals
     if (doc.rounds >= 2) {
       doc = await Roundtable.findById(roundtableId);
-      if (doc.status !== 'running') { clearTimeout(totalTimer); return; }
+      if (doc.status !== 'running') return;
 
       for (let roundNum = 2; roundNum <= doc.rounds; roundNum += 1) {
-        const previousTurns = doc.turns.filter((t) => t.round === roundNum - 1);
         const roundInterjections = await getPendingInterjections(roundtableId);
         if (emitter) emitter.emit('chunk', { type: 'round-start', round: roundNum, label: `Rebuttal Round ${roundNum}` });
 
-        await executeRound(doc, roundNum, agents, (agent) => {
-          const otherResponses = previousTurns
-            .filter((t) => t.agentId !== agent.agentId && t.response)
-            .map((t) => `**${t.role}:**\n${t.response}`)
-            .join('\n\n');
-          return withInterjectionContext([
-            { role: 'system', content: withCouncilAdvisoryGuard(agent.systemPrompt) },
-            { role: 'user', content: doc.question },
-            { role: 'assistant', content: r1Results[agent.agentId]?.response || '' },
-            { role: 'user', content: REBUTTAL_PREAMBLE + otherResponses + '\n\n---\nNow provide your rebuttal.' }
-          ], roundInterjections);
-        }, DEFAULT_TIMEOUT_MS, emitter, runOptions);
+        await executeRound(doc, roundNum, agents, (agent) => withInterjectionContext([
+          { role: 'system', content: withCouncilAdvisoryGuard(agent.systemPrompt) },
+          ...buildRebuttalMessages(doc.question, doc.turns, agent.agentId, roundNum)
+        ], roundInterjections), DEFAULT_TIMEOUT_MS, emitter, runOptions);
 
         await recordAppliedInterjections(doc, roundInterjections, roundNum, emitter);
         if (emitter) emitter.emit('chunk', { type: 'round-done', round: roundNum });
         doc = await Roundtable.findById(roundtableId);
-        if (doc.status !== 'running') { clearTimeout(totalTimer); return; }
+        if (doc.status !== 'running') return;
       }
     }
 
     // Synthesis
     doc = await Roundtable.findById(roundtableId);
-    if (doc.status !== 'running') { clearTimeout(totalTimer); return; }
+    if (doc.status !== 'running') return;
 
-    const allTurns = doc.turns;
     const synthesisInterjections = await getPendingInterjections(roundtableId);
-    const transcriptForSynthesis = allTurns
-      .map((t) => `[Round ${t.round}] ${t.role} (${t.model}):\n${t.response || t.error || 'No response'}`)
-      .join('\n\n---\n\n');
+    const transcriptForSynthesis = JSON.stringify(panelEvidence(doc.turns));
 
     const synthesizer = doc.synthesizerConfig.toObject ? doc.synthesizerConfig.toObject() : doc.synthesizerConfig;
     const synthMessages = withInterjectionContext([
@@ -293,7 +278,7 @@ async function runRoundtable(roundtableId, emitter) {
     );
 
     doc = await Roundtable.findById(roundtableId);
-    logger.info('Roundtable completed', { roundtableId, totalDurationMs, turns: allTurns.length });
+    logger.info('Roundtable completed', { roundtableId, totalDurationMs, turns: doc.turns.length });
     if (emitter) emitter.emit('chunk', {
       type: 'done', status: 'completed', totalDurationMs, decisionStatus
     });
@@ -306,6 +291,7 @@ async function runRoundtable(roundtableId, emitter) {
     ).catch(() => null);
     if (emitter && result?.modifiedCount > 0) emitter.emit('chunk', { type: 'done', status: 'failed', error: err.message });
   } finally {
+    clearTimeout(totalTimer);
     emitterRegistry.delete(roundtableId);
     runControllers.delete(String(roundtableId));
   }
@@ -395,8 +381,8 @@ async function getRoundtable(id) {
   return Roundtable.findById(id);
 }
 
-async function listRoundtables({ limit = 20, skip = 0 } = {}) {
-  await reconcileStaleRoundtables().catch(() => {});
+async function listRoundtables({ limit = 20, skip = 0, readOnly = false } = {}) {
+  if (!readOnly) await reconcileStaleRoundtables().catch(() => {});
   const [docs, total] = await Promise.all([
     Roundtable.find({}).sort({ createdAt: -1 }).skip(skip).limit(limit),
     Roundtable.countDocuments({})

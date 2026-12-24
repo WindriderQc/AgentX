@@ -1,0 +1,71 @@
+/* External Family pages share a fixed amount of space with the source notice.
+   A wrapped domain takes space from the frame, never from the notice or controls. */
+@media (min-width: 1200px) {
+  /* When a frame navigates to a fragment, keep the title and actions
+     above it in view without restricting manual scrolling. */
+  body[data-avatar-view=montre] [data-family-conversation] .conversation-stage:has([data-openui=reader] .display-page-holder[data-state=external] iframe) {
+    scroll-padding-block-start: 12rem;
+  }
+
+  /* Keep the title, image and source in the 72dvh visual board together.
+     The zoomed viewport owns any panning, independently of the board. */
+  body[data-avatar-view="menu"] [data-family-conversation] #conversationVisual [data-openui="gallery"] .image-viewport img {
+    max-height: max(160px, min(60dvh, 72dvh - 128px, 100dvh - 448px));
+  }
+  /* Leave the lower corner of the frame available for its own controls. */
+  body[data-avatar-view="menu"]:has([data-family-conversation] #conversationVisual:not([hidden]) [data-openui="reader"]) .superdad-badge[data-family-scene-badge] {
+    left: auto;
+    right: max(12px, env(safe-area-inset-right));
+  }
+  body[data-avatar-view="menu"] [data-family-conversation] [data-openui="reader"] {
+    padding-block: 8px 4px;
+  }
+  body[data-avatar-view="menu"] [data-family-conversation] [data-openui="reader"] .display-block-header {
+    margin-bottom: 4px;
+  }
+  body[data-avatar-view="menu"] [data-family-conversation] [data-openui="reader"] .display-block-action {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  body[data-avatar-view="menu"] [data-family-conversation] [data-openui="reader"] .display-page-holder[data-state="external"]:not(:has(.is-expanded)) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: calc(60vh + 1.4em + 4px);
+  }
+  body[data-avatar-view="menu"] [data-family-conversation] [data-openui="reader"] .display-page-holder[data-state="external"] .display-block-note {
+    flex: none;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  body[data-avatar-view="menu"] [data-family-conversation] [data-openui="reader"] .display-page-holder[data-state="external"] iframe {
+    min-height: 0;
+  }
+}
+
+/* Share the menu between the transcript and the current written card.
+   Keep the avatar in a separate column and leave active visuals alone. */
+@media (min-width: 1800px) {
+  body[data-avatar-view=menu]:has([data-family-conversation] #conversationVisual[hidden]):has(#conversationBoard:not([hidden]) .display-block:first-child[data-openui]) {
+    --written-dock: clamp(300px, 20vw, 600px);
+    & .avatar-dock[data-view=menu] {
+      width: var(--written-dock);
+      height: min(460px, var(--written-dock));
+    }
+    & #app {
+      width: calc(100% - var(--written-dock) - 32px);
+      max-width: 3280px;
+    }
+    & :is([data-family-conversation], .conversation-layout) { max-width: none; }
+    & .conversation-dialogue {
+      display: grid;
+      grid-template-columns: minmax(340px, 1fr) minmax(0, 2fr);
+      column-gap: 20px;
+      align-items: start;
+      > :not(#conversationTranscript, #conversationBoard) { grid-column: 1 / -1; }
+      > #conversationTranscript, > #conversationBoard { min-width: 0; }
+      > #conversationBoard .display-board-list { max-height: 56dvh; }
+    }
+  }
+}

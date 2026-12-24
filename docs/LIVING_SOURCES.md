@@ -29,6 +29,25 @@ discover or request the private sources, including by calling a handler directly
 The private consumer routes remain outside family-device access. Family runtime
 tools never forward to the owner consumer endpoint or consult_team.
 
+## Discover native readers
+
+On the owner MCP bus, call `source_catalogue` with `{"view":"discovery"}` to
+list reader metadata. Filter by `domain` and page with `nextCatalogueArgs`.
+The default page contains up to five entries. `limit` accepts 1–10 and
+`offset` accepts 0–1000. Catalogue pagination is independent of the native
+reader's transport and record pages.
+
+Each entry gives the producer, scope, limits, timestamp meaning and required
+arguments. Only `living_source` entries identify sources for `source_read`.
+The owner directory also points to `mail_recall` for archived mail,
+`pipeline_artifacts` for a task's registered deliverables and `find_files`
+for indexed file metadata. These tools retain their own permissions and
+schemas. Discovery leaves availability unchecked and producer success unknown.
+
+The [operator guide](../skills/agentx/references/sources.md) explains how to
+select an installed reader. Automatic context, Family tools, HTTP catalogues
+and no-argument calls keep their existing directory and audience.
+
 ## Reads and context
 
 The owner MCP transport exposes source_catalogue and source_read. The equivalent
@@ -129,6 +148,15 @@ repairs or the transaction date. Rejected imports have no reliable terminal
 timestamp, so lastFailedAt stays unknown. This runs only on an explicit source
 or brief freshness read, never directory injection.
 
+The private Accountant `freshness` section ties `latestTransactionDate`
+to `latestTransactionSource` for the same newest personal row. A reconciled
+reference contains the statement ID, period and membership method. The
+`freshness.note` returned by both `source_read` and `team_brief` gives the
+period to cite only while the statement is reconciled. A confirmed
+statement proves neither a merchant receipt nor the time of the last import.
+`empty` means there was no personal row. For `unverified`, the date can be
+known but the statement cannot be cited. The Family audience has no access.
+
 Weather retains fetchedAt as retrieval time, not observation time. Native
 current.observedAt is preserved by the ambient projection. Source reads require
 a valid, timezone-qualified observation date at or before its retrieval and
@@ -146,6 +174,18 @@ conditions are missing or stale. If refreshing fails or returns an older
 observation, a usable dated prepared observation keeps its original status
 and retrieval time. Data’s preparation marks retrievals ten minutes old as stale.
 The exposed dates describe this bulletin only.
+
+Local Family voice uses the display's three-hour observation window for a
+current-weather question or its follow-up. Retrieval must independently
+be available. When the prepared excerpt or ambient reader supplies a dated
+temperature and condition (plus wind speed if requested), Core can speak the
+measurement without offering web search. A screen reference can clarify the
+question, but browser text never supplies the measurement. A French question
+about both current conditions and the observation time anchors an immediate
+spoken follow-up about the display. The first reply includes the local time
+of the observation. If a screen reference loses its subject, Core prompts
+the assistant to clarify before giving a reading. Forecasts and unrelated
+screen comments keep the normal tool choices.
 
 Forecasts carry `forecastIssuedAt`, the issue date in the household time zone,
 the labelled periods supplied by the producer, and individual future hourly

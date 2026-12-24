@@ -62,6 +62,48 @@ test('zero selected models or prompts produces no tests or time estimate', () =>
     expect(context.readComparisonWorkload(form)).toMatchObject({ activeLevels: 0, promptCount: 0, testCount: 0, estimatedMinutes: 0 });
 });
 
+test('small batch validation and estimates agree in the form, launch summary and shortcut', () => {
+    const form = formFixture();
+    const controls = {
+        '#bv2-prompt-suite': { value: 'small-batch:example', selectedOptions: [
+            { dataset: { promptCount: '8', levelCount: '3', smallBatch: 'true' } }
+        ] },
+        '#bv2-think': { value: 'best_qualified' }
+    };
+    const query = form.querySelector;
+    form.querySelector = selector => controls[selector] || query(selector);
+    form.repeats.value = '5';
+    const deps = { getSelectedHost: () => ({ url: 'http://localhost:11434' }), getSelectedJudge: () => ({ model: 'judge' }) };
+    const config = load('batch-config.js');
+    const elements = {};
+    const summary = { querySelector: selector => elements[selector] ||= { dataset: {}, style: {}, classList: { toggle() {} } } };
+    const launch = load('launch-summary.js', deps);
+    const workflow = load('index.js', deps);
+    workflow.form = form;
+    vm.runInContext('$batchConfig = form; $infrastructure = {};', workflow);
+    const check = expectedError => {
+        config._updateDepthSummary(form);
+        launch.updateLaunchSummary(summary, { $infrastructure: {}, $batchConfig: form, modelProfiles: [] });
+        expect(elements['#ls-launch-btn'].disabled).toBe(!!expectedError);
+        const state = workflow._getWorkflowState();
+        expect(state.ready).toBe(!expectedError);
+        if (expectedError) {
+            expect(form.depthSummary.textContent).toContain(expectedError);
+            expect(elements['#ls-tests .ls-val'].innerHTML).toContain(expectedError);
+            expect(state.blockedReason).toContain(expectedError);
+        } else {
+            expect(form.depthSummary.innerHTML).toContain('~8 tests');
+            expect(elements['#ls-tests .ls-val'].innerHTML).toContain('~8 tests');
+            expect(state.testCount).toBe(8);
+        }
+    };
+    check('one local model');
+    form.models.slice(1).forEach(model => { model.checked = false; });
+    check('Force off or Force on');
+    controls['#bv2-think'].value = 'true';
+    check();
+});
+
 test('only shows the launch shortcut when the primary button is outside the viewport and disconnects old observers', () => {
     const dock = { hidden: false };
     const observers = [];

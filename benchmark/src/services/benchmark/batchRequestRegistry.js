@@ -50,7 +50,7 @@ function abortActiveBatchRequests(batchId, options = {}) {
         if (userInitiated) userStoppedControllers.add(controller);
         const reason = options.reason instanceof Error
             ? options.reason
-            : new Error(`Benchmark batch ${key} stopped by user`);
+            : new Error(`Benchmark batch ${key} stopped on request`);
         if (userInitiated) {
             reason.name = 'BenchmarkBatchStoppedError';
             reason.code = 'BENCHMARK_BATCH_STOPPED';

@@ -222,7 +222,11 @@ function createNestorConsumerV1Routes({ runtimeServices, systemHealth } = {}) {
   }));
   router.post('/mcp', require('../src/services/agentToolUsage').usageMiddleware({ bus: 'owner' }), asyncRoute(async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
-    const message = await require('../src/services/mcpOwnerTools').handleOwnerMcp(req.body);
+    const message = await require('../src/services/mcpOwnerTools').handleOwnerMcp(req.body, {
+      model_status: () => require('../src/services/conversations/hermesModelStatus').ownerModelStatus({
+        env: req.app.locals.agentxConversationEnv, routing: runtimeServices.routing
+      })
+    });
     if (!message) return res.status(202).end();
     return res.json(message);
   }));
@@ -293,8 +297,9 @@ function createNestorConsumerV1Routes({ runtimeServices, systemHealth } = {}) {
   // an operation, never a collection, audience or storage path.
   router.post('/memory/notes', asyncRoute(async (req, res) => {
     res.set('Cache-Control', 'no-store');
-    // Notes written through this agent contract are never labelled as dictated by the owner (#207).
-    const result = await require('../src/services/memoryNoteService').operatePersonal({ provenance: 'conversation', ...(req.body || {}) });
+    // Notes written through this agent contract are never labelled as dictated by the owner (#207),
+    // and never rewrite in place a note from another origin.
+    const result = await require('../src/services/memoryNoteService').operateAsAgent(req.body);
     envelope.success(res, result);
   }));
 

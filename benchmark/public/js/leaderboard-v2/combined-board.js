@@ -1,3 +1,5 @@
+import { evidenceHtml } from './paired-evidence.js';
+import { renderNumericSummary } from '../components/numeric-assessment.js';
 // combined-board.js — Compact model index + complete model evidence sheet.
 //
 // One row per model and host: rank, score, category profile, speed and any
@@ -387,21 +389,23 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
   // authoritative verdict (a qualified grader) and the generalist rank; a
   // comparable rank without one is marked provisional.
   const authoritative = comparable && isAuthoritative(entry);
-  const canMedal = authoritative && !provisional && !scopeLabel && shownPosition != null && shownPosition <= 3;
+  const canMedal = !tie && !entry.unresolvedPeers && authoritative && !provisional && !scopeLabel && shownPosition != null && shownPosition <= 3;
   const provisionalRank = comparable && !authoritative && shownPosition != null;
   const provisionalTitle = provisionalRank
     ? ` — provisional: ${authorityReasons(entry).map(humanizeReason).join(' ')}`
     : '';
   // A rank inside the uncertainty of the rank above it is a tie, not a lead.
   const tiedRank = !scopeLabel && tie ? tie : null;
-  const tieTitle = tiedRank
+  const tieTitle = tiedRank?.paired
+    ? ` — no clear lead for #${tiedRank.withRank} on paired prompts (95% gap interval ${entry.pairedComparison.low.toFixed(2)} to ${entry.pairedComparison.high.toFixed(2)})`
+    : tiedRank
     ? ` — tied with #${tiedRank.withRank}: the gap (${tiedRank.gap.toFixed(2)}) is inside the combined uncertainty (±${tiedRank.margin.toFixed(2)})`
     : '';
   const rankNote = tiedRank
-    ? `<small>tied #${tiedRank.withRank}</small>`
+    ? `<small>${tiedRank.paired ? 'unclear vs' : 'tied'} #${tiedRank.withRank}</small>`
     : provisionalRank && !boardTerms.provisional ? '<small>provisional</small>' : '';
   const rankClasses = `${provisionalRank ? ' cb-rank-provisional' : ''}${tiedRank ? ' cb-rank-tied' : ''}`;
-  const rankAria = `${rankText}${provisionalRank ? ', provisional' : ''}${tiedRank ? `, tied with #${tiedRank.withRank}` : ''}`;
+  const rankAria = `${rankText}${provisionalRank ? ', provisional' : ''}${tiedRank ? `, ${tiedRank.paired ? 'no clear gap to' : 'tied with'} #${tiedRank.withRank}` : ''}`;
   const rank = canMedal
     ? `<span class="cb-medal ${RANK_CLASS[shownPosition - 1]}">${MEDAL[shownPosition - 1]}</span>`
     : comparable
@@ -516,6 +520,8 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
   const partsStrong = parts ? `raw quality ${parts.quality != null ? parts.quality.toFixed(2) : '—'}` : `${tests} results`;
   const scoreMargin = comparable && entry.confidence != null ? ` ±${entry.confidence.toFixed(2)}` : '';
   const progress = entry.catalogProgress ? catalogProgressHtml(entry) : '';
+  const evidence = entry.budgetFailures || entry.jsonDiagnostics || entry.pairedComparison || entry.unresolvedPeers
+    ? evidenceHtml(entry, { generalist: !scopeLabel }) : '';
   const coverageLabel = entry.promptCoverage ? `${entry.promptCoverage.covered}/${entry.promptCoverage.boardPrompts} prompts` : `${tests} results`;
   const partsSmall = parts ? [progress ? '' : coverageLabel, scoreAdjustments(parts)].filter(Boolean).join(' · ') : (confidence === '—' ? 'uncertainty unknown' : `${confidence} uncertainty`);
   const summary = `<button type="button" class="cb-row-open" data-detail-key="${key}"
@@ -556,7 +562,7 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
       </div>
     </header>
 
-    ${progress}
+    ${progress}${evidence}${entry.numericAssessment ? renderNumericSummary(entry.numericAssessment) : ''}
     <section class="cb-detail-provenance" aria-label="Execution provenance">
       <div><span>Host</span><strong>${esc(hostName)}</strong><small>${esc(entry.host || 'Host identity unavailable')}</small></div>
       <div><span>Source</span><strong>${esc(entry.provider || 'ollama')} · ${esc(tierLabel)}</strong><small>${esc(`${agentTarget ? `agent · ${agentConfig}` : harnessLabel ? harnessLabel.replace(/^ · /, '') : 'direct model'}${pricingLabel}`)}</small></div>
@@ -611,7 +617,7 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
     </footer>
   </div>`;
 
-  return `<article class="cb-row${leaderCls}${comparable ? ' cb-comparable' : ' cb-not-comparable'}" data-group-key="${esc(rowGroup.key || '')}">${summary}${progress}<template data-cb-detail="${key}">${detail}</template></article>`;
+  return `<article class="cb-row${leaderCls}${comparable ? ' cb-comparable' : ' cb-not-comparable'}" data-group-key="${esc(rowGroup.key || '')}">${summary}${progress}${evidence}<template data-cb-detail="${key}">${detail}</template></article>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -685,6 +691,18 @@ export function tieMarks(rankedList) {
   let leader = null;
   for (const group of rankedList) {
     const entry = group.headline;
+    // The server compares matching prompt sets. Never substitute a tie
+    // from marginal error bars for a paired result or an unmatched series.
+    if (entry?.pairedScope) {
+      const pair = entry.pairedComparison;
+      if (pair?.sameSeries && pair.unresolved) {
+        const ref = rankedList.find(g => g.headline.model === pair.reference.model
+          && g.headline.host === pair.reference.host && g.headline.qualityCohortFingerprint === pair.reference.cohort);
+        if (ref?.displayedRank != null) marks.set(group, { withRank: ref.displayedRank, paired: true });
+      }
+      leader = null;
+      continue;
+    }
     const score = Number(entry?.score);
     const margin = Number(entry?.confidence);
     if (!Number.isFinite(score) || !Number.isFinite(margin) || entry?.confidence == null) {
@@ -766,10 +784,15 @@ function renderGroupSections(groups, mode, championMap, readinessMap, options = 
     const coverage = boardTerms.partial ? 'partial coverage' : '';
     const byCategory = scope === 'generalist' ? '' : `by ${CATEGORY_META[scope]?.label || scope}`;
     const comparison = [count, byCategory, authority, coverage].filter(Boolean).join(' · ');
-    return `<section class="cb-series" id="cb-series-${esc(series.key)}" data-series="${esc(series.key)}">
-      <h3 class="cb-section-title">${esc(series.label)} <small>${comparison}</small></h3>
+    const names = [...new Set(groups.map(g => g.model))];
+    const title = names.slice(0, 2).join(' · ') + (names.length > 2 ? ` +${names.length - 2}` : '');
+    return `<details class="cb-series" id="cb-series-${esc(series.key)}" data-series="${esc(series.key)}"${options.single ? ' open' : ''}>
+      <summary><i class="fas fa-chevron-right" aria-hidden="true"></i>
+        <span><b>${esc(title)}</b><small>${esc(series.label)}</small></span>
+        <small>${comparison}</small>
+      </summary>
       ${rows(comparable)}${rows(others)}
-    </section>`;
+    </details>`;
   }
   const rankedBy = scope === 'generalist' ? '' : ` by ${CATEGORY_META[scope]?.label || scope}`;
   const comparableSection = comparable.length
@@ -883,7 +906,7 @@ export async function renderCombinedBoard(container, input, series = null) {
   const toolbar = `<div class="cb-toolbar">${renderTriageChips(active)}${exportButton}</div>`;
 
   const renderList = mode => series
-    ? series.map((item, seriesIndex) => renderGroupSections(item.groups, mode, championMap, readinessMap, { series: item, seriesIndex })).join('')
+    ? series.map((item, seriesIndex) => renderGroupSections(item.groups, mode, championMap, readinessMap, { series: item, seriesIndex, single: series.length === 1 })).join('')
     : renderGroupSections(groups, mode, championMap, readinessMap, { provisional });
   const body = empty
     ? `<div class="r-empty">No results match these filters.</div>`
@@ -946,7 +969,9 @@ export async function renderCombinedBoard(container, input, series = null) {
         c.setAttribute('aria-selected', on ? 'true' : 'false');
       });
       const opened = openHistoryKeys(container);
+      const expanded = new Set(Array.from(list.querySelectorAll('.cb-series[open]'), item => item.dataset.series));
       list.innerHTML = renderList(next);
+      list.querySelectorAll('.cb-series').forEach(item => { item.open = expanded.has(item.dataset.series); });
       restoreOpenHistory(container, opened);
     });
   }

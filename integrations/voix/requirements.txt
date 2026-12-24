@@ -1,5 +1,7 @@
 # Speech service on the voice host (Windows or Linux, NVIDIA GPU recommended).
 faster-whisper
+# The decoder passes metadata_errors to av.open, removed in PyAV 19.
+av>=11,<19
 fastapi
 httpx
 certifi

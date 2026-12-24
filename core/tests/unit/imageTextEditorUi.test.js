@@ -35,6 +35,7 @@ function browser(op = operation()) {
       return JSON.parse(JSON.stringify(value));
     }),
     parse: jest.fn(value => JSON.parse(value)), stringify: jest.fn(value => JSON.stringify(value)),
+    review: jest.fn(project => ({ fallback: false, labels: project.labels.map(() => ({ clipped: false, contrast: 6 })) })),
     verifySource: jest.fn(async () => ({})), draw: jest.fn(), svg: jest.fn(() => '<svg/>') };
   const fetch = jest.fn(async () => reply()), confirm = jest.fn(() => true);
   const window = { fetch, confirm, ImageTextProject: engine,
@@ -185,4 +186,46 @@ test('canvas placement never discards an invalid pending text or enables exporti
   expect(b.field('content').value).toHaveLength(301); expect(b.field('x').value).toBe(30);
   expect(b.field('json').disabled).toBe(true);
   await b.field('json').trigger('click'); expect(b.download).not.toHaveBeenCalled();
+});
+
+test('rejecting a background preserves the open project and blocks planned placement until reviewed', async () => {
+  const b = browser();
+  await b.import(stored());
+  const labels = [{ id: 'starter-invitation-title', text: 'Été à Québec — 14 h 30', placement: 'bande centrale' }];
+  const details = { request: { textPolicy: { version: 1, enabled: true, strategy: 'two-pass', labels } } };
+  b.setContext({ operation: operation(), details, locked: false });
+  await b.field('reject').trigger('click');
+  await b.field('planned').trigger('click');
+  expect(b.field('rejection').hidden).toBe(false);
+  expect(b.field('planned').hidden).toBe(true);
+  expect(b.fetch).not.toHaveBeenCalled();
+  expect(b.field('content').value).toBe('Exact');
+  await b.field('reject').trigger('click');
+  await b.field('planned').trigger('click');
+  expect(b.field('content').value).toBe(labels[0].text);
+  expect(b.field('align').value).toBe('center');
+  expect(b.field('x').value).toBe(50);
+  expect(b.field('y').value).toBe(45);
+  expect(b.fetch).toHaveBeenCalledTimes(1);
+  await b.field('reject').trigger('click');
+  b.setContext({ operation: operation(otherId), details, locked: false });
+  expect(b.field('rejection').hidden).toBe(true);
+  expect(b.field('planned').hidden).toBe(false);
+});
+
+test('visible lettering warnings and proof marks follow the exact version of the project', async () => {
+  const b = browser();
+  b.engine.review.mockReturnValueOnce({ labels: [{ clipped: true, contrast: 1 }], fallback: true });
+  await b.import(stored());
+  expect(b.field('warnings').hidden).toBe(false);
+  expect(b.field('warnings').options.map(el => el.textContent)).toEqual([
+    expect.stringContaining('Helvetica'), expect.stringContaining('clipped'), expect.stringContaining('contrast')
+  ]);
+  b.field('spelling').checked = true;
+  await b.field('json').trigger('click');
+  expect(b.field('spelling').checked).toBe(true);
+  b.field('content').value = 'Été';
+  b.field('content').trigger('input');
+  expect(b.field('spelling').checked).toBe(false);
+  expect(b.field('warnings').hidden).toBe(true);
 });

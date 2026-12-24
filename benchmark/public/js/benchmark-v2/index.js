@@ -188,13 +188,14 @@ function _setStopControl(state = 'ready', message = '') {
 
 function _getWorkflowState() {
     const host = $infrastructure ? getSelectedHost($infrastructure) : null;
-    const { modelCount, promptCount, testCount, repeatLabel } = readComparisonWorkload($batchConfig);
+    const { modelCount, promptCount, testCount, repeatLabel, selectionError } = readComparisonWorkload($batchConfig);
     const localModelCount = $batchConfig ? $batchConfig.querySelectorAll('.bv2-model-cb:checked:not([data-execution-kind="harness"])').length : 0;
     const cloudModelCount = modelCount - localModelCount;
     const judge = $batchConfig ? getSelectedJudge($batchConfig) : {};
 
     let blockedReason = '';
-    if (!host && localModelCount > 0) blockedReason = 'Select an execution host';
+    if (selectionError) blockedReason = selectionError;
+    else if (!host && localModelCount > 0) blockedReason = 'Select an execution host';
     else if (modelCount === 0) blockedReason = 'Select at least one profiled model';
     else if (!judge.model) blockedReason = 'Choose a judge model';
     else if (promptCount <= 0) blockedReason = 'Enable at least one test level';
@@ -634,7 +635,7 @@ async function _onHostChanged(host) {
 async function _renderBatchConfigForHost(host) {
     if (!$batchConfig) return;
 
-    let prompts = [], qualificationPrompts = [], promptSuites = [], config = {}, judgeRoster = null, lastBatch = null, harnessTargets = [], harnessCatalogEnabled = false, harnessCatalogMeta = {};
+    let prompts = [], qualificationPrompts = [], challengePrompts = [], promptSuites = [], config = {}, judgeRoster = null, lastBatch = null, harnessTargets = [], harnessCatalogEnabled = false, harnessCatalogMeta = {};
     try {
         const [promptsRes, configRes, rosterRes, batchesRes, targetsRes] = await Promise.all([
             fetchPrompts(),
@@ -644,7 +645,12 @@ async function _renderBatchConfigForHost(host) {
             fetchBenchmarkTargets().catch(() => null),
         ]);
         prompts = promptsRes?.data?.prompts || promptsRes?.data || [];
+        const difficulty = promptsRes?.data?.ranking_levels;
+        if (difficulty && Array.isArray(prompts)) {
+            prompts = prompts.map(p => ({ ...p, ranking_level: difficulty[p._id] ?? null }));
+        }
         qualificationPrompts = promptsRes?.data?.qualification_prompts || [];
+        challengePrompts = promptsRes?.data?.challenge_prompts || [];
         promptSuites = promptsRes?.data?.prompt_suites || [];
         const rawCfg = configRes?.data || {};
         const jc = rawCfg.judge_config || {};
@@ -669,7 +675,7 @@ async function _renderBatchConfigForHost(host) {
             host,
             modelProfiles: _modelProfiles,
             benchmarkedModels: _benchmarkedModels,
-            prompts, qualificationPrompts, promptSuites,
+            prompts, qualificationPrompts, challengePrompts, promptSuites,
             config,
             judgeRoster,
             lastBatch,
@@ -750,7 +756,14 @@ function _finishLive(batch) {
     const detail = outcome.querySelector('#batch-outcome-detail');
     const labels = { completed: 'Comparison complete', failed: 'Comparison failed', stopped: 'Comparison stopped', interrupted: 'Comparison interrupted' };
     if (title) title.textContent = labels[batch.status];
-    if (detail) detail.textContent = batch.failure_reason
+    if (detail && batch.status === 'stopped') {
+        const request = batch.stop_request;
+        const origin = request?.caller ? `Declared caller: ${request.caller}` : 'Caller unknown';
+        const reason = request?.reason ? ` (${request.reason.replaceAll('_', ' ')})` : '';
+        const pending = Math.max(0, (batch.judge_total || 0) - (batch.judge_completed || 0));
+        detail.textContent = `${origin}${reason}. This stop applies to this batch only.`
+            + (pending ? ` Awaiting grading: ${pending}.` : '');
+    } else if (detail) detail.textContent = batch.failure_reason
         || (batch.status === 'completed'
             ? 'Results and diagnostics remain below. Start a new comparison when you are ready.'
             : 'Review the diagnostics below. Return to configuration to adjust settings or resume remaining work.');
@@ -1069,12 +1082,17 @@ async function _handleStop() {
 
     const requestedBatchId = _batchId;
     const requestedLiveSession = _liveSession;
+    const caller = _lastBatch?.control_caller;
+    const otherCaller = caller && caller !== 'benchmark-ui' ? caller : undefined;
+    if (otherCaller && !window.confirm(`Stop this batch started by ${otherCaller}? This interrupts its active work.`)) {
+        return false;
+    }
     _stopRequestInFlight = true;
     _setStopControl('pending', 'Waiting for stop acknowledgement\u2026');
     _clearErrorBanner();
 
     try {
-        const response = await stopBatch(requestedBatchId);
+        const response = await stopBatch(requestedBatchId, otherCaller);
         const acknowledgedStatus = response?.data?.status;
         if (response?.status !== 'success' || !TERMINAL_STATUSES.has(acknowledgedStatus)) {
             throw new Error('The service did not acknowledge a terminal batch state');

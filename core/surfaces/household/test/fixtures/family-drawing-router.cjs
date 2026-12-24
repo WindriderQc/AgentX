@@ -95,7 +95,7 @@ function journey({ root, weather, create, drawing, ordinary, ordinaryReply, when
     execute, log:{warn(){}},
     observeFamilyOccupation:async()=>false,
     readPolicy:()=>JSON.stringify({hosts:['fixtureGuardian'],models:['agentx-primary']}),
-    readSnapshot:async()=>({tasks:{voice_persona_chat:target},hosts:{fixtureGuardian:'http://fixture-backup.invalid'}}),
+    readSnapshot:async()=>({tasks:{voice_persona_chat:target,nestor_answer_light:target},hosts:{fixtureGuardian:'http://fixture-backup.invalid'}}),
     deps:{ hostPreferenceService:{getByHost:async()=>({pinnedModels:[{model:'gemma-fixture',contextSize:4096}]})},
       assertHostAvailableForConsumer:async()=>true,
       fetch:async()=>({ok:true,json:async()=>({models:[{name:'gemma-fixture',context_length:4096}]})}),

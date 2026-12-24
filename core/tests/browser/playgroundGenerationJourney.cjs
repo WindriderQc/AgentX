@@ -37,12 +37,22 @@ async function run() {
       elements.hostInput = { value: 'openclaw' };
       elements.modelSelect = { value: 'openclaw:agent:fixture' };
       controls.syncGenerationControls(elements);
-      return { legacy, native, recipe, effort, changed, agent: controls.thinkingRequest(elements) };
+      const agent = controls.thinkingRequest(elements);
+      elements.hostInput.value = 'hermes';
+      elements.modelSelect.value = 'hermes:agent:fixture';
+      elements.numPredict = {};
+      elements.numCtx = {};
+      const sources = await import('/chat/chat-execution-sources.js');
+      sources.syncSourceControls(elements);
+      const hermes = { thinking: controls.thinkingRequest(elements), sampling: elements.samplingPreset.disabled,
+        tokens: elements.numPredict.disabled, context: elements.numCtx.disabled, label: elements.thinkingMode.selectedOptions[0].textContent };
+      return { legacy, native, recipe, effort, changed, agent, hermes };
     });
     assert.deepEqual(result, {
       legacy: { thinkingMode: 'high' }, native: { num_predict: 256 },
       recipe: { num_predict: 256, temperature: 0.7, sampling_preset: 'direct' },
-      effort: { thinkingMode: 'off', think: false }, changed: ['low', 'native'], agent: {}
+      effort: { thinkingMode: 'off', think: false }, changed: ['low', 'native'], agent: {},
+      hermes: { thinking: {}, sampling: true, tokens: true, context: true, label: 'Agent profile' }
     });
     console.log('Playground effort, sampling and native agent controls passed.');
   } finally {

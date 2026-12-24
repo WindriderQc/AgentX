@@ -1,4 +1,5 @@
 """Use Core's existing operator protocol; never store a parallel work queue."""
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import urllib.error
@@ -50,6 +51,10 @@ class Queue:
             'notBefore': now(), 'source': self.config['source'],
             'executor': {'mode': 'operator', 'receiptRef': receipt},
         }
+        window = self.config.get('startWindowMinutes', 10)
+        if type(window) is not int or not 1 <= window <= 1440:
+            raise ValueError('Invalid recovery dispatch window')
+        request['startBefore'] = (datetime.fromisoformat(request['notBefore']) + timedelta(minutes=window)).isoformat()
         save(self.work / 'queue-intent.private.json', request)
         try:
             submitted = self.api(body=request)

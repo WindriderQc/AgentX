@@ -16,9 +16,10 @@ export const fetchDashboard = (includeUnavailableModels = false, includeCloud = 
 // axis param ∈ {'composite' (default), 'deterministic', 'subjective'}.
 // Composite preserves the historical fetch shape; explicit axes opt into the
 // per-signal aggregation paths in src/services/benchmark/index.js.
-export const fetchGeneralistLeaderboard = (axis = 'composite', hostScope = 'current', challengeScope = 'advanced', includeUnavailableModels = true, includeCloud = true) => {
+export const fetchGeneralistLeaderboard = (axis = 'composite', hostScope = 'current', challengeScope = 'advanced', includeUnavailableModels = true, includeCloud = true, reasoningMode = 'all') => {
     const params = new URLSearchParams();
     params.set('series', 'all');
+    params.set('reasoningMode', reasoningMode);
     if (axis && axis !== 'composite') params.set('axis', axis);
     if (hostScope) params.set('hostScope', hostScope);
     if (challengeScope) params.set('challengeScope', challengeScope);
@@ -70,11 +71,22 @@ export function fetchResults(params = {}) {
     return apiFetch(`${BASE}/results/advanced?${qs}`);
 }
 
-export function previewCompletion({ model, host, cohort }) {
+export function previewCompletion({ model, host, cohort, limit }) {
     const query = new URLSearchParams({ model, host, cohort });
+    if (limit !== undefined) query.set('limit', String(limit));
     return apiFetch(`${BASE}/completion?${query}`, { cache: 'no-store' });
 }
 
-export function startCompletion({ model, host, cohort, token }) {
-    return apiFetch(`${BASE}/batch`, { method: 'POST', body: { completion: { model, host, cohort, token } } });
+export function startCompletion({ model, host, cohort, token, limit }) {
+    const completion = { model, host, cohort, token };
+    if (limit !== undefined) completion.limit = limit;
+    return apiFetch(`${BASE}/batch`, { method: 'POST', headers: { 'X-Service-Caller': 'benchmark-ui' }, body: { completion } });
+}
+
+export function gradePending({ batchId, model, host, cohort, token, limit }) {
+    const completion = { model, host, cohort, token };
+    if (limit !== undefined) completion.limit = limit;
+    return apiFetch(`${BASE}/batch/${batchId}/rejudge-pending`, {
+        method: 'POST', headers: { 'X-Service-Caller': 'benchmark-ui' }, body: { completion }
+    });
 }

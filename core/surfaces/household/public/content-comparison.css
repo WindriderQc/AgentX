@@ -1,0 +1,75 @@
+/* The table owns its scrollbars, including at Nestor's larger text sizes. */
+.display-block-table.nestor-comparison {
+  container-type: inline-size;
+  overflow: auto;
+  max-height: calc(max(280px, 60dvh) / var(--presentation-text-zoom, 1));
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.nestor-comparison table {
+  table-layout: fixed;
+  width: 100%;
+  min-width: calc(9.5em * var(--comparison-columns));
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: clamp(1rem, 1.1cqw, 1.35rem);
+  font-variant-numeric: tabular-nums;
+}
+.nestor-comparison :is(th, td) {
+  border: 0;
+  padding: .7em 1em;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+  background: var(--panel);
+}
+.nestor-comparison tr + tr td { border-top: 1px solid var(--line); }
+.nestor-comparison tr:nth-child(odd) td { background: var(--panel-2); }
+.nestor-comparison td[role=rowheader] { font-weight: 650; }
+.nestor-comparison th {
+  background: var(--bg);
+  color: var(--soft);
+}
+@media (min-height: 640px) {
+  .nestor-comparison.compact-headings th { position: sticky; top: 0; z-index: 2; }
+}
+.nestor-comparison th:has(button) { padding: .4em; }
+.nestor-comparison .comparison-toggle {
+  display: grid;
+  grid-template-columns: 1em minmax(0, 1fr);
+  align-items: center;
+  gap: .55em;
+  min-height: 44px;
+  width: 100%;
+  padding: .5em .6em;
+  text-align: left;
+  font-weight: 700;
+  transform: none;
+  background: var(--panel-2);
+}
+.nestor-comparison .comparison-toggle::before {
+  content: "";
+  width: .8em;
+  height: .8em;
+  box-sizing: border-box;
+  border: 2px solid var(--soft);
+  border-radius: 50%;
+}
+.nestor-comparison .comparison-toggle:hover { border-color: var(--cyan); }
+.display-block .nestor-comparison .comparison-toggle:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.nestor-comparison .comparison-toggle[aria-pressed=true] {
+  border-color: var(--cyan);
+  background: var(--cyan);
+  color: #04221f;
+}
+.nestor-comparison .comparison-toggle[aria-pressed=true]::before { border-color: currentColor; background: currentColor; }
+.nestor-comparison tr td[data-highlighted=true] {
+  background: #193934;
+  box-shadow: inset 2px 0 var(--cyan), inset -2px 0 var(--cyan);
+}
+.nestor-comparison tr:last-child td[data-highlighted=true] { box-shadow: inset 0 -2px var(--cyan), inset 2px 0 var(--cyan), inset -2px 0 var(--cyan); }
+
+/* Pin the reference only when another complete column still fits beside it. */
+@container (min-width: 22rem) {
+  .nestor-comparison.has-reference tr > :first-child { position: sticky; left: 0; z-index: 1; border-right: 1px solid var(--line); }
+  .nestor-comparison.has-reference tr > th:first-child { z-index: 3; }
+}

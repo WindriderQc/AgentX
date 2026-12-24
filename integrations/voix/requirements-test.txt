@@ -9,6 +9,7 @@ python-dotenv
 python-multipart
 requests
 soundfile
+uvicorn
 
 # Exercise URL download options and bounded PCM without loading a model.
 -r requirements-long.txt

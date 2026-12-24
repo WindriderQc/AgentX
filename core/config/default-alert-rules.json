@@ -1,5 +1,19 @@
 [
     {
+        "id": "nestor-capability-denial",
+        "name": "Nestor possible capability denial",
+        "enabled": true,
+        "severity": "info",
+        "title": "Check Nestor tool access for {{tools}}",
+        "message": "A {{backend}} {{channel}} answer may have denied a relevant capability. {{basis}} Review tool selection before treating this as a regression.",
+        "description": "Advisory signal for retained personal conversations. No user text, reply, arguments or session identifiers are attached.",
+        "conditions": { "all": [
+            { "fact": "component", "operator": "equal", "value": "nestor" },
+            { "fact": "metric", "operator": "equal", "value": "possible_capability_denial" }
+        ]},
+        "channels": ["local_log"]
+    },
+    {
         "id": "latency-spike",
         "name": "Inference latency spike (>10s)",
         "enabled": true,
@@ -185,6 +199,19 @@
         "channels": ["local_log"],
         "renotifyMs": 3600000,
         "description": "Recent one-hour median versus the preceding 24-hour baseline, sample-gated and observe-only."
+    },
+    {
+        "id": "network-collector-unavailable",
+        "name": "Expected network collector unavailable",
+        "enabled": true,
+        "severity": "warning",
+        "title": "Network coverage degraded — {{scannerId}}",
+        "message": "{{reason}}. Last report {{lastReport}}. Check the collector and its connection to Data.",
+        "conditions": { "all": [
+            { "fact": "metric", "operator": "equal", "value": "network_collector_unavailable" }
+        ]},
+        "channels": ["local_log"],
+        "description": "One incident per expected collector after the heartbeat or scan grace period. Requires NETWORK_DEVICE_WATCH_MS."
     },
     {
         "id": "network-new-device",

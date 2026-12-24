@@ -29,17 +29,25 @@ async function readFamilyWeather(ambient, options) {
   return familyWeatherReading(weather, options);
 }
 
-function familyWeatherReading(weather, { now = new Date(), timeZone, freshOnly = false, asksObservationTime = false, currentQuestion = '' } = {}) {
+function familyWeatherReading(weather, { now = new Date(), timeZone, freshOnly = false, asksObservationTime = false,
+  currentQuestion = '', includeTime = false } = {}) {
   const result = projectWeather(weather, now);
   const ageMs = now.getTime() - Date.parse(result.data?.observedAt);
-  const dated = result.status === 'available' && ageMs >= 0;
-  if (freshOnly && (!dated || ageMs >= 30 * 60000)) return { text: '', coveredWeather: null };
+  const recent = result.status === 'available' && ageMs >= 0 && ageMs <= WEATHER_STALE_MS;
+  // An anchored follow-up uses the same hourly observation as the display.
+  // Keep the shorter speculative context window for an ambiguous "and now?".
+  if (freshOnly && (!recent || (!currentQuestion && ageMs >= 30 * 60000))) {
+    return { text: '', coveredWeather: null };
+  }
 
   const asksWind = /\b(?:vente|windy)\b/.test(currentQuestion);
   const data = result.data;
-  const coveredWeather = currentQuestion && dated && ageMs <= WEATHER_STALE_MS && Number.isFinite(data.temperatureC)
+  const coveredWeather = currentQuestion && recent && Number.isFinite(data.temperatureC)
     && data.condition?.trim() && (!asksWind || Number.isFinite(data.windKmh))
     ? { temperatureC: data.temperatureC, condition: data.condition, ...(asksWind && { windKmh: data.windKmh }) } : null;
+  if (coveredWeather && includeTime) {
+    coveredWeather.observationTime = observationDetails(result, timeZone).observedAtLocal.slice(-5);
+  }
   return { text: weatherContext(result, { now, timeZone, asksObservationTime }), coveredWeather };
 }
 

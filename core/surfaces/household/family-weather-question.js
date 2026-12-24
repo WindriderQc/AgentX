@@ -16,4 +16,13 @@ function weatherQuestionWords(text) {
     .replace(/^(?:(?:peux tu|pourrais tu|(?:est ce que )?tu (?:peux|pourrais)) (?:me )?(?:dire|redire|donner|redonner|rappeler|repeter)|(?:dis|redis|donne|redonne|rappelle|repete) moi|(?:could|can) you tell me) /, '');
 }
 
-module.exports = { weatherQuestionWords };
+// Only the whole request for a local weather summary. Keep dates, places,
+// follow-ups, individual measurements and compound requests conversational.
+function localSummaryQuestion(text) {
+  const words = weatherQuestionWords(text);
+  const fr = /^(?:quelle (?:est )?|c est quoi )?(?:la )?meteo(?: exterieure| actuelle)?(?: ici| dehors| en ce moment| maintenant| presentement| actuellement)?$/;
+  const en = /^(?:what(?: s| is) )?(?:the )?weather(?: here| outside| right now| now)?$/;
+  return fr.test(words) || en.test(words) ? words : '';
+}
+
+module.exports = { weatherQuestionWords, localSummaryQuestion };

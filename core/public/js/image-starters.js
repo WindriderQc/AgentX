@@ -19,13 +19,16 @@
       $('image-starter-tips').replaceChildren(...item.tips.map(tip => {
         const row = document.createElement('li'); row.textContent = tip; return row;
       }));
-      $('image-starter-replace').textContent = context.hasPrompt ? 'This button replaces the current brief. References and settings stay selected.' : 'The template prepares your brief. Replace the bracketed passages before creating.';
+      button.textContent = item.textPolicy ? 'Prepare this brief in two passes' : 'Prepare this brief';
+      $('image-starter-replace').textContent = item.textPolicy
+        ? 'This replaces the visual brief and selects two passes. Existing labels, constraints, references, recipe and format stay selected.'
+        : context.hasPrompt ? 'This button replaces the current brief. References and settings stay selected.' : 'The template prepares your brief. Replace the bracketed passages before creating.';
     }
     select.addEventListener('change', refresh);
     button.addEventListener('click', () => {
       const item = current();
       if (!item || getContext().locked) return;
-      apply(item.prompt); refresh();
+      apply(item.prompt, item.textPolicy); refresh();
     });
     const ready = (async () => {
       try {

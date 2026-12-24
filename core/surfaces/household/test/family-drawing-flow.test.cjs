@@ -181,7 +181,7 @@ test('same Family voice session: weather → primary waits and clears +1.25s →
 test('sustained busy is truthful no queue, with no guardian or hidden fallback; ambiguity has no lookup or presentation',async()=>{
   const h=fixture({ releaseAfter:-1, grace:400 });
   const picture=await h.turn(create,id(1));
-  assert.match(picture.result?.reply.text,/Aucune image n’a été lancée/);
+  assert.equal(picture.result?.reply.text,'Big Brain traite une autre demande. Je n’ai pas pu lancer ton dessin.');
   assert.equal(picture.frames.some(x=>x.type==='show'),false);
   assert.deepEqual(h.requests.map(x=>x.role),['primary']);
   assert.deepEqual(h.dispatches,[]);
@@ -207,7 +207,8 @@ test('ambiguous infrastructure outcome does not start Gardien, retry a third tim
 });
 
 test('free primary: no draw marker, shortened marker, or raw premature promise never starts an image',async()=>{
-  for(const pictureOutput of ['SENTINEL-MODEL: Ton dessin est prêt.', drawing.replace('</show>','')]) {
+  for(const pictureOutput of ['SENTINEL-MODEL: Ton dessin est prêt.', drawing.replace('</show>',''),
+    'Ton dessin est prêt. Quelles étapes manquent ?', '<show kind="image" source="draw">Quelles étapes ?']) {
     const h=fixture({busy:false,pictureOutput});
     const result=await h.turn(create,id(4));
     assert.match(result.result?.reply.text,/Aucune image n’a été lancée/);
@@ -215,6 +216,26 @@ test('free primary: no draw marker, shortened marker, or raw premature promise n
     assert.equal(h.admitted.length,0);
     assert.equal(result.frames.some(x=>x.type==='show'),false);
     assert.deepEqual(h.dispatches.map(x=>x.role),['primary']);
+  }
+});
+
+test('a drawing clarification asks for missing details once without quoting model text or submitting', async () => {
+  for (const [drawInput, pictureOutput, reply] of [
+    ['Pourrais-tu me créer une image de notre recette ?', 'Quelles étapes du projet SENTINEL veux-tu représenter ?',
+      'Quelles étapes veux-tu que je dessine, et dans quel ordre ?'],
+    ['Could you draw our mascot?', 'What does your SENTINEL look like?', 'What would you like me to include in the drawing?']
+  ]) {
+    const h = fixture({ drawInput, busy: false, pictureOutput });
+    const turn = await h.turn(drawInput, id(906));
+    assert.equal(turn.result.familyDrawing, true);
+    assert.equal(turn.result.reply.text, reply);
+    assert.equal(h.turns[0].replyText, reply);
+    assert.deepEqual(turn.frames.filter(frame => frame.type === 'delta').map(frame => frame.delta), [reply]);
+    assert.equal(turn.frames.filter(frame => frame.type === 'say_end').length, 1);
+    assert.equal(turn.frames.some(frame => frame.type === 'show'), false);
+    assert.doesNotMatch(JSON.stringify([turn, h.turns]), /SENTINEL/);
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.admitted.length, 0);
   }
 });
 
@@ -315,11 +336,55 @@ test('voice acknowledgment follows verified acceptance but precedes durable turn
   assert.equal((await pending).result.familyDrawing,true);
 });
 
-test('typing is not reclassified as a qualified voice drawing',async()=>{
+test('a standalone text drawing uses the principal once, without opening a view or re-admitting a duplicate',async()=>{
+  const drawInput = 'Dessine une patinoire sur un lac gelé en hiver, avec deux buts rouges, des sapins et un chalet, '
+    + 'des enfants qui jouent au hockey, des montagnes au loin et un ciel immense avec une aurore boréale. Style affiche de voyage, sans texte.';
+  assert.ok(drawInput.length>220);
+  const h = fixture({busy:false,drawInput});
+  const typed = await h.turn(drawInput,id(1),{channel:'text'});
+  assert.equal(typed.result?.familyDrawing,true);
+  assert.equal(typed.result.handoff,undefined);
+  assert.deepEqual(typed.result.display.map(b=>[b.kind,b.operation?.id]),[['image',opId]]);
+  assert.equal(typed.frames.filter(frame=>frame.type==='show').length,1);
+  assert.deepEqual(h.requests.map(x=>x.role),['primary']);
+  assert.ok(h.requests[0].system.includes(require('../family-picture-intent').qualifierInstruction));
+  await h.turn(drawInput,id(1),{channel:'text'});
+  assert.equal(h.admitted.length,1);
+  assert.equal(h.dispatches.length,1);
+});
+
+test('a busy principal cannot leave a typed creation to a relay that lacks drawing tools',async()=>{
+  const h=fixture({releaseAfter:-1,grace:400});
+  const typed=await h.turn(create,id(1),{channel:'text'});
+  assert.match(typed.result.reply.text,/pas pu lancer ton dessin/);
+  assert.deepEqual(h.requests.map(x=>x.role),['primary']);
+  assert.equal(h.admitted.length,0);
+  assert.equal(typed.frames.some(x=>x.type==='show'),false);
+});
+
+test('a typed drawing without a draw block cannot admit a picture',async()=>{
   const h=fixture({busy:false,pictureOutput:'Une réponse fictive sans demande de génération.'});
   const typed=await h.turn(create,id(1),{channel:'text'});
-  assert.notEqual(typed.result?.familyDrawing,true);
+  assert.equal(typed.result?.familyDrawing,true);
+  assert.match(typed.result.reply.text,/Aucune image/);
   assert.equal(h.admitted.length,0);
+});
+
+test('typed edits, lookups, mixed requests and untrusted inputs stay outside standalone drawing qualification',()=>{
+  const {explicitCreation}=require('../family-picture-intent');
+  const req={session:{packId:'kidx_nestor',scopeId:'family'},turnId:id(1),channel:'text',backend:'agentx',available:true,safety:{flagIds:[]}};
+  for(const text of ['Draw a red bird.', 'Dessine une patinoire en 3D.', 'Peux-tu me dessiner un chat ?', 'Crée une image de lapin.']){
+    assert.equal(explicitCreation({...req,text}),true,text);
+  }
+  for(const text of [ambiguous,'Montre la Terre en 3D.', 'Dessine un lapin et ouvre la Terre.',
+    'Dessine un ours. Explique les saisons.', 'Dessine le même ours.', 'Dessine un lapin sur la photo précédente.', 'Draw a bird on picture 4.', 'Draw a lake like the previous picture.',
+    'Dessine un hibou comme sur la photo.', 'Dessine un poisson sur la photo précédente.']){
+    assert.equal(explicitCreation({...req,text}),false,text);
+  }
+  for(const change of [{available:false},{turnId:null},{backend:'openclaw'},{safety:{flagIds:['boundary']}},
+    {session:{...req.session,ephemeral:true}},{session:{...req.session,scopeId:'personal'}}]){
+    assert.equal(explicitCreation({...req,text:create,...change}),false);
+  }
 });
 
 test('qualified drawing works while all irrelevant context dependencies reject', async ctx=>{
@@ -353,7 +418,7 @@ test('optional near-release grace off makes no busy retry but does not disable v
   const free=fixture({busy:false,graceEnabled:false});
   assert.match((await free.turn(create,id(1))).result?.reply.text,/file d’attente/);
   const held=fixture({busy:true,graceEnabled:false});
-  assert.match((await held.turn(create,id(1))).result?.reply.text,/Aucune image n’a été lancée/);
+  assert.equal((await held.turn(create,id(1))).result?.reply.text,'Big Brain traite une autre demande. Je n’ai pas pu lancer ton dessin.');
   assert.deepEqual(held.requests.map(row=>row.role),['primary']);
   assert.equal(held.admitted.length,0);
 });
@@ -503,4 +568,41 @@ test('browser speech chunker can synthesize the first sentence while drawing adm
   assert.equal(ready.length, 2);
   assert.equal(done.frames.filter(frame => frame.type === 'say_end').length, 1);
   assert.ok((await h.turn(ordinary, id(899))).result?.reply.text);
+});
+
+test('named logos use the primary for the scene alone and the active browser for the plan', async t => {
+  const library = require('../../../src/services/images/familyVisuals');
+  const rows = ['Mont', 'Vague'].map((name,i)=>({id:id(701+i),name,version:2,uses:['sticker']}));
+  t.mock.method(library,'list',async use=>{assert.equal(use,'sticker');return rows;});
+  for (const channel of ['text','voice']) {
+    const h = fixture({ busy:false, drawInput:'dessine un bateau' });
+    const turn = await h.turn('Nestor, dessine un bateau avec les logos Mont et Vague.', id(730), { channel });
+    assert.equal(h.admitted.length,1);
+    assert.match(h.admitted[0].request.prompt,/uncluttered space/);
+    assert.equal(h.requests.length,1);
+    assert.equal(h.requests[0].role,'primary');
+    assert.doesNotMatch(h.requests[0].text,/Mont|Vague/);
+    const show = turn.frames.find(frame=>frame.type==='show');
+    assert.deepEqual(show.logoPlan,{layout:'frame',items:rows.map(({id,version})=>({id,version,role:'badge'}))});
+    for(const row of rows) assert(!JSON.stringify([h.requests,h.turns,h.admitted,turn.result]).includes(row.id));
+    await h.turn('Nestor, dessine un bateau avec les logos Mont et Vague.',id(730),{channel});
+    assert.equal(h.admitted.length,1);
+  }
+});
+
+test('unknown or ambiguous shares stop before inference, unavailable primary never supplies a plan',async t=>{
+  const library = require('../../../src/services/images/familyVisuals');
+  const rows = ['Mont','Mont','Vague'].map((name,i)=>({id:id(771+i),name,version:1,uses:['sticker']}));
+  t.mock.method(library,'list',async()=>rows);
+  const h = fixture({busy:false,drawInput:'Dessine un bateau'});
+  const missing=await h.turn('Dessine un bateau avec les logos Inconnu et Vague.',id(761));
+  assert.match(missing.result.reply.text,/trouve pas/);
+  const duplicate=await h.turn('Dessine un bateau avec les logos Mont et Vague.',id(762));
+  assert.match(duplicate.result.reply.text,/même nom/);
+  assert.equal(h.admitted.length+h.requests.length,0);
+  rows.shift();
+  const unavailable=fixture({busy:false,drawInput:'Dessine un bateau',continuityAvailable:false});
+  const blocked=await unavailable.turn('Dessine un bateau avec les logos Mont et Vague.',id(763));
+  assert(!blocked.frames.some(frame=>frame.logoPlan));
+  assert.equal(unavailable.sent.length+unavailable.admitted.length,0);
 });

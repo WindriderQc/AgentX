@@ -38,19 +38,37 @@ export function matchRule(rules, { from, subject } = {}) {
   return matches.sort((left, right) => specificity(right) - specificity(left))[0] || null;
 }
 
-// A missing Core never blocks triage: the model simply classifies everything.
-export async function loadRules(config, fetchImpl = globalThis.fetch) {
+// A scheduled pass may only proceed on a fresh, complete set of enabled
+// rules. In particular, a missing subject constraint would widen a rule.
+function validScheduledRules(rules) {
+  const ids = new Set();
+  for (const row of rules) {
+    if (row?.enabled !== true || typeof row.id !== "string" || !/^[a-f0-9]{24}$/.test(row.id)
+        || ids.has(row.id) || !RULE_CATEGORIES.includes(row.category)
+        || typeof row.subjectContains !== "string" || row.subjectContains.length > 120
+        || typeof row.from !== "string" || row.from.length > 200
+        || !/^(?:[a-z0-9._%+'-]+@[a-z0-9.-]+|@[a-z0-9-]+(?:\.[a-z0-9-]+)*)\.[a-z]{2,}$/.test(row.from)) return false;
+    ids.add(row.id);
+  }
+  return true;
+}
+
+export class ScheduledRulesUnavailable extends Error {}
+
+export async function loadRules(config, fetchImpl = globalThis.fetch, { scheduled = false } = {}) {
   const url = `${String(config.coreUrl || "").replace(/\/$/, "")}/api/secretary/triage-rules?enabled=true`;
-  if (cache.url === url && Date.now() - cache.at < RULES_TTL_MS) return cache.rules;
+  if (!scheduled && cache.url === url && Date.now() - cache.at < RULES_TTL_MS) return cache.rules;
   try {
-    const response = await fetchImpl(url, { signal: AbortSignal.timeout(3000) });
+    const response = await fetchImpl(url, { signal: AbortSignal.timeout(3000), redirect: "error" });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const body = await response.json();
     const rules = body?.data?.rules;
-    if (!Array.isArray(rules)) throw new Error("invalid rules response");
-    cache = { url, at: Date.now(), rules };
+    if (!Array.isArray(rules) || (scheduled && (body.ok === false || body.status === "error"
+        || !validScheduledRules(rules)))) throw new Error("invalid rules response");
+    if (!scheduled) cache = { url, at: Date.now(), rules };
     return rules;
   } catch {
+    if (scheduled) throw new ScheduledRulesUnavailable("Scheduled Gmail triage requires a verified set of Core rules");
     // A revoked or edited rule must not keep classifying during an outage.
     return [];
   }

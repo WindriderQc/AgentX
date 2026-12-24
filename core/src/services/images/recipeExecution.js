@@ -29,7 +29,7 @@ function assertRecipe(expected, profile) {
 
 function buildExecution(profile, request, references, id) {
   const graph = workflow(profile, request, references, id);
-  return { version: 1, builder: { ...BUILDER, version: profile.sampling === SAMPLING ? 2 : BUILDER.version }, graph,
+  return { version: 1, builder: { ...BUILDER, version: profile.family === 'flux3-distilled' ? 3 : profile.sampling === SAMPLING ? 2 : BUILDER.version }, graph,
     graphSha256: crypto.createHash('sha256').update(JSON.stringify(graph)).digest('hex'),
     parameters: { width: request.width, height: request.height, seed: request.seed, steps: profile.steps } };
 }

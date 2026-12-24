@@ -2,6 +2,11 @@
 
 const THINKING_TAG_REGEX = /<think>([\s\S]*?)(?:<\/think>|$)/gi;
 
+// Unified diff context can end in a single meaningful space.
+function visibleContent(content) {
+  return content.replace(THINKING_TAG_REGEX, '');
+}
+
 /** Separate visible output from explicit <think> blocks without guessing from a model name. */
 function extractThinkingBlocks(content, existingThinking = null) {
   if (!content) return { content: content || '', thinking: existingThinking || null };
@@ -14,7 +19,7 @@ function extractThinkingBlocks(content, existingThinking = null) {
     if (thinking) thinkingParts.push(thinking);
   }
 
-  const cleanedContent = content.replace(THINKING_TAG_REGEX, '').trim();
+  const cleanedContent = visibleContent(content).trim();
   const extracted = thinkingParts.length ? thinkingParts.join('\n\n') : null;
   return {
     content: cleanedContent,
@@ -40,4 +45,4 @@ function buildOllamaPayload({ model, messages, options = {}, streamEnabled = fal
   return payload;
 }
 
-module.exports = { extractThinkingBlocks, buildOllamaPayload };
+module.exports = { extractThinkingBlocks, buildOllamaPayload, visibleContent };

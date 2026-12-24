@@ -166,9 +166,12 @@ function createRoutingSnapshotCache({
       ? slot.pending
       : null;
     const age = slot.held ? now() - slot.held.builtAt : Infinity;
-    if (age < fresh) return slot.held.snapshot;
+    // A caller polling a topology transition needs a current observation.
+    // Join the same build as other readers without invalidating their cache.
+    const maxAge = Number.isFinite(options.maxAgeMs) ? Math.max(0, options.maxAgeMs) : Infinity;
+    if (age < fresh && age < maxAge) return slot.held.snapshot;
     // The exact-artifact view is an authority: its verdict is never served stale.
-    if (!exact && age < staleMs()) {
+    if (!exact && age < staleMs() && age < maxAge) {
       if (!underway) start(slot, options, version, fresh, true);
       return slot.held.snapshot;
     }

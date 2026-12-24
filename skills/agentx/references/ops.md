@@ -14,6 +14,8 @@ scope, or asked first). Exact routes: [endpoints](endpoints.md).
 - Keep timestamps, stale or partial states and unavailable components in the
   answer. A read is a moment: it does not prove a model is active now.
 
+For parallel maintenance, [preview and claim the affected resources](dev.md#maintenance-leases).
+
 ## Service directory
 
 Start with the domain for the question. Owner and operator reads require

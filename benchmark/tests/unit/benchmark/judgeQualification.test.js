@@ -17,6 +17,7 @@ const {
     currentReferenceFingerprint,
     getQualificationRecord,
     listQualifications,
+    qualifiedReplayRecords,
     recordAccuracyCalibration,
     versionsOf
 } = require('../../../src/services/benchmark/judgeQualification');
@@ -225,6 +226,44 @@ describe('judge qualification records', () => {
     });
 });
 
+describe('historical replay qualification', () => {
+    const count = require('../../../data/judge-calibration-set.json').length;
+    const save = (fields = {}, overrides = {}) => recordAccuracyCalibration({
+        ...report({ total: count, scored: count, ...fields }), ...overrides
+    });
+    const jobs = (...records) => records.map(r => ({
+        judgeHost: JUDGE.host, judgeModel: JUDGE.model, qualificationId: r.id
+    }));
+
+    test('a renewal preserves earlier grades, an incomplete run never decides, a failure revokes both', async () => {
+        const first = await save();
+        expect((await qualifiedReplayRecords(jobs(first))).get(first.id)?.id).toBe(first.id);
+        const interrupted = await save({ scored: 3 });
+        expect((await listQualifications()).records[0]).toMatchObject({
+            id: interrupted.id, current: { decisive_record_id: first.id }
+        });
+        expect((await qualifiedReplayRecords(jobs(first))).get(first.id)?.id).toBe(first.id);
+        const second = await save();
+        const both = jobs(first, second);
+        expect(await qualifiedReplayRecords(both)).toEqual(new Map([[first.id, second], [second.id, second]]));
+        await save({ scored: 5 });
+        expect((await qualifiedReplayRecords(both)).get(first.id)?.id).toBe(second.id);
+        await save({ mae: 2.4 });
+        expect(await qualifiedReplayRecords(both)).toEqual(new Map());
+        await save({ scored: 9 });
+        expect(await qualifiedReplayRecords(both)).toEqual(new Map());
+    });
+
+    test('renewal cannot replace missing, failed, stale or incomplete original evidence', async () => {
+        const invalid = [await save({ mae: 3 }), await save({ scored: 2 }), await save({ total: 4, scored: 4 }),
+            await save({}, { scorer_version: '1.0.0' }), await save({}, { reference_fingerprint: 'a'.repeat(64) }),
+            await save({}, { reference_source: 'other' }), { id: 'c'.repeat(24) }];
+        const valid = await save();
+        await save({ mae: 3 }, { judge_config: judgeConfig(JUDGE, { seed: 42 }) });
+        expect(await qualifiedReplayRecords(jobs(...invalid, valid))).toEqual(new Map([[valid.id, valid]]));
+    });
+});
+
 describe('judge validation per prompt category (#397)', () => {
     const results = [
         { id: 'c1', category: 'math', gold_score: 10, judge_score: 9, abs_diff: 1 },
@@ -240,6 +279,19 @@ describe('judge validation per prompt category (#397)', () => {
         const set = require('../../../data/judge-calibration-set.json');
         return { ...buildAccuracyCalibrationReport({ host: JUDGE.host, model: JUDGE.model, summary: summary(overrides), results, calibrationSet: set }), judge_config: judgeConfig() };
     };
+
+    test.each([false, true])('category MAE preserves the original decision precision (counts present %s)', async exact => {
+        const items = Array.from({ length: 21 }, (_, i) => ({
+            id: 'case-' + i, category: 'math', gold_score: 5, judge_score: i ? 6.5 : 6.6,
+            abs_diff: i ? 1.5 : 1.6, scoring_method: 'decomposed'
+        }));
+        items.push({ id: 'other', category: 'creative', gold_score: 9, judge_score: 9, abs_diff: 0, scoring_method: 'decomposed' });
+        const record = calibration({ total: 22, scored: 22, mae: 1.44, ordering: { accuracy_ties_half: 100 } });
+        if (exact) record.qualification_counts = { absolute_error_tenths: 316, comparable_pairs: 21, ordered_half_pairs: 42 };
+        await recordAccuracyCalibration({ ...record, results: items });
+        const { math } = await assessJudgeCategories(JUDGE, ['math']);
+        expect(math).toMatchObject({ cases: 21, mae: 1.5, status: exact ? 'failed' : 'validated' });
+    });
 
     test('a qualified judge is validated where its calibration cases agree, and named where they do not', async () => {
         await recordAccuracyCalibration(calibration());
@@ -372,5 +424,54 @@ describe('qualification belongs to the recorded execution contract', () => {
             expect(row.judgeTargets.some(judge => judge.model === 'old-secondary')).toBe(true);
             expect(row.judgeTargets.some(judge => judge.qualification_contract?.settings.seed === null)).toBe(true);
         } finally { await BenchmarkResult.collection.deleteMany({ batch_id: batchId }); }
+    });
+});
+
+describe('candidate blind controls', () => {
+    const { randomUUID } = require('node:crypto');
+    const { CANDIDATE_SCORER_VERSION } = require('../../../src/services/scoring/candidateRubric');
+    const { CONTROL_PURPOSE } = require('../../../src/services/benchmark/blindQualification');
+    const { judgeFor, validateRequest } = require('../../../src/services/benchmark/gradeReplayRequest');
+    const refs = require('../../../data/judge-calibration-set.json');
+    function candidateReport() {
+        return { ...report({ total: refs.length, scored: refs.length }), scorer_version: CANDIDATE_SCORER_VERSION,
+            results: refs.map(({ id, category, gold_score }) => ({ id, category, gold_score,
+                judge_score: gold_score, abs_diff: 0, scoring_method: 'decomposed', attention_check: { passed: true } })) };
+    }
+    function control(record) {
+        return { scorerVersion: CANDIDATE_SCORER_VERSION, purpose: CONTROL_PURPOSE, sources: [],
+            qualificationId: record.id, qualificationFingerprint: record.qualification_contract_fingerprint,
+            requestId: 'control-' + 'a'.repeat(32), queueRequestId: randomUUID(), dispatchId: randomUUID(),
+            temporaryJudge: { seriesId: 'series-' + 'b'.repeat(32), profileFingerprint: 'c'.repeat(64) } };
+    }
+
+    test('only a temporary judge with empty sources and a current decisive math pass can read controls', async () => {
+        const request = control(await recordAccuracyCalibration(candidateReport()));
+        await expect(judgeFor(request, ['math'])).resolves.toEqual(judgeConfig());
+        for (const changes of [{ sources: [{}] }, { purpose: 'numeric-reasoning-v2' },
+            { scorerVersion: '2.25.0-rc.99' }, { temporaryJudge: null }]) {
+            expect(() => validateRequest({ ...request, ...changes })).toThrow('REPLAY_INVALID_REQUEST');
+        }
+        const { temporaryJudge, ...unbound } = request;
+        expect(() => validateRequest(unbound)).toThrow('REPLAY_INVALID_REQUEST');
+        await expect(judgeFor(request, ['agent'])).rejects.toThrow('REPLAY_NOT_QUALIFIED');
+        await expect(judgeFor({ ...request, qualificationFingerprint: 'c'.repeat(64) }, ['math'])).rejects.toThrow('REPLAY_NOT_QUALIFIED');
+        await expect(judgeFor({ ...request, scorerVersion: SCORER_VERSION }, ['math'])).rejects.toThrow('REPLAY_NOT_QUALIFIED');
+        const failed = await recordAccuracyCalibration({ ...candidateReport(), valid: false });
+        await expect(judgeFor(request, ['math'])).rejects.toThrow('REPLAY_NOT_QUALIFIED');
+        await expect(judgeFor(control(failed), ['math'])).rejects.toThrow('REPLAY_NOT_QUALIFIED');
+    });
+
+    test.each([
+        ['active version', r => { r.scorer_version = SCORER_VERSION; }],
+        ['old references', r => { r.reference_fingerprint = 'old'; }],
+        ['missing case', r => { r.results.pop(); }],
+        ['incomplete measurement', r => { r.scored--; }],
+        ['unvalidated math', r => { for (const item of r.results) if (item.category === 'math') item.abs_diff = 2; }]
+    ])('rejects a nominal pass with %s', async (_reason, mutate) => {
+        const input = candidateReport();
+        mutate(input);
+        const request = control(await recordAccuracyCalibration(input));
+        await expect(judgeFor(request, ['math'])).rejects.toThrow('REPLAY_NOT_QUALIFIED');
     });
 });

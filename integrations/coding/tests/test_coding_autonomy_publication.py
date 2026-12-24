@@ -98,6 +98,29 @@ class PublicationTest(unittest.TestCase):
             publication.publish(self.runner, Path(self.tmp.name), self.intent, self.path, 'synthetic-token')
         self.assertEqual(self.mutations, [])
 
+    def test_codex_refuses_advanced_original_pr_before_publication(self):
+        self.pr = self.make_pr()
+        reviewed = 'b' * 40
+        self.intent.update(reviewedHead=reviewed, expectedPR={**self.identity, 'number': 42, 'head': reviewed})
+        self.pr['head']['sha'] = 'c' * 40
+        with self.assertRaisesRegex(RuntimeError, 'Codex review'):
+            publication.publish(self.runner, Path(self.tmp.name), self.intent, self.path, 'synthetic-token')
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.mutations, [])
+
+    def test_codex_does_not_patch_another_head_after_push(self):
+        self.pr = self.make_pr()
+        reviewed = self.pr['head']['sha'] = 'b' * 40
+        self.intent.update(reviewedHead=reviewed, expectedPR={**self.identity, 'number': 42, 'head': reviewed})
+        def git(workspace, *args, **kwargs):
+            if 'push' in args:
+                self.mutations.append('push')
+                self.pr['head']['sha'] = 'c' * 40
+        self.runner.git = git
+        with self.assertRaises(publication.PublicationUnknown):
+            publication.publish(self.runner, Path(self.tmp.name), self.intent, self.path, 'synthetic-token')
+        self.assertEqual(self.mutations, ['push'])
+
     def test_changed_target_or_fork_refuses_before_push(self):
         for field in ('ref', 'repo'):
             self.pr = self.make_pr()

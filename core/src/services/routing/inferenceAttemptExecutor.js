@@ -329,8 +329,12 @@ async function executeAdmittedOllamaAttempt(options, dependencies = {}) {
   try {
     const result = await executeOllamaAttempt({ ...options, signal: scope.signal }, dependencies);
     scope.admission.assertActive();
-    await scope.admission.complete();
-    return { ...result, waits: scope.waits, promptCache: scope.promptCache };
+    const settlement = await scope.admission.complete();
+    // Only the local executor can attest completion. Never forward an admission
+    // credential or take a release flag from the provider's response body.
+    const localReceipt = options.receiptRunId && options.requestId && result.ok && settlement?.released === true
+      ? { requestId: options.requestId, runId: options.receiptRunId, released: true } : null;
+    return { ...result, waits: scope.waits, promptCache: scope.promptCache, ...(localReceipt && { localReceipt }) };
   } catch (error) {
     error.inferenceWaits ??= scope.waits;
     error.inferencePromptCache ??= scope.promptCache;

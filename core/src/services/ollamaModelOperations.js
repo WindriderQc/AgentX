@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const fetch = require('node-fetch');
 const { getFetchOptions } = require('../helpers/httpAgent');
 const { beginRuntimeMutation } = require('./runtimeMutationLeaseService');
+const { HOST_SCOPE } = require('./runtimeDeployGate');
 const { enforceHostPin } = require('./hostPinGuard');
 
 const DEFAULT_PULL_TIMEOUT_MS = 30 * 60 * 1000;
@@ -74,7 +75,9 @@ async function runRuntimeMutation({ host, name, action, principal, signal, timeo
   const lifecycle = await beginRuntimeMutation({
     principal: principal || 'core-runtime-mutation',
     requestId: `ollama-${action}:${crypto.randomUUID()}`,
-    scope: `ollama-${action}:${host}:${name}`,
+    ...(action === 'stop'
+      ? { scope: HOST_SCOPE, hosts: [host] }
+      : { scope: `ollama-${action}:${host}:${name}` }),
     ttlMs: timeoutMs,
     signal
   });

@@ -70,9 +70,9 @@ function composePersonalBriefing(tasks = [], now = new Date(), options = {}) {
   const focusTask = shown[0]?.task || null;
   const lines = ["Bonjour Dad — voici l'essentiel."];
   if (!shown.length) lines.push(dossierReviews.length ? 'Une revue de dossier attend votre décision.' : "Rien d'urgent dans la liste aujourd'hui.");
-  for (const { task, prefix } of shown) lines.push(`${prefix} : ${clipTitle(task.title)}`);
+  for (const { task, prefix } of shown) lines.push(`${prefix} : #${task.id} ${clipTitle(task.title)}`);
   // The scheduled delivery and Dad's reply may use different agent sessions.
-  if (focusTask) lines.push(`Pour la tâche #${focusTask.id} : faite, à reporter (avec une date) ou encore utile ?`);
+  if (focusTask) lines.push(`Pour la tâche #${focusTask.id} (v${focusTask.revision}) : faite, à reporter (avec une date) ou encore utile ?`);
 
   const hidden = urgent.length - shown.length;
   // Order is priority: when six lines overflow, the last ones drop first.
@@ -95,9 +95,12 @@ function composePersonalBriefing(tasks = [], now = new Date(), options = {}) {
     lines,
     focus: focusTask ? {
       id: focusTask.id,
+      revision: focusTask.revision,
       title: focusTask.title,
       lane: focusTask.lane,
-      dueAt: focusTask.dueAt
+      dueAt: focusTask.dueAt,
+      dueDate: focusTask.dueDate,
+      timeZone
     } : null,
     counts: {
       open: open.length,

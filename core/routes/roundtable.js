@@ -3,6 +3,7 @@
  *
  * POST   /                      — start a new discussion
  * GET    /                      — list past discussions (paginated)
+ * GET    /mirror/recent        — read the latest ten discussions without closing stale sessions
  * GET    /defaults              — default panel + synthesizer config
  * GET    /active                — current running/pending roundtable (if any)
  * GET    /:id                   — full document
@@ -19,7 +20,7 @@ const express = require('express');
 const router = express.Router();
 const logger = require('../config/logger');
 const roundtableService = require('../src/services/roundtable');
-const { listOpenClawAgents } = require('../src/services/roundtable/runtimeParticipantAdapter');
+const { listOpenClawAgents, listHermesAgents } = require('../src/services/roundtable/runtimeParticipantAdapter');
 const Roundtable = require('../models/Roundtable');
 const { requireTypedConfirmation } = require('../src/helpers/typedConfirmation');
 
@@ -121,6 +122,18 @@ router.get('/', async (req, res) => {
   }
 });
 
+// The mirror can report a refusal on a lost GET only if the read never writes.
+// Use two path segments so older servers cannot interpret this as a session ID.
+router.get('/mirror/recent', async (_req, res) => {
+  try {
+    const { docs } = await roundtableService.listRoundtables({ limit: 10, readOnly: true });
+    res.json({ status: 'ok', data: docs });
+  } catch (err) {
+    logger.error('GET /api/roundtable/mirror/recent failed', { error: err.message });
+    res.status(500).json({ status: 'error', message: 'Council sessions unavailable' });
+  }
+});
+
 router.get('/defaults', async (_req, res) => {
   try {
     const [defaults, openclawAgents] = await Promise.all([roundtableService.getCouncilDefaults(), listOpenClawAgents()]);
@@ -128,8 +141,9 @@ router.get('/defaults', async (_req, res) => {
       status: 'ok',
       data: {
         ...defaults,
-        // The OpenClaw agents a Council may seat; empty when runtime participants are off.
-        openclawAgents,
+        // The available team seats are empty when runtime participants are off.
+        openclawAgents, hermesAgents: listHermesAgents(),
+        openclawRetired: require('../src/services/openClawRetirement').openClawRetired(),
         options: roundtableService.COUNCIL_OPTIONS,
         policy: {
           canonicalSurface: '/council',

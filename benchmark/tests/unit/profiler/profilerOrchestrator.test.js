@@ -470,6 +470,25 @@ describe('profile', () => {
     });
   });
 
+  it('passes Full depth, the measured baseline context and claim guards to the thinking probe', async () => {
+    settingsService.getAll.mockResolvedValueOnce({
+      maxPromptTokens: 512, numPredict: 32, testTimeoutSec: 30,
+      throughputSamples: 1, thinkingProbeEnabled: true, collectHardwareTelemetry: false
+    });
+    const test = hostTestService.testModelOnHost.getMockImplementation();
+    hostTestService.testModelOnHost.mockImplementation(async () => ({ ...await test(), numCtx: 32768 }));
+    const signal = new AbortController().signal;
+    const assertClaimActive = jest.fn();
+    const stopped = Object.assign(new Error('stopped at probe'), { code: 'BENCHMARK_CLAIM_STOPPED' });
+    thinkingProfileService.profileThinkingBehavior.mockRejectedValueOnce(stopped);
+    await expect(orchestrator.profile(MODEL, HOST_ID, HOST_URL, 'full', {
+      ...PROFILE_OPTIONS, signal, assertClaimActive
+    })).rejects.toBe(stopped);
+    expect(thinkingProfileService.profileThinkingBehavior).toHaveBeenCalledWith(MODEL, HOST_URL,
+      expect.objectContaining({ depth: 'full', numCtx: 32768, maxNumCtx: 32768, numPredict: 512,
+        signal, assertClaimActive }));
+  });
+
   it('probes thinking at the already-loaded throughput context', async () => {
     settingsService.getAll.mockResolvedValue({
       maxPromptTokens: 512,

@@ -20,6 +20,17 @@ jest.mock('../../surfaces/household/conversation-agent', () => {
   return { ...actual, createAgentClient: () => agent, agentForTest: agent };
 });
 
+// A native test has an explicit synthetic gateway. The default stays local.
+const useNativeFixture = () => Object.assign(process.env, {
+  OPENCLAW_GATEWAY_URL: 'http://127.0.0.1:1', OPENCLAW_GATEWAY_TOKEN: 'fixture'
+});
+const originalGateway = [process.env.OPENCLAW_GATEWAY_URL, process.env.OPENCLAW_GATEWAY_TOKEN];
+afterEach(() => {
+  ['OPENCLAW_GATEWAY_URL', 'OPENCLAW_GATEWAY_TOKEN'].forEach((key, index) => {
+    if (originalGateway[index] == null) delete process.env[key];
+    else process.env[key] = originalGateway[index];
+  });
+});
 const request = require('supertest');
 const { app } = require('../../src/app');
 const PipelineTask = require('../../models/PipelineTask');
@@ -290,6 +301,7 @@ describe('built-in Household surface on Core', () => {
     }
   });
   test('personal native turns carry the selected Core notes as turn context, spoken or typed, never in the instructions', async () => {
+    useNativeFixture();
     const note = 'Synthetic observatory voice context remains available.';
     await request(app).post('/api/voice-personas/private/notes').send({ operation: 'remember', text: note, kind: 'preference' }).expect(200);
     const staleSchedule = 'Synthetic archived son prochain quand schedule.';
@@ -896,6 +908,7 @@ describe('built-in Household surface on Core', () => {
         })() };
       }
     });
+    useNativeFixture();
     agentForTest.mockImplementationOnce(native).mockImplementationOnce(native);
     try {
       const base = '/api/voice-personas/private/sessions';
@@ -937,6 +950,7 @@ describe('built-in Household surface on Core', () => {
         })() };
       }
     });
+    useNativeFixture();
     agentForTest.mockImplementationOnce(native);
     try {
       const base = '/api/voice-personas/private/sessions';
@@ -993,6 +1007,7 @@ describe('built-in Household surface on Core', () => {
           })() };
         }
       });
+      useNativeFixture();
       agentForTest.mockImplementationOnce(native);
       const base = '/api/voice-personas/private/sessions';
       const id = (await request(app).post(base).send({ packId: 'personal_operator', backend: 'openclaw' }).expect(201)).body.data.session.sessionId;
@@ -1051,6 +1066,7 @@ describe('built-in Household surface on Core', () => {
         })() };
       }
     });
+    useNativeFixture();
     agentForTest.mockImplementationOnce(native);
     const base = '/api/voice-personas/private/sessions';
     const id = (await request(app).post(base).send({ packId: 'personal_operator', backend: 'openclaw' }).expect(201)).body.data.session.sessionId;
@@ -1096,7 +1112,11 @@ describe('built-in Household surface on Core', () => {
     expect(turn.body.data.reply.text).toBe('Synthetic response');
     expect(turn.body.data.speaker).toMatchObject({ agentId: 'main', personaId: 'nestor', personaVersion: 1, name: 'Nestor · Majordome' });
     expect(turn.body.data.reply.speaker).toEqual(turn.body.data.speaker);
-    expect(turn.body.data.tools.status).toBe('not_supported');
+    // The weather reader is available even on an unrelated turn. No
+    // service should be called merely because the tool is offered.
+    expect(turn.body.data.tools).toMatchObject({
+      status: 'observed', authority: 'agentx/core', offered: ['source_read'], receipts: []
+    });
     const canonical = await Conversation.findOne({ 'surfaceSession.sessionId': id }).lean();
     expect(canonical.messages.map(message => message.content)).toEqual(['Synthetic private input', 'Synthetic response']);
     expect(canonical.surfaceSession.turnCount).toBe(1);

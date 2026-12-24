@@ -44,7 +44,7 @@ test('the active native engine identifies what leaves Core and its own retained 
   assert.equal(policy.sourceNotice({ ...runtime, protectedSourcesLocalOnly: true }, 'hermes'), '');
 });
 
-test('family never offers or selects Hermes, including a shared personal default or saved selection', () => {
+test('family never offers or selects personal Hermes, including a shared default or saved selection', () => {
   const policy = engines(), runtime = { defaultBackend: 'hermes', hermesConfigured: true };
   assert.equal(policy.available(runtime, true).includes('hermes'), false);
   assert.equal(policy.choose(runtime, true, 'hermes'), 'openclaw');
@@ -52,7 +52,22 @@ test('family never offers or selects Hermes, including a shared personal default
   assert.equal(policy.available({ hermesConfigured: 'true' }, false).includes('hermes'), false);
 });
 
-test('the rendered engine picker omits Hermes for family and unconfigured instances', async () => {
+test('family Hermes needs both a dedicated default and a family capability, independently of personal Hermes', () => {
+  const policy = engines(), runtime = { defaultBackend: 'agentx', familyDefaultBackend: 'hermes', hermesConfigured: false,
+    inputCapabilities: { family: { agentx: {}, hermes: { attachments: false, ephemeral: false } }, personal: { agentx: {} } } };
+  assert.equal(policy.choose(runtime, true), 'hermes');
+  assert.equal(policy.choose(runtime, true, 'agentx'), 'agentx', 'resumed sessions keep their engine');
+  assert.equal(policy.choose(runtime, false, 'hermes'), 'agentx');
+  for (const invalid of [{ familyDefaultBackend: 'agentx', defaultBackend: 'hermes' },
+    { familyDefaultBackend: undefined, defaultBackend: 'hermes', hermesConfigured: true },
+    { inputCapabilities: { family: { agentx: {} }, personal: { hermes: {} } } },
+    { protectedSourcesLocalOnly: true }]) {
+    assert.deepEqual([...policy.available({ ...runtime, ...invalid }, true)], ['agentx']);
+    assert.equal(policy.choose({ ...runtime, ...invalid }, true, 'hermes'), 'agentx');
+  }
+});
+
+test('the rendered engine picker omits personal Hermes for family and unconfigured instances', async () => {
   for (const family of [false, true]) for (const configured of [false, true]) {
     const app = { innerHTML: '' }, stop = new Error('markup rendered');
     const context = { window: { ConversationComposer: { mount() { throw stop; } } },

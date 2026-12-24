@@ -72,6 +72,17 @@ Household requests only the image formats it can serve, so newer videos in an
 album do not fill its 25-candidate window. It still searches file and folder
 names in the same inventory; no image content or EXIF is indexed.
 
+`GET /api/v1/storage/files/image-identities` accepts only `root`, a normalized
+absolute directory below `/`. It reads indexed image records for DiskX without
+opening files or starting a scan. `total` counts indexed files before exclusions,
+`skipped` counts invalid paths and Spotify caches, and `unidentified` counts
+remaining files without a usable SHA-256. Each `identities` entry holds the
+SHA-256, copy count with a current size and modification fingerprint, and copy
+count with a stale or absent fingerprint. Core applies gallery exclusions and
+matches only current identities to analysis cards. Paths stay in Data.
+The read fails as a whole above 100,000 indexed files (422) or if the MongoDB
+cursor fails or exceeds its five-second limit (503).
+
 Enable Compose profile `data` when needed. Data does not read `AGENTX_PROFILE`:
 it starts in either profile and reads only its own collections of the shared
 database, and its database browser lists only its allowlisted collections. Core uses `DATAAPI_BASE_URL`; the
@@ -228,6 +239,53 @@ only appears in a later run, once the stored duplicates have been removed. `GET 
 requested (TTL index). New indexes on `nas_files`, `livedata_points`,
 `dedup_report_details` and `network_scan_requests` are built at the first start
 after an upgrade.
+
+### Missing image fingerprints
+
+The native collector's `candidates` mode compares sizes to find possible
+duplicates. An image with a unique size can therefore remain unidentified
+after a successful scan. The Data operator command
+[`scripts/image-fingerprints.js`](scripts/image-fingerprints.js) reads only
+indexed images missing both SHA-256 and its fingerprint. A fresh scan is
+needed for stale metadata. Existing hashes, excluded Spotify caches and
+non-image files are outside this command.
+
+Use a one-shot Data container with the same network and database as Data.
+Bind the verified image directory read-only at its exact canonical indexed
+path, below the configured collector root. The operator checks that the
+physical and indexed roots correspond. The Linux command checks the mount,
+index identity, file type, size and timestamps and refuses links. As with
+the collector, the initial index records modification time in whole seconds.
+Do not use a writable source or an alias for a different directory.
+
+```sh
+docker compose run --rm --no-deps -T --entrypoint node \
+  -v "$VERIFIED_DIRECTORY:$INDEXED_ROOT:ro" data scripts/image-fingerprints.js < request.json
+```
+
+Keep requests and results private. Each invocation reads one JSON object
+on stdin and emits one result. Follow [Core queue admission](../docs/HEAVY_WORK_QUEUE.md).
+
+1. Prepare `{"op":"plan","root":"/example/images","host":"http://nas:11434","maxFiles":64,"maxBytes":134217728}`
+   using the actual indexed root and registered NAS endpoint. This reads the
+   index only. Limits are 256 files and 512 MiB. A null plan means no eligible
+   row fit this budget. It does not prove complete coverage.
+2. Preserve `plan` unchanged. Submit the returned `queue` fields with an
+   operator executor, receipt reference, source, title and approved window.
+   Reserve and begin that same request. Use `op` equal to `run`, the saved
+   `plan`, `queueId`, `dispatchId`, `receiptRef` and `confirmation` equal to
+   `HASH_ONLY_INDEXED_IMAGES`. The command checks Core dispatch and voice
+   inactivity before each file. It takes native overlapping-root admission
+   and writes only the new hash evidence and its own scan record. It never
+   finalizes an external inventory, prunes a path or runs inference.
+3. Reconcile with `{"op":"status","plan":...}`. Verify the scan and dispatch
+   identifiers and `counts.hashed` against the plan. A completed or failed
+   operation retains its recorded result. Finish the original Core operator
+   receipt after confirming release. A failed prefix remains indexed. A new
+   plan selects the remaining files after reconciliation. For `unknown`,
+   `hashing`, an interrupted scan or a lost response, inspect the original
+   attempt and its process, scan record and index rows before any further
+   work. Never remove a coordination record to retry a write.
 
 ### Duplicate-review decisions
 
@@ -444,6 +502,57 @@ that does not parse is refused with HTTP 400 and changes no device. With
 `pruneMissing`, a result without any valid device marks nothing offline and
 says so in `pruneSkipped`. The collector gives up on a Data request after
 `NETWORK_AGENT_HTTP_TIMEOUT_MS` (default 15000).
+
+### Network identity, coverage and history
+
+Data matches MACs case-insensitively across colon and hyphen spellings.
+New MACs use uppercase with colons. An existing row keeps its original
+spelling, ID, first sighting, owner fields, hardware and extensions. Multiple
+existing rows matching one MAC are flagged for review and kept separately.
+A MAC-less report cannot take over a MAC's alias. Use a record ID for edits.
+
+Each row retains sightings per collector. The top-level scanSource remains
+the most recent reporter for older clients. A successful scheduled sweep
+carries sweepStartedAt (Unix milliseconds) and the collector's IPv4 CIDR.
+Data ignores a repeated or older sweep from the same collector. Keep collector
+clocks synchronized and configure distinct stable scanner IDs. A single Data
+process serializes ingests per database. Do not run multiple ingestion writers.
+
+Set NETWORK_AGENT_PRUNE=true on a collector to count missing devices. A
+departure requires two consecutive eligible misses from the same collector
+and no fresh positive sighting elsewhere. An address visibly reassigned to
+another MAC retires that source's old claim immediately. A full sweep needs
+a nonempty, valid, unambiguous report within the declared CIDR. Native XML
+must also show successful completion and matching address and live-host
+counts. Empty, rejected, manual and unversioned results never count as misses.
+A partial read can still contribute positive evidence. A silent collector
+does not generate mass departures. The existing observation windows still
+age the last sighting. The API distinguishes online from confirmed for alerts.
+
+GET /api/v1/network/devices/:id/history uses the retained Mongo record ID.
+Core relays it at /api/data-toolbox/network/devices/:id/history. Optional
+limit is 1–200 (default 50). Pass the returned next ID as before to continue
+from newest to oldest. The network_device_history collection has no TTL.
+The matching activity entries use the ordinary activity retention window.
+Data commits pending transitions on the device before writing history. A
+later nonempty ingest retries interrupted history writes by immutable ID.
+History starts when observations arrive. No earlier events are invented.
+
+GET /api/v1/network/changes merges first inventory records and retained
+transitions in descending time order. Supply since (inclusive Unix milliseconds),
+limit (1–20, default 10) and the returned next token as before, keeping since
+fixed. Two bounded indexed reads use time, ID and record kind to break ties.
+A first record can coincide with an IP reassignment or identity conflict.
+For legacy records the original source and address can be unknown. Do not use
+the latest sighting to fill them in. GET /api/v1/network/agents supplies
+collector states and coverage independently of the device list.
+
+Before rollout, take and verify a private database backup. Deploy Data first,
+then the native collectors and Core. Existing rows are adapted on observation.
+No rewrite, deletion or index replacement is needed for this change. Keep
+network_device_history and network_sweep_state in backups. Before rolling
+back, pause ingestion and check pendingNetworkEvents. Preserve both new
+collections and the device fields even when running the previous version.
 
 A finished scan removes the index rows it did not see, one root at a time. A
 root where the scan indexed no file keeps its rows and the scan ends `partial`
@@ -966,6 +1075,11 @@ field, a message over 300 characters or a `meta` over 4 KiB are refused.
 | `collector.back` | a collector reported silent reports again | info |
 | `gpu.host_stale` | a GPU host that was sampled has had no successful sample for 5 minutes; `meta.lastError` says why when the collector reported an error | warning |
 | `gpu.host_recovered` | a stale GPU host is sampled again | info |
+| `network.device_ip_changed` | a stable MAC moves to a different IP, with previousIp | info |
+| `network.ip_reassigned` | a known address has a new MAC owner, with previousMac | info |
+| `network.device_offline` | a confirmed departure or address reassignment leaves no fresh observer | info |
+| `network.device_returned` | an offline identity is seen again | info |
+| `network.device_identity_conflict` | contradictory sightings or ambiguous historical identities need review | warning |
 | `network.device_first_seen` | a sweep inserts a device the inventory did not hold (`meta.ip`, `meta.mac`, `meta.vendor`, `meta.hostname`); more than 25 new devices in one sweep make one summary event with `meta.count` | info |
 | `janitor.run_finished` | a janitor profile run ends; `meta.status` is `complete` or `failed` | info, error |
 | `livedata.feed_failing` | a live feed fails three runs in a row (one run for a feed fetched less often than every 5 minutes) | warning |

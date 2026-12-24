@@ -103,13 +103,110 @@ def diagnostics(request, origin, check, token):
     return [entry for entry in entries if entry][:12]
 
 
+# Labels are evidence of coverage, not an execution trace. Match ordinary
+# descriptions by word, including components of script and build task names.
+VERIFICATION_STEP = re.compile(
+    r'unittest|pytest|smoke|Compose renders|Scripts parse|round trip'
+    r'|\b(?:tests?|testing|testsuite|testng|testcafe|testem|testr|runtests?|gotestsum|vitest|ctest|nextest|vstest'
+    r'|doctests?|gtest|googletest|minitest|nosetests?|xctest)\b', re.I)
+IDENTIFIER_BREAK = re.compile(r'(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])')
+FILE_OPERATION = re.compile(
+    r'^(?:upload|download|publish|archive|collect|copy|cp|mv|install|cache|cat|chmod|rm|mkdir|echo|tar|zip|unzip|gzip|rsync)(?:\s|$)', re.I)
+PACKAGE_SETUP = re.compile(
+    r'^(?:npm|pnpm|yarn|cargo|go|gem|composer|pip\d*|apt(?:-get)?|brew|uv pip|python[\d.]* -m pip)'
+    r'(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+(?:install|i|add|ci|uninstall|remove|update)(?:\s|$)', re.I)
+COMMAND_LABEL = re.compile(
+    r'^(?:\S*[/\\]|[a-z]+tests?\d*(?:\s|$)|'
+    r'(?:sudo|env|php|python[\d.]*|make|gmake|ninja|cargo|gradlew?|npm|npx|pnpm|yarn)\s)', re.I)
+# Keep references to reports attached to the file operation. A second
+# clause may invoke any supported runner, including through an interpreter.
+CLAUSE_BREAK = re.compile(
+    r'[;&|\n]+|(?:\s+(?:and(?:\s+then)?|then)|[,+])\s+'
+    r'(?!tests?[-_.\s]+(?:reports?|results?|logs?)\b)', re.I)
+RESULT_ACTION = re.compile(
+    r'^[\w.-]+/[\w./-]*(?:publish|upload|download|report|cache)[\w./-]*@\S+$', re.I)
+
+
+def operation_label(part):
+    # Recognize file operations even behind a wrapper or absolute path.
+    fields = iter(part.split())
+    for field in fields:
+        program = re.split(r'[/\\]', field.strip('"\''))[-1].casefold()
+        if program in ('sudo', 'env', 'command', 'exec', 'time') or re.match(r'\w+=', field):
+            continue
+        if field.startswith('-'):
+            if field in ('-u', '-g', '--user', '--group'):
+                next(fields, None)
+            continue
+        return ' '.join([program, *fields])
+    return ''
+
+
+def is_verification(name):
+    """Estimate verification from a job label, counting a mixed step once.
+
+    The API does not say which commands actually ran. Custom names can be
+    ambiguous, so this summary must never change the underlying check verdict.
+    """
+    command = False
+    for clause in CLAUSE_BREAK.split(name):
+        part = clause.strip()
+        run = re.match(r'(?:run|execute)\s+', part, re.I)
+        if run:
+            part = part[run.end():]
+        command = command or bool(run or COMMAND_LABEL.match(part))
+        operation = operation_label(part)
+        if RESULT_ACTION.fullmatch(part) or PACKAGE_SETUP.match(operation):
+            continue
+        # A suite description may start with "Cache". A file command such
+        # as "mkdir -p tests" never becomes a suite based on its destination.
+        cache_suite = re.fullmatch(r'cache\s+.+\s+tests?(?:\s*[\[(].+[\])])?', part, re.I)
+        if FILE_OPERATION.match(operation) and not cache_suite:
+            continue
+        # Filter reports by operation. A JSON or XML path may be the only
+        # evidence of a test collection passed to a runner.
+        label = re.sub(r'[_0-9]+', ' ', part)
+        words = IDENTIFIER_BREAK.sub(' ', label)
+        if VERIFICATION_STEP.search(label) or VERIFICATION_STEP.search(words):
+            return True
+        # Project-specific commands can contain compound runner names.
+        # Check identifier components here too, e.g. fetchLatestRelease.
+        if command:
+            for word in re.findall(r'[a-z]+', words.casefold()):
+                if word.endswith(('test', 'tests')) and not re.fullmatch(r'(?:latest|contest|attest|detest|protest)s?', word):
+                    return True
+    return False
+
+
+def verification_steps(steps):
+    # A pre-hook precedes its action and a post-hook follows it. Standalone
+    # checks like "Post deployment smoke tests" are also valid job steps.
+    names = [str(step.get('name', '')).strip() for step in steps]
+    first, last = {}, {}
+    for index, name in enumerate(names):
+        first.setdefault(name.casefold(), index)
+        last[name.casefold()] = index
+    for index, (step, name) in enumerate(zip(steps, names)):
+        hook = re.match(r'(pre|post)\s+(.+)', name.casefold(), re.S)
+        if hook:
+            phase, action = hook.groups()
+            if action in first:
+                if (phase == 'pre' and index < last[action]) or (phase == 'post' and index > first[action]):
+                    continue
+            elif re.match(r'run\s+', action) or re.fullmatch(r'[\w.-]+/[\w./-]+@\S+', action):
+                # A partial job can contain only the generated Run or action hook.
+                continue
+        if is_verification(name):
+            yield step
+
+
 def check_coverage(request, origin, check, token):
     job = re.search(r'/actions/runs/\d+/job/(\d+)', str(check.get('details_url') or check.get('html_url') or ''))
     if not job:
         return 'execution coverage unverified'
     try:
         result = request(f'{origin}/actions/jobs/{job.group(1)}', token=token)
-        steps = [step for step in result.get('steps', []) if re.search(r'test|unittest|pytest|smoke|Compose renders|Scripts parse|round trip', str(step.get('name', '')), re.I)]
+        steps = list(verification_steps(result.get('steps', [])))
         if not steps:
             return 'no verification steps reported'
         performed = sum(step.get('conclusion') == 'success' for step in steps)

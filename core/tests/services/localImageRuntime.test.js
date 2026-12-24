@@ -17,6 +17,7 @@ const { fetchRunningModelInfosStrict } = require('../../src/services/hostPinPrim
 const { warmDefaultModel, unloadModel } = require('../../src/services/hostModelRuntime');
 const { captureBenchmarkRuntime, benchmarkRuntimeSnapshotIdentity } = require('../../src/services/benchmarkRuntimeSnapshot');
 const { reserve, restoreSnapshots } = require('../../src/services/images/gpuReservation');
+const { createComfyExecution } = require('../../src/services/images/comfyExecution');
 const { recoverOperation } = require('../../src/services/images/imageRecovery');
 const host = 'http://127.0.0.1:11434';
 const resident = (model, contextLength) => ({ model, digest: `digest-${model}`, artifactSize: 1000,
@@ -252,7 +253,7 @@ describe('image GPU handoff and original-job recovery', () => {
       expect(persist).toHaveBeenCalledWith({ admission: { phase: 'acquiring', hosts: [host] } });
       expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(alreadyReleased ? 0 : 1);
       const client = { submit: jest.fn(), json: jest.fn() };
-      expect(await recoverOperation(op, client, persist, jest.fn())).toMatchObject({ state: 'failed', runtimeRestored: true });
+      expect(await recoverOperation(op, createComfyExecution({}, client).recovery, persist, jest.fn())).toMatchObject({ state: 'failed', runtimeRestored: true });
       expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(0);
       expect(unloadModel).not.toHaveBeenCalled();
       expect(client.submit).not.toHaveBeenCalled(); expect(client.json).not.toHaveBeenCalled();
@@ -321,6 +322,44 @@ describe('image GPU handoff and original-job recovery', () => {
     }
     expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(1);
   });
+  test.each([950, 1050])('a fully GPU text runner can return with a new footprint of %i bytes', async size => {
+    const { reservation } = await heldOperation('image-footprint-' + size);
+    warmDefaultModel.mockImplementationOnce(async (_host, name) => {
+      running.push({ ...runningInfo(snap.residents.find(r => r.model === name)), size, size_vram: size });
+      return { status: 'ok' };
+    });
+    await reservation.verified({ jobTerminal: true });
+    try { await reservation.restore(); }
+    catch (error) { await reservation.quarantine('restoration mismatch'); throw error; }
+    expect(warmDefaultModel).toHaveBeenCalledTimes(2);
+    expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(0);
+  });
+  test.each([
+    ['changed digest', { digest: 'different' }], ['changed context', { context_length: 4096 }],
+    ['shortened lifetime', { expires_at: '2020-01-01T00:00:00Z' }], ['spill', { size_vram: 949 }],
+    ['missing placement', { size_vram: undefined }], ['inconsistent placement', { size_vram: 951 }],
+    ['missing size', { size: undefined }], ['zero size', { size: 0, size_vram: 0 }],
+    ['unsafe byte count', { size: 2 ** 54, size_vram: 2 ** 54 }]
+  ])('a new footprint with %s keeps the original GPU fence', async (reason, changes) => {
+    const { reservation } = await heldOperation('image-size-mismatch');
+    warmDefaultModel.mockImplementationOnce(async (_host, name) => {
+      running.push({ ...runningInfo(snap.residents.find(r => r.model === name)), size: 950, size_vram: 950, ...changes });
+      return { status: 'ok' };
+    });
+    await reservation.verified({ jobTerminal: true });
+    try { await expect(reservation.restore()).rejects.toThrow('unverified'); }
+    finally { await reservation.quarantine(reason); }
+    expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(1);
+  });
+  test.each([
+    ['embedding', 0, 1000], ['partially resident text runner', 1, 500]
+  ])('a changed allocation cannot pass inventory verification for %s', async (_label, index, originalVram) => {
+    snap.residents[index].sizeVram = originalVram;
+    snap.identityDigest = benchmarkRuntimeSnapshotIdentity(snap);
+    Object.assign(running[index], { size: 950, size_vram: 950 });
+    warmDefaultModel.mockResolvedValue({ status: 'ok' });
+    await expect(restoreSnapshots({ [host]: snap }, async () => {})).rejects.toThrow('unverified');
+  });
   test.each(['digest', 'context_length'])('an acknowledged load with a changed %s still blocks release', async field => {
     const { reservation } = await heldOperation('image-mismatch-' + field);
     warmDefaultModel.mockImplementationOnce(async (_host, name) => {
@@ -347,7 +386,7 @@ describe('image GPU handoff and original-job recovery', () => {
     const { op, persist, reservation } = await heldOperation('image-missing');
     await reservation.quarantine('lost dispatch response');
     const client = { json: jest.fn().mockResolvedValue({}), free: jest.fn() };
-    await expect(recoverOperation(op, client, persist, jest.fn())).rejects.toMatchObject({ statusCode: 409 });
+    await expect(recoverOperation(op, createComfyExecution({}, client).recovery, persist, jest.fn())).rejects.toMatchObject({ statusCode: 409 });
     expect(client.free).not.toHaveBeenCalled();
     expect(warmDefaultModel).not.toHaveBeenCalled();
   });
@@ -359,11 +398,45 @@ describe('image GPU handoff and original-job recovery', () => {
       status: { status_str: 'success', completed: true }, outputs: { save: { images: [output] } }
     } }), free: jest.fn().mockResolvedValue({}), submit: jest.fn() };
     const archive = jest.fn().mockResolvedValue({ sha256: 'original-artifact' });
-    expect(await recoverOperation(op, client, persist, archive)).toMatchObject({ state: 'completed', runtimeRestored: true });
+    expect(await recoverOperation(op, createComfyExecution({}, client).recovery, persist, archive)).toMatchObject({ state: 'completed', runtimeRestored: true });
     expect(archive).toHaveBeenCalledWith(output);
     expect(client.submit).not.toHaveBeenCalled();
     expect(client.free).toHaveBeenCalledWith(expect.any(Function), false);
     expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(0);
+  });
+  test('original job recovery verifies a fully resident text allocation without another load or archive', async () => {
+    const { op, persist, reservation } = await heldOperation('archived-job');
+    op.artifact = { sha256: 'original-artifact' };
+    await reservation.verified({ jobTerminal: true });
+    await reservation.quarantine('unverified restoration');
+    running = snap.residents.map(runningInfo);
+    Object.assign(running[1], { size: 950, size_vram: 950 });
+    unloadModel.mockClear();
+    const client = { json: jest.fn().mockResolvedValue({ [op.jobId]: {
+      status: { status_str: 'success', completed: true }, outputs: { save: { images: [{ filename: 'original.png' }] } }
+    } }), free: jest.fn().mockResolvedValue({}), submit: jest.fn() };
+    const archive = jest.fn();
+    await expect(recoverOperation(op, createComfyExecution({}, client).recovery, persist, archive)).rejects.toThrow('original workload owner remains live');
+    jest.useFakeTimers({ now: Date.now() + 121000, doNotFake: ['hrtime', 'nextTick', 'performance',
+      'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+    try {
+      await expect(recoverOperation(op, createComfyExecution({}, client).recovery, persist, archive)).resolves.toMatchObject({
+        state: 'completed', runtimeRestored: true, artifact: { sha256: 'original-artifact' }
+      });
+    } finally { jest.useRealTimers(); }
+    expect(client.json).toHaveBeenCalledWith('/history/' + op.jobId);
+    expect(client.submit).not.toHaveBeenCalled();
+    expect(archive).not.toHaveBeenCalled();
+    expect(warmDefaultModel).not.toHaveBeenCalled();
+    expect(unloadModel).not.toHaveBeenCalled();
+    expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(0);
+  });
+  test('an already restored inventory still requires ownership through its observation', async () => {
+    const assertOwned = jest.fn().mockResolvedValueOnce().mockRejectedValue(new Error('lost recovery'));
+    await expect(restoreSnapshots({ [host]: snap }, assertOwned)).rejects.toThrow('lost recovery');
+    expect(fetchRunningModelInfosStrict).toHaveBeenCalledTimes(1);
+    expect(warmDefaultModel).not.toHaveBeenCalled();
+    expect(unloadModel).not.toHaveBeenCalled();
   });
   test('snapshot corruption and an unrelated resident prevent runtime mutation', async () => {
     await expect(restoreSnapshots({ [host]: { ...snap, identityDigest: 'wrong' } }, async () => {})).rejects.toThrow('Exact');

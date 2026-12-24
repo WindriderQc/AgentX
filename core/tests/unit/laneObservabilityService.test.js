@@ -172,6 +172,21 @@ describe('laneObservabilityService', () => {
     expect(await Alert.countDocuments({ ruleId: 'lane-context-mismatch' })).toBe(1);
   });
 
+  test('a finished one-token warm-up does not look like an answer failure', () => {
+    const input = inferenceInput({
+      warmupOutputTokens: 1,
+      contract: contract({ transformations: { truncation: { applied: false } }, input: { overflowTokens: 0 } }),
+    });
+    const kinds = (value) => laneObservability.buildInferenceEvents(value).map((event) => event.metric);
+    const context = laneObservability.METRICS.CONTEXT_MISMATCH;
+    const output = laneObservability.METRICS.OUTPUT_CONTRACT_FAILURE;
+    expect(kinds(input)).toEqual([context]);
+    expect(kinds({ ...input, warmupOutputTokens: undefined })).toEqual([context, output]);
+    expect(kinds({ ...input, warmupOutputTokens: 16384 })).toEqual([context, output]);
+    expect(kinds({ ...input, outcome: { ...input.outcome, completed: false } })).toEqual([context, output]);
+    expect(kinds({ ...input, contract: contract() })).toEqual([context, output]);
+  });
+
   test('incidentKey separates contracts while preserving per-contract deduplication', async () => {
     const base = {
       component: 'primary',

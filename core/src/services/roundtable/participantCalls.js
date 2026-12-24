@@ -156,6 +156,14 @@ function recordCouncilInference(agent, context, result) {
   }
 }
 
+// A token limit settles inference admission but leaves no final position.
+// Keep the usage receipt and prevent incomplete text from entering the panel.
+function completedAnswer(content, terminal) {
+  return terminal?.done_reason === 'length'
+    ? { response: '', error: 'Answer truncated at the token limit' }
+    : { response: content || '', error: null };
+}
+
 // ─── single-shot agent call (non-streaming path) ─────────────────────────
 async function callAgent(agent, messages, timeoutMs = DEFAULT_TIMEOUT_MS, context = null) {
   const startedAt = new Date();
@@ -196,7 +204,7 @@ async function callAgent(agent, messages, timeoutMs = DEFAULT_TIMEOUT_MS, contex
     const parsed = extractResponse(data, agent.model);
     const completedAt = new Date();
     const result = {
-      response: parsed.content || '',
+      ...completedAnswer(parsed.content, data),
       thinking: parsed.thinking || null,
       stats: {
         tokensPerSecond: parsed.stats?.performance?.tokensPerSecond || null,
@@ -204,7 +212,7 @@ async function callAgent(agent, messages, timeoutMs = DEFAULT_TIMEOUT_MS, contex
         promptTokens: parsed.stats?.usage?.promptTokens || null,
         completionTokens: parsed.stats?.usage?.completionTokens || null
       },
-      error: null, target, hostName, startedAt, completedAt
+      target, hostName, startedAt, completedAt
     };
     recordCouncilInference(agent, context, result);
     return result;
@@ -314,7 +322,7 @@ async function callAgentStreaming(agent, messages, timeoutMs, emitter, eventPref
     const parsedStats = buildOllamaStats(finalData || {}, fullContent);
 
     const result = {
-      response: fullContent,
+      ...completedAnswer(fullContent, finalData),
       thinking: thinkingContent || null,
       stats: {
         tokensPerSecond: parsedStats?.performance?.tokensPerSecond ?? null,
@@ -322,7 +330,7 @@ async function callAgentStreaming(agent, messages, timeoutMs, emitter, eventPref
         promptTokens: parsedStats?.usage?.promptTokens || null,
         completionTokens: parsedStats?.usage?.completionTokens || null
       },
-      error: null, target, hostName, startedAt, completedAt
+      target, hostName, startedAt, completedAt
     };
     recordCouncilInference(agent, context, result);
     return result;

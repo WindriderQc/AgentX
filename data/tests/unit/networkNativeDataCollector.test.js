@@ -1,5 +1,6 @@
 'use strict';
 
+process.env.NETWORK_AGENT_PRUNE = 'true';
 process.env.SCAN_CIDR = '192.0.2.0/24';
 process.env.DATA_URL = 'http://data.invalid:3083';
 process.env.SCANNER_ID = 'collector-fixture';
@@ -55,7 +56,7 @@ test('a valid queued request runs nmap on its target and posts the XML with a ti
   const [url, options] = global.fetch.mock.calls[0];
   expect(url).toBe('http://data.invalid:3083/api/v1/network/scan-results');
   expect(options.signal).toBeInstanceOf(AbortSignal);
-  expect(JSON.parse(options.body)).toMatchObject({ requestId: 'r1', format: 'nmap-xml', xml: XML });
+  expect(JSON.parse(options.body)).toMatchObject({ requestId: 'r1', pruneMissing: false, format: 'nmap-xml', xml: XML });
 });
 
 test('poll passes a timeout and skips a tick while the previous poll is still waiting', async () => {

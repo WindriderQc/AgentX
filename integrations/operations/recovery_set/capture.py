@@ -8,8 +8,8 @@ import subprocess
 import tarfile
 import uuid
 
-from . import hermes, openclaw
-from .common import archive_paths, digest, json_command, now, run, save, seal
+from . import hermes, hermes_profiles
+from .common import PrivateSnapshot, archive_paths, digest, json_command, now, run, save, seal
 from .queue import Queue, Uncertain
 from .validate import POINT_DIGEST, validate
 
@@ -120,14 +120,19 @@ def capture(config, request_id):
     artifacts.mkdir(mode=0o700)
     queue = Queue(config['queue'], work, request_id)
     save(work / 'capture.private.json', {'state': 'preparing', 'requestId': request_id, 'startedAt': now()})
+    snapshot = PrivateSnapshot()
     uncertain, success = False, False
     try:
         queue.admit()
         before = shared_fingerprint(config, work, 'before')
         started = now()
-        versions = {}
+        pinned = None
+        if hermes_profiles.scope(config):
+            pinned = hermes_profiles.pinned_runtime(config)
+            coverage = hermes_profiles.inventory(config, private_digest=snapshot.fingerprint)
+            save(artifacts / 'hermes-coverage.private.json', coverage)
         for runtime in config.get('hermes', []):
-            hermes.create_backup(runtime, work, artifacts)
+            hermes.create_backup(runtime, work, artifacts, pinned)
         save(artifacts / 'hermes-links.private.json', {
             runtime['id']: [{'path': str(path.relative_to(runtime['home'])), 'target': os.readlink(path)}
                             for path in Path(runtime['home']).rglob('*') if path.is_symlink()]
@@ -135,6 +140,7 @@ def capture(config, request_id):
         save(artifacts / 'recovery-config.private.json', config)
         runtime = config.get('openclaw')
         if runtime:
+            from . import openclaw
             run(runtime['command'] + ['--version'], work / 'openclaw-version.log', output=artifacts / 'openclaw-version.txt')
             archive_paths(artifacts / 'openclaw-runtime.tar.gz', [runtime['packageRoot']])
             openclaw.capture(runtime, work, artifacts)
@@ -148,7 +154,8 @@ def capture(config, request_id):
             while stream.read(1024 * 1024):
                 pass
         capture_qdrant(config['qdrant'], work, artifacts)
-        archive_paths(artifacts / 'instance-private.tar.gz', config['privatePaths'])
+        archive_paths(artifacts / 'instance-private.tar.gz', config['privatePaths'], snapshot=snapshot)
+        snapshot.close()
         revisions = repositories(config['repositories'], work, artifacts)
         runtime_settings = {}
         for name in config.get('runtimeContainers', []):
@@ -196,6 +203,7 @@ def capture(config, request_id):
         save(work / 'capture.private.json', {'state': 'failed', 'requestId': request_id, 'finishedAt': now()})
         raise
     finally:
+        snapshot.close()
         if not uncertain:
             # Failed captures also release their own known snapshot duplicate.
             # An unknown POST stays fenced and never enters this cleanup path.

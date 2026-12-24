@@ -517,6 +517,7 @@ def run_steps(r,args,progress,task,workspace,root,path,snapshot,baseline):
     line_counts = {name: len(data.splitlines()) for name, data in sources.items()}
     title = f'{task.get("title") or "Documentation review"} — task {args.task_id}'
     sandbox_root = f'/home/agent/deliverables/{args.request_id}'
+    task = steps.local_task(task, root, sandbox_root)
     note = (f'Your working directory is the private output directory {sandbox_root}. /workspace is the read-only source '
             f'snapshot at {baseline}; use absolute paths or git -C /workspace. Network is unavailable.')
     immutable_json(r, r.RECEIPTS/f'{args.request_id}.report-steps-plan.json',
@@ -628,7 +629,8 @@ def run_steps(r,args,progress,task,workspace,root,path,snapshot,baseline):
     calls, seconds = steps.remaining(progress)
     if ledger['findings'] and calls >= steps.WRITER_CALLS and seconds >= steps.WRITER_SECONDS:
         number += 1
-        value, reason = one(number, steps.writer_prompt({**ledger, 'findings': ledgers.distinct_findings(ledger)}, f'{sandbox_root}/step-{number:02d}.json'),
+        value, reason = one(number, steps.writer_prompt({**ledger, 'findings': ledgers.distinct_findings(ledger)},
+                                                f'{sandbox_root}/step-{number:02d}.json', task),
                             steps.WRITER_CALLS, steps.WRITER_SECONDS, save_pass=False)
         if reason == 'unverified':
             return 'unverified'

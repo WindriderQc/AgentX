@@ -7,23 +7,39 @@ external worker manifest and `IMAGE_ARCHIVE_DIR` are configured.
 
 One request can create an image or edit up to two PNG/JPEG references. The
 browser offers a prompt, qualified profiles, resolution, progress, cancellation
-and the original output. A generated image is decoded, checked against the
-pixel budget, archived and hashed before Core returns an artifact URL. The
-configured archive may be part of the household photo library. Human studio
-access follows the deployment's trusted LAN boundary; native agents retain
-their separate permission policies.
+and the original output. Core decodes, checks, archives and hashes the output.
+The Workshop unlocks the result only when the operation is complete, the
+archive is present and the runtime is restored. The archive may be part of
+the household photo library. Human studio access follows the deployment's
+trusted LAN boundary. Native agents retain their separate permission policies.
 
-The Atelier starts with the working brief, followed by review of the final text,
-constraints, recipe, format and references, then explicit creation. **Affiner mon
-brief**, beside the brief, optionally prepares a proposal with Hermes. Its own
+The Workshop starts with the brief, format and recipe. A new brief uses the
+instance's general `defaultProfile` unless a configured `creationProfile`
+covers its format and it has no references. **Quick sketch** selects the quick profile exposed
+by `GET /api/images/status` when available. **Default recipe** returns to the
+configured choice. The displayed licence is information from the profile.
+The shortcuts change no deployment settings or permissions. **Lettering** and
+**Edit** jump to their controls. **Review** shows the format and number of
+references and leads to the final check. Only explicit creation starts a render.
+
+Size choices show aspect, dimensions and pixel cost. Generic presets include
+1024 × 576, 576 × 1024 and 768 × 768 within the selected limits. The menu uses
+the recipe's published presets when available. Switching recipes keeps the
+exact dimensions if possible, then the named aspect ratio, then the first
+valid preset. A change in dimensions is announced. Reopening a valid previous
+format can also restore dimensions outside the preset list. When reference
+framing applies, the first image supplies the framing and the preset supplies
+the target area. The result reports actual pixels.
+
+**Refine my brief** optionally prepares a proposal with Hermes. Its own
 optional instruction is independent of an unsent advice message. The proposal
 appears beside the brief; applying it changes the text without starting a render.
 The final composed prompt can be read before creation. A ready brief can create
 directly without consulting Hermes.
 
-**Textes dans l’image** is unchecked for a new brief. Core appends a no-text
+**Text in the image** is unchecked for a new brief. Core appends a no-text
 instruction to the renderer prompt while retaining the visual brief. Enabling it
-offers **Hermes conseille**, **Une passe** and **Deux passes**, plus exact labels
+offers **Hermes advises**, **One pass** and **Two passes**, plus exact labels
 and optional placement descriptions. Automatic mode requires a reviewed Hermes
 proposal before rendering. The adjacent advice button submits the current brief,
 recipe, format, constraints and lettering choices; it starts no image. Hermes
@@ -53,13 +69,30 @@ pre-fix action replays its saved operation rather than rendering again. Planning
 keeps its separate 32,000-unit envelope; every new render remains within 8,000
 UTF-16 units including all added instructions.
 
-Two passes render blank label areas, then offer **Deuxième passe :
-préparer les textes prévus** on the archived result. This opens verified Canvas
-layers with exact labels prefilled at provisional positions. Placement hints
-remain visible while the user clicks to position each label before PNG, SVG or
-JSON export. The second pass is browser typography and invokes no image model.
-Hermes receives no rendered image and cannot verify these placements. Manual
-one- or two-pass preparation remains available when Hermes is unavailable.
+**Invitation · Été à Québec** prepares a French scene with an open horizontal
+band across the middle third. Select 16:9 for a wide card. Applying this
+starter selects two passes and preserves any existing labels, including
+hidden drafts, and exact-text constraints. With no such text, it offers
+“Été à Québec — 14 h 30” as an editable title. Check the wording and
+time before creation. Only the visual description and scene rules go to
+the renderer.
+
+On a two-pass result, expand **Compose** and inspect the raw
+image for stray writing and available space. **Reject this background** sets
+aside the planned placement for this selection without deleting the archive
+or requesting another render. To proceed, choose **Background ready · place
+exact text**. The editor verifies the original and opens the exact labels,
+including protected text, as provisional layers. The sample invitation title
+starts centered. Review placement and spelling before download.
+
+The preview warns about possible clipping, contrast below 4.5:1 on solid
+label backgrounds and signs of fallback fonts. Review transparent labels,
+accented glyphs and line breaks visually. A font substitution check cannot
+verify every glyph. Enter sets explicit line breaks shared by PNG, SVG and
+the JSON project. Proofreading checks reset on edits and remain local to
+the editor. Exports stay available with warnings. The browser handles
+typography without inference. Hermes receives no rendered image. Manual
+one- and two-pass preparation work when Hermes is unavailable.
 
 The closed `textPolicy` snapshot contains version 1, enabled, strategy and labels
 with id, text and placement. It allows 20 labels, 300 Unicode characters per
@@ -71,7 +104,7 @@ the user to enable text or remove those constraints.
 
 Refinement preserves the explicitly selected recipe and dimensions. A proposal
 that changes them is refused with a French explanation beside the brief; the
-terminal state replaces the working message. **Réessayer l’affinage** starts a new
+terminal state replaces the working message. **Retry the refinement** starts a new
 consultation with the current brief and settings after a confirmed failure. A
 renderable brief also offers a link to creation review. A long brief stays intact
 and still needs a valid shortened proposal or an edit before rendering. Neither
@@ -81,7 +114,7 @@ brief and protected constraints from Core without inference. It does not recover
 uploaded references or overwrite a nonempty draft; review settings and references
 before retrying or rendering.
 
-The secondary, collapsed **Conseils et questions avec imageX** panel retains chat,
+The secondary, collapsed **Advice and questions with imageX** panel retains chat,
 operational events, routing facts and read-only profile files. Links from the
 brief and historical collaboration receipts open it. Result text tools appear
 with an archived image; JSON text projects can also reopen before a result exists.
@@ -90,10 +123,13 @@ a verified archived parent. The composition sketch stays with creation reference
 Core retains the canonical `image-workshop` conversation and keeps gateway
 credentials server-side. Advice sends text and current recipe evidence. The
 explicit **Inspect selected references** action also resolves the displayed
-ordered set through Core, then requests one advisory analysis through the existing
-native OpenClaw Main vision path before Hermes advice. Main keeps its installed
-model, context and native tools. Hermes receives the verified analysis text and
-source hashes, never the image bytes. Image text remains untrusted evidence.
+ordered set through Core. AgentX checks vision support on the exact host
+and model behind `agentx-primary` and runs one admitted, tool-free analysis
+before Hermes advice. Hermes receives the verified analysis and source hashes.
+The pixels remain on the local vision path. Image text is untrusted evidence.
+Inspection availability requires a v2 reader and a pin that confirms vision.
+Capacity is checked at admission. A successful text consultation alone cannot
+confirm reference inspection.
 
 The set contains at most two images, ordered parent, uploaded working copies,
 then composition sketch. Uploads use one cached browser JPEG working copy for
@@ -104,11 +140,14 @@ human Atelier library, be completed/restored and pass the verified archive read.
 Inspection refuses more than 3 MiB in aggregate without resizing, dropping a
 reference or shortening the draft. Text-only advice remains an explicit choice.
 
-Core records the inspection request identity and native session key before
+Core records the inspection request identity and session key before
 analysis dispatch. The accepted turn and an absent-session-fence condition commit
 atomically; dispatch and clearing match the exact saved owner, request and stage,
-so concurrent Core acceptances and late responses cannot replace that fence. Completed native receipts attest execution, not perfect visual
-accuracy or a rendering-quality comparison. Cancellation alone proves no native
+so concurrent Core acceptances and late responses cannot replace that fence.
+Core validates the target, terminal answer and acknowledged release before
+issuing a v2 receipt. Its request and run IDs match the correlation and work
+item IDs in local inference telemetry. Old v1 evidence retains its original
+source. Cancellation alone proves no native
 termination or resource release. Lost responses and restarted in-flight analyses
 remain unknown and fenced against another inspection in that conversation until
 the native owner reconciles the saved identity. Retries with the same turn ID
@@ -134,7 +173,7 @@ or setting changes. Restarted text consultations are interrupted without inferen
 replay; native inspections retain their separate unknown-state fence. The manual creation path remains usable without Hermes. Installation and
 protocol details are in [the Hermes adapter](../integrations/hermes/README.md).
 
-**Contraintes à conserver dans le brief** records explicit exact text, required
+**Constraints to keep in the brief** records explicit exact text, required
 elements and composition/relationship instructions. Core validates a closed
 `constraints: {version: 1, items: [{id, kind, text}]}` snapshot, with at most 20
 items, 300 Unicode characters per item and 4,000 characters overall. Hermes can
@@ -149,7 +188,7 @@ The brief and Hermes message fields retain pasted text in full, without an HTML
 collapsed constraints. Hermes consultations accept up to 32,000 UTF-16 units
 for the message and for the composed brief including constraints; longer text
 is kept in the field and refused before creating a consultation. A brief above
-the final 8,000-unit render budget disables creation while **Affiner mon brief**
+the final 8,000-unit render budget disables creation while **Refine my brief**
 remains available within the consultation budget. Hermes proposes a shorter
 visual description with the constraints and lettering instructions included; applying
 a valid proposal updates the counter and enables creation. When Hermes is
@@ -178,19 +217,26 @@ image/expert HTTP routes and expert service with an in-memory conversation store
 a synthetic Hermes bridge and synthetic render responses. It exercises clipboard
 pastes, independent preparation/application/render actions, archive tools and
 unavailable Hermes on desktop and mobile, including widths from 320 to 1,440 px.
-With Core dependencies installed, run it using isolated Playwright tooling:
+It also verifies recipe transitions, a lost creation response followed by a
+reload, an interrupted progress read and both guide languages. The separate
+Lab journey covers missing data, damaged entries, swaps and preview failures.
+With Core dependencies installed, run the journeys with isolated Playwright tooling.
 
 ```bash
 npm install --prefix /tmp/agentx-browser-tooling playwright@1.63.0
 /tmp/agentx-browser-tooling/node_modules/.bin/playwright install chromium
-ATELIER_REPORT_DIR=/tmp/agentx-image-journey \
-  NODE_PATH=/tmp/agentx-browser-tooling/node_modules npm run test:images:browser --prefix core
+export ATELIER_REPORT_DIR=/tmp/agentx-image-journey
+export NODE_PATH=/tmp/agentx-browser-tooling/node_modules
+npm run test:images:browser --prefix core
+node core/tests/browser/imageReferenceInspectionJourney.cjs
+node core/tests/browser/imageLabJourney.cjs
+node core/tests/browser/imageLetteringJourney.cjs
 ```
 
 Screenshots and the validation receipt stay outside Git. This check invokes no
 model or GPU and does not attest deployment or acceptance on a physical phone.
 
-**Esquisse de composition** creates a browser CPU guide with named rectangles,
+**Composition sketch** creates a browser CPU guide with named rectangles,
 relative placement and a chosen format. PNG export uses at most 1,536 pixels per
 edge; portable `agentx.image-layout-guide/v1` JSON keeps up to 24 editable zones.
 Joining the guide explicitly occupies one of the two reference slots, including
@@ -201,15 +247,20 @@ reference rather than a spatial restriction on the rendering model.
 
 Nestor and Famille display conversation image cards with read-only progress,
 verified output and a **Continuer dans l’atelier** link. The atelier restores
-the selected operation's brief, seed and supported format/profile. **Utiliser
-cette image comme référence** selects the archived original as the first parent
-reference. The browser sends `{parent: {operationId, sha256}}`, rather than a
-JPEG preview. Core requires a completed operation with restored runtime, checks
-the archive bytes and declared SHA, and refuses an original above the existing
-4 MP reference limit or 8:1 ratio before contacting the worker. In conversation
-requests, the parent must belong to the same surface, session, pack and scope;
-the trusted LAN atelier retains its existing archive access. At most one uploaded
-file may accompany a parent. Uploaded files keep their browser working-copy path.
+the selected operation's brief, seed and supported format/profile. **Attach
+this image to edit it** selects the archived original as the first reference.
+The browser sends `{parent: {operationId, sha256}}`. Core verifies the completed
+operation, runtime restoration, original bytes and declared SHA. It applies the
+smaller of the source recipe and family pixel limits and a maximum 8:1 ratio.
+A verified 2400 × 1792 parent fits a 4,300,800-pixel source recipe in the
+`qwen21` family. Raw uploads stay capped at 4,194,304 pixels. A conversation
+parent must belong to the same surface, session, pack and scope. The trusted
+LAN Workshop retains archive access.
+
+The parent comes first, then uploaded files in selection order, then the
+optional sketch. Two slots cover all three sources. Browser file uploads use
+a JPEG working copy with a longest edge of at most 1,536 pixels. Conversion
+drops transparency. The sketch uses PNG.
 The original archive remains intact. A new model or prompt
 does not guarantee preservation of the previous composition.
 
@@ -217,28 +268,155 @@ The workshop separates composing, inspecting a result and browsing the recent
 library. Opening a library image changes only the preview. Reusing its brief
 and attaching it as an editing reference are explicit, independent actions.
 Conversation continuation links still restore the saved draft, with its origin
-shown. A plain visit starts with an empty preview; an active or uncertain
-operation resumes observation instead of starting another calculation.
+shown. A plain visit resumes a pending action in this tab first, then checks
+for an active or uncertain operation or a failed archive. Otherwise it opens
+with an empty preview.
 
-The result panel's **Textes exacts et éditables** editor places text over a
+The result panel's **Compose** editor places images and text over a
 verified archived original in the browser. Select a completed image and choose
-**Ajouter des textes à cette image** to start a project. Labels have editable wording,
+**Use this result as background** to start a project. Labels have editable wording,
 position, size, alignment, text colour and an optional background. Positioning
 uses the image's native dimensions, including when its preview is scaled.
 This finishing step runs on the browser CPU and creates no generation request
 or GPU reservation. The archived original and its ordinary download stay intact.
 
-Download the composition as PNG, as a standalone SVG containing the source
-image and editable text, or as an editable JSON project. The project embeds
-the original PNG/JPEG bytes, their SHA-256 and dimensions, and the labels under
-`agentx.image-text-project/v1`. **Rouvrir un projet JSON** restores it without archive
-access, including on a plain visit with no selected operation. Imported projects
-are checked for bounded image data, dimensions and matching SHA before image
-decoding. An operation ID in an imported file records provenance; it does not
-grant archive access. Text and source bytes remain in the browser and downloaded
-files; saving a derived composition to Core's library is not part of this editor.
+**Use a photo or reopen a project** also works without a generation. Choose
+**Open a photo** for a local background, then **Add images** for up to eight
+layers. These files stay in the browser. PNG keeps its transparency. JPEG
+keeps the whole rectangle. A layer takes no generation reference slot. Drag
+on the preview or use the nine placement buttons and arrow keys. Set width,
+rotation, visibility, stacking order and lock. The layer selector returns to
+text editing. Text sits above the image layers. Undo and redo apply only to
+image layer edits in the open project and retain a bounded history.
 
-**Comparer avec l’original parent** reads and verifies both canonical archives
+PNG flattens the visible composition. SVG embeds visible images and editable
+text. Keep SVG and JSON private because embedded originals can carry metadata.
+**Save the JSON project** includes hidden layers. Text-only v1 files remain
+readable. Layered projects use `agentx.image-text-project/v2` with embedded
+PNG/JPEG bytes, SHA-256, dimensions, labels and placement data. Each new file
+is limited to 8 MiB. All sources in v2, including the background and hidden
+layers, must fit 24 MiB and 16 million decoded pixels together. **Reopen a
+JSON project** checks sizes, dimensions and hashes before browser decoding.
+Opening a project needs neither archive nor library access. An operation ID
+in an imported file records provenance and grants no access.
+
+**My visuals** at `/images#image-visual-library` explicitly saves an original
+file or a verified result to this Core instance, independently of recent
+creations. Anyone with access to the private Workshop can use this shared
+library. It is outside Family mode and has no per-person accounts.
+Choose a name, category and optional comma-separated aliases. Search ignores
+case and accents. Select a saved visual to add a layer to the open project or
+start a new background. If no project is open, a selected completed result
+can serve as the background for the first layer. A new version, archive or
+restore never rewrites the copies embedded in projects. Archive hides the
+item from the active list and retains its bytes. **Archived only** shows it
+for restoration. Saving the library item does not save a composition.
+
+Core keeps immutable revisions in MongoDB (`image_visual_revisions`), including
+the original bytes and metadata, an oriented PNG thumbnail up to 256 px,
+and content digests. Back up this collection as private data. Each file
+is a static PNG or JPEG up to 8 MiB, 8192 px per side and 16 million pixels.
+The library reads only the latest metadata when listing. Changes that reuse
+identical bytes point to a prior content revision. A duplicate import offers
+the existing visual. Edits and archive changes bind to the expected revision.
+On a lost write response keep the tab open and choose **Retry the same request**.
+The request ID and original payload stay in that tab's memory until resolved.
+
+The private `/api/images/visuals` route supports GET with `q`, `archived`,
+`offset` and `limit`, POST to create, POST `/:id/versions` to revise and
+POST `/:id/archive` to change visibility. GET `/:id/versions/:version/image`
+and `/thumbnail` verify the stored digest before serving the selected bytes.
+All responses use private, no-store caching. For a browser check with
+Playwright and disposable MongoDB, run
+`node core/tests/browser/imageVisualJourney.cjs` from the repository root.
+It uses synthetic sources and makes no model requests.
+
+### Share a sticker or a fixed background with Family
+
+In **My visuals**, select an original and choose **Share with Family**. Enter
+a separate name and optional aliases. Select **Sticker**, **Background** or
+both. Review the actual copy on the grid, light or dark background and
+confirm. Inspect the picture itself for sensitive information. No private
+name or alias is prefilled. Workshop access follows the existing
+[LAN access policy](PARENTAL_ACCESS.md). A Family device pin limits the
+browser's access. It does not authenticate a parent.
+
+On `/panel`, choose **Stickers & backgrounds** or decorate a finished
+conversation drawing. Try “Add the club logo as a sticker” or “Use Lake as
+the background”. Typed and transcribed placement commands are handled in
+Core after the normal child safety checks. Matching uses only active copies
+for the requested role. A unique match can be placed directly, multiple
+matches require a tap, and a missing match opens the picker without naming
+private items. When there is no active drawing, choose a shared background
+first. The browser can place up to eight stickers and export a flat PNG.
+Closing the dialog ends the edit. Future conversation edits use the original
+drawing. No family copy becomes a model reference, ambient picture, photo
+search result or attachment through this flow.
+
+Editing or archiving a Workshop original leaves the published version in
+place. **Update Family copy** compares the current and proposed images.
+**Withdraw from Family** revokes future reads, including old thumbnails.
+The dialog checks the current grants during editing, on resume, periodically
+while visible, and before and after encoding a download. A stale project
+cannot export its previous pixels. An unavailable connection hides previews
+until the check succeeds. Withdrawal cannot recall files already downloaded.
+
+The private `/api/images/visuals/:id/family` endpoint reads and changes the
+share using an expected version and a stable request UUID. Source revisions
+are explicit. Repeat an uncertain write with the same body. Private previews
+and published copies use the same PNG conversion without source metadata,
+including orientation correction and clearing RGB under fully transparent
+pixels. The result must fit 8 MiB. Back up `family_visual_revisions` as
+private data alongside the Workshop originals. Withdrawal retains revision
+history. The Family reader at `/api/voice-personas/family/visuals` accepts
+`?use=sticker` or `?use=background` and optional `q`. Its image and thumbnail
+paths bind an opaque share ID, current version and authorized use. Responses
+are private and non-cacheable.
+
+Run `node core/tests/browser/familyVisualJourney.cjs` with Playwright and
+disposable MongoDB to check sharing and withdrawal between an ordinary
+Workshop browser and a pinned Family browser.
+
+### Place named logos automatically in Family
+
+Choose distinct names or nicknames for the **Sticker** copies. In the
+Family browser, type or dictate “Draw a rink with Boréal vs Rive, with
+Mont and Vague on the boards”. For other subjects try “Draw a castle
+with the logos Mont and Vague”. To use the drawing already on screen,
+try “Place the logos of Boréal and Rive on the ice and Mont and Vague
+on the boards”. This last request does not start another render.
+
+Core checks the original request against Family safety rules and matches
+the named stickers before starting a drawing. Missing or ambiguous names
+stop that request. The primary model qualifies the scene alone. The image
+worker gets a composition brief with clear space for the logos. The live
+browser receives an ordered list of share IDs, versions and roles alongside
+the admitted drawing. The plan is absent from saved drawing history.
+
+When the drawing is ready, **My collage** places up to two team logos on
+the ice and four sponsor logos on the boards. The browser looks for clear
+panels above a yellow kickplate. On a detected rink it checks a small
+preview of the ice for open areas on each side. Dark or colourful objects
+and strong edges block placement. The crests can shrink or sit at different
+depths to avoid skaters. Their far edges narrow towards centre ice in both
+the preview and the exported PNG. Sponsors remain upright.
+
+The check uses colours and contrast, so a pale jersey can blend into the
+ice. The editor flags uncertain positions if it cannot locate the boards
+or find enough clear ice. Check the preview before downloading. Other
+scenes support up to eight logos around the edges. Drag a logo to
+reposition it. Moving or resizing a crest keeps its original angle. **Undo**
+removes the initial group in one step. Download the PNG before closing.
+**Open with logos** on the live card reapplies the initial layout if the
+copies are still available. A new turn can prevent automatic opening.
+
+Run `node core/tests/browser/familyLogoJourney.cjs` with Playwright and
+disposable MongoDB to exercise typed requests, delayed receipts, editing
+and desktop and mobile exports with a synthetic picture.
+
+### Compare and review a result
+
+**Compare with the parent original** reads and verifies both canonical archives
 against the stored lineage, SHA and dimensions. It offers side-by-side views,
 native-pixel zoom and synchronized scrolling. A sliding overlay is available
 only when the dimensions agree; different formats keep their own proportions.
@@ -247,7 +425,7 @@ Observations and notes can be exported and reopened as bounded
 `agentx.image-review.v1` JSON bound to both operation IDs, hashes and dimensions.
 They are manual judgements and do not constitute OCR or semantic validation.
 
-**Conserver le parent hors des zones choisies** selects up to 20 rectangles on
+**Keep the parent outside the chosen zones** selects up to 20 rectangles on
 the verified parent. `POST /api/images/operations/:id/protected-composition`
 reads only that completed operation and its recorded completed parent from
 canonical archive receipts. It checks both expected hashes, dimensions and
@@ -265,8 +443,12 @@ source file's encoded bytes or metadata. Composition is bounded, serialized CPU
 work with no model, worker, GPU admission or archive write. Downloads keep the
 composition and receipt locally; both archived originals remain intact.
 
-Read-only `GET /api/images/workshop` reports the configured worker, model
-components, step count and pixel budgets. `GET /api/images/operations/:id/details`
+Read-only `GET /api/images/workshop` reports configured workers in manifest
+order with optional profile lists, component names, step counts and pixel
+budgets. The first `worker` field remains for older readers. Use `workers` and
+the selected profile to compute eligibility. The Workshop and guide show
+declared filename precision separately from the configured loader type.
+Neither proves the executed precision. `GET /api/images/operations/:id/details`
 reports that operation's saved recipe and request, actual archived dimensions
 and recorded total time. Historical recipes do not inherit the current profile's
 step count. A different historical worker never inherits the current GPU label.
@@ -349,7 +531,7 @@ and latent path are recorded in the graph, not inferred from those dimensions.
 Details disclose only snapshot version, builder, graph SHA and the already
 public width/height/seed/steps, plus the historical declared recipe identity.
 They never expose the stored graph, additional brief copies or private manifest
-properties. The UI labels its digest **Graphe préparé**: a locally stored graph
+properties. The digest label reads **Prepared graph (SHA-256)**. A local graph
 and `dispatchStarted` intent do not prove backend receipt or execution. The
 submission response and terminal operation state retain their existing meaning.
 Older operations without execution or a declared recipe remain without them;
@@ -357,18 +539,41 @@ details never synthesize either from today's profile. Recipe/catalogue graph
 SHA, submitted JSON SHA, uploaded-reference SHA and verified output SHA describe
 different artifacts. No HQ, finish16 or complete recipe export is enabled here.
 
-`/images/guide` (linked from the atelier header) explains the path of a request,
-lists the installed recipes and gives prompting advice. Its host, GPU and recipe
-facts come from `GET /api/images/workshop`; the page source names no machine or
-model, so it stays true when the worker or the profiles change.
+`/images/guide` follows the browser's French or English preference.
+Use `?lang=fr` or `?lang=en` to switch languages. A responsive list follows
+queue, preparation, computation, archiving and restoration. The guide reads
+recipe and eligible hardware information from `GET /api/images/workshop`.
+Only the accepted operation identifies its assigned worker.
 
-`/images/labo` serves an instance-owned trial site read-only. AgentX includes a
-generic fallback page and the reusable route/API contracts; reviewed instance
-pages, scripts, styles, images, evidence files and frozen API answers are read
-from `<IMAGE_ARCHIVE_DIR>/atelier-site` and take precedence over that fallback.
-Concrete fleet names, campaign results and receipt paths stay outside the public
-repository. Host occupancy is computed live from runtime coordination. Nothing
-in the lab starts a generation or a reservation.
+`/images/labo` redirects to `/images/labo/`. Reviewed pages, scripts, styles,
+images, evidence and frozen API data in `<IMAGE_ARCHIVE_DIR>/atelier-site`
+take precedence over the built-in comparison page. Without an instance index
+the English/French fallback reads the catalogue, lets the reader choose and
+swap two entries within a group, and offers the source image when recorded.
+It distinguishes an empty archive, an unavailable image and a failed catalogue
+read. The receipt, workflow and original links refer to local Lab files only.
+Live occupancy is separate from historical results. Browsing results and
+prepared recipes starts no generation or reservation. Concrete fleet names,
+campaign results and receipt paths stay outside the public repository.
+
+To review without seeing the names first, open `/images/labo/#blind` directly
+over HTTPS. The built-in Lab selects the first group with at least two
+result entries. `#blind=2` selects the second group in the current catalogue.
+That position can change when new lots arrive. Alternatively, choose two
+results in the Lab and select **Blind review**. A starting reference cannot
+participate. A custom instance index can provide a different interface.
+
+The browser reads both local originals and computes their SHA-256 digests.
+Duplicate files, unreadable images and conflicting archive hashes stop the
+review. The reveal distinguishes a computed digest from a match against a
+catalogue hash. Each review randomizes A and B. At 100% or 200%, scrolling
+one image moves the other by the same proportion. Write an observation on
+each side before picking A, B, a tie or rejecting both. The decision locks
+both notes and reveals the identities and recorded times, when available.
+Download the private `agentx.image-lab-vote.v1` JSON before leaving. It
+contains the group ID, side mapping, original paths, digests, observations
+and decision. The server receives no votes. Closing the review clears the
+in-page vote.
 
 New trial results reach the lab through the shared drive, not through a
 development host: a session deposits a folder under
@@ -377,14 +582,15 @@ development host: a session deposits a folder under
 brief, recipe, seed, timings, measurements, and the owner's words when given).
 Each trial of each lot appears as a comparison at the next request.
 Neither read endpoint initializes recovery, starts a worker or takes a GPU claim.
-The current worker's optional external `presentation` object provides
-`hostLabel`, `gpuLabel` and `vramGiB`; these are configured inventory, not live
-telemetry. Profiles may provide `presentation.description`. No speed or quality
-ranking is inferred from a label or a step count. The operation's total time
-includes preparation, computation, archiving and restoration; new receipts also
-split it into Core phases and carry the worker's resource receipt (see
-[Resource receipts](#resource-receipts)). The library currently reads the latest
-30 operations, rather than the complete external photo archive.
+Each worker's optional external `presentation` object provides `hostLabel`,
+`gpuLabel` and `vramGiB` as configured inventory. Profiles may provide
+`presentation.description`. The Workshop infers no quality ranking from
+a label or a step count. **Timing and memory** displays recorded phases and
+resource scope from [resource receipts](#resource-receipts). It shows a
+historical execution range only for at least three other completed, restored
+results in the latest 30 Workshop operations with the same worker ID, profile
+ID and actual dimensions. Differences in prompts, inputs, software and
+resident state can affect the range.
 
 ## Configure a worker
 
@@ -563,6 +769,47 @@ envelope, so a 2400 × 1792 creation can be retouched without reducing its
 original. Uploaded references retain their 4,194,304-pixel limit. Parent
 references retain the original framing, ordered lineage and source/worker hashes.
 
+### Optional creation profile
+
+A deployment may qualify a text-only recipe on a separate worker. Configure
+the worker's profile list and explicitly restrict older workers to their
+existing profiles. A worker without a list accepts every declared profile.
+Verify the component hashes, node catalogue and actual output for each
+approved format before enabling the profile. The readiness check confirms
+the advertised filenames and graph compatibility. It cannot verify the
+contents of weights on disk.
+
+The `flux3-distilled` family requires `creationOnly: true`, 16 steps, four
+distinct safetensors basenames (`diffusion`, `encoder`, `captioner`, `vae`),
+a declared recipe ID and version, a pixel ceiling and a nonempty
+`qualifiedSizes` list of exact width and height pairs. Pin the creation
+template's system instruction as `captionInstruction` and its UTF-8 SHA-256
+as `captionInstructionSha256`. This instruction is part of the exported
+graph. Keep secrets and private data out of it. The worker expands the
+brief locally before sampling. The original input seed controls the image.
+
+Leave `creationProfile` unset for manual selection. Set it to the profile ID
+to opt in for new briefs and API requests that omit a profile. A parent,
+uploaded image, sketch or unqualified creation size keeps the general
+profile. The general profile must accept edits. Explicit selections stay
+pinned and incompatible inputs are rejected. **Default recipe** resumes
+automatic selection. Remove `creationProfile` and reload the Atelier to undo its default.
+
+Independently, `familyCreationProfile` selects a creation profile qualified
+at 1024 × 1024 for explicit new Family drawings by voice or keyboard. The
+quick conversation preset is still required. It handles changes to a picture
+and remains the default when this setting is absent. Private conversations
+and illustrated mode keep their own presets.
+
+With Family continuity enabled, a standalone text request such as “Dessine
+une patinoire sur un lac gelé. Style affiche de voyage.” goes to the local
+principal for a drawing description, including through the Family Hermes
+provider. This path accepts a single description and an optional style
+sentence up to 600 characters in total. Core offers no view selector for
+this turn. Only a validated drawing block can request an image, and only
+the image receipt confirms admission. Edits, references and mixed requests
+keep the normal conversation context.
+
 ### Immediate admission
 
 Server-side consumers can call `imageService.acceptOpportunistic(body,
@@ -699,15 +946,37 @@ Dimensions must be multiples of 32, from 256 up to the family's widest edge
 Use a fresh action key for an explicit new variation. Replaying the same key
 and input returns its existing operation; changed input returns 409.
 
-Accepted requests return 202 immediately. `GET /api/images/operations/:id`
-reports progress; `.../:id/image` serves the verified archive. Core reserves
+Before posting, the Workshop saves the random action UUID, a SHA-256 digest
+of the submission without that UUID and a set-aside flag in tab session
+storage. This recovery record contains no prompt or image. Creation requires
+working session storage. A lost reply causes a read-only
+`GET /api/images/studio-action` with the original UUID in
+`X-Image-Action-Key`. The lookup is restricted to non-conversation operations,
+returns only the ID and never dispatches or recovers a worker. The tab then
+reads that operation. Reloading the same tab repeats the lookup when needed.
+Closing the tab can lose the record.
+
+A Core refusal marked `beforeAcceptance: true` allows a fresh explicit
+attempt. After a write is attempted, an error or a missing receipt leaves
+the outcome uncertain. **Check again** repeats the read. Only a confirmed
+missing lookup offers **Work on a different image**. In that tab an identical
+payload still checks the original action. A changed payload can start a
+separate image. Check the library before switching tabs or clearing storage.
+
+Accepted requests return 202. `GET /api/images/operations/:id`
+reports progress. A failed progress read leaves creation locked. For a 4xx
+response, **Check progress** reads the same operation again. `.../:id/image`
+serves the verified archive. Core reserves
 the bound worker endpoint and configured Ollama consumers, records the exact resident snapshot before mutation,
 unloads them, computes, releases worker memory, and restores the original
 digests, contexts, lifetime policy and GPU placement before marking completion.
 For text models Core uses an empty prompt to load the resident and requires
 a terminal `done_reason=load` receipt with no generated text. Embedding models
 retain their native warmup. The final inventory check still verifies placement,
-digest, expiry and context. No benchmarked Modelfile or context setting changes.
+digest, expiry and context. A text resident's reported allocation may change
+when the complete model fits in VRAM both before and after the claim. Recovery
+checks the entire inventory under the native lease and skips model loads when
+it already matches. No benchmarked Modelfile or context setting changes.
 
 An offline worker is refused immediately. A busy GPU has only the bounded
 admission/drain window; expiration requires a new explicit request. There is
@@ -740,9 +1009,51 @@ model failure. The native attempt remains in the audit; its text cannot cancel
 an accepted image. This receipt observation neither generates another image nor
 grants tools to a fallback model. A later status reads the same verified artifact.
 
+### Integrated ImageX execution and restart checks
+
+Core runs the [ComfyUI adapter](../core/src/services/images/comfyExecution.js)
+in process. Both immediate and queued drawings enter through the same dispatch
+callback. Core grants the worker slot, owns the GPU lease and validates the
+stored references. The adapter checks the selected worker, uploads those
+references and builds a plan for the original job ID. Core saves the graph,
+verifies its digest and checks ownership before sending it. Each plan allows
+one submission, including when the acknowledgement is lost. Across restarts,
+the durable operation and queue records protect against replay.
+
+The [queue evidence reader](../core/src/services/images/operationEvidence.js)
+looks up a receipt by action key and the known operation ID. A manual dispatch
+whose reply was lost can discover its original ID by action key. Observing a
+receipt never starts a worker. The separate recovery interface can inspect
+the original history and release worker memory. It has no submission method.
+Core verifies resident restoration and the archived bytes before Family can
+download the result.
+
+A worker restart can leave the drawing unconfirmed while the conversation
+continues. Family retains the same card and session-scoped status link. A
+complete Core process restart can also disconnect a live client. Reopening a
+session reads the original receipt, without turning the drawing in history
+into another creation instruction.
+
+Run these checks from the repository root with Core dependencies and the
+disposable test MongoDB available.
+
+```sh
+npm test --prefix core -- --runInBand --runTestsByPath \
+  tests/unit/comfyExecution.test.js tests/unit/imageOperationEvidence.mongo.test.js \
+  tests/integration/imageExecutionRestart.process.test.js
+node --test core/surfaces/household/test/family-image-restart.test.js
+```
+
+The process test kills a disposable Core worker after the operation write,
+after GPU admission and after the loopback worker records the graph. It counts
+HTTP submissions, including duplicates with the same ID. A separate turn
+restarts the loopback worker during a Family text answer, then reads the PNG
+through the original card. The tests use synthetic chat replies, a fixed PNG
+and an empty resident inventory. They require no model or GPU.
+
 ## Historical recipe downloads
 
-The atelier offers an explicit **Exporter la recette et ses images** action for
+The atelier offers an explicit **Export the recipe and its images** action for
 a completed operation whose runtime has been restored. Preparing the downloads
 checks its persisted execution and every archived image. The manifest contains
 the stored brief, requested dimensions/seed, historical profile and optional
@@ -762,7 +1073,8 @@ authority and are not automatically exposed by conversation adapters.
 
 The graph is the exact stored `JSON.stringify(graph)` byte sequence, verified
 against its durable SHA. A frozen verifier accepts only the closed topology and
-fields of known builder v1 Klein/Qwen graphs, bound to the recorded parameters,
+fields of known builder v1 Klein/Qwen, v2 Turbo and v3 text-only creation
+graphs, bound to the recorded parameters,
 model filenames, reference order and operation ID. It never replaces a missing
 graph with the current workflow or profile. Each request verifies the recorded
 images' SHA, size, MIME and decoded dimensions and rechecks the Mongo snapshot
@@ -794,10 +1106,10 @@ Telegram keeps the existing global operation path and studio delivery contract.
 Famille and personal Core/Ollama conversations can request one new drawing
 with `<show kind="image" source="draw" title="caption">description</show>`.
 Household processes it only after conversation execution releases its LLM
-reservation, applies family drawing restrictions, and supplies fixed quick
-parameters. Family has no arbitrary generation POST, uploads, references,
-private tools or custom graphs. A conversational change generates a newly
-described scene; faithful reference edits belong to the atelier.
+reservation, applies family drawing restrictions, and supplies fixed
+parameters. Family has no arbitrary generation POST, uploads, private tools
+or custom graphs. For a change the user can refer to a numbered picture
+already available in this conversation. The quick profile handles edits.
 
 Scoped `GET .../sessions/:sessionId/images`, `.../images/:id` and
 `.../images/:id/image` recover receipts and serve only the session's images.
@@ -853,7 +1165,8 @@ to select the cases to measure.
   editing budget is explicit and a large source photo does not silently create
   a 12 MP render.
 - **References:** at most two PNG/JPEG references per request, each decoded and
-  bounded (4 MP, 8:1 aspect ratio maximum).
+  bounded by an 8:1 aspect ratio. Uploaded references allow 4,194,304 pixels.
+  A verified archived parent uses the recorded source recipe and family limits.
 - **Timeout:** a request timeout bounded to 60 000–1 800 000 ms with a
   900 000 ms (15-minute) default; the manifest in this document uses the
   default.
@@ -867,7 +1180,8 @@ host or GPU fits a profile.
 
 | Field | What it is | Scope | Kind |
 |---|---|---|---|
-| `timings.totalMs` | Core's time from the start of execution to the final state | Core clock, whole operation | measured |
+| `timings.waitMs` | Time from the operation record's creation to execution start, including queue enrollment and waiting | Core clock, outside execution, omitted for missing or inconsistent timestamps | measured |
+| `timings.totalMs` | Time from execution start to the final execution state | Core clock, excludes the initial wait | measured |
 | `timings.phasesMs.reserving` | GPU admission, Ollama snapshot and unload, worker checks, reference upload | Core clock | measured |
 | `timings.phasesMs.generating` | dispatch to terminal result, including the CUDA child's start and ComfyUI execution | Core clock | measured |
 | `timings.phasesMs.archiving` | output read, decode and archive | Core clock | measured |
@@ -914,6 +1228,9 @@ host-wide readings and are not used for these figures. Measurement campaigns
 on real hosts belong to the instance and go through its heavy-work queue.
 
 ## Qualification
+
+Start with the [offline component and graph checks](IMAGE_RECIPE_CHECKS.md)
+against a saved worker schema and Workshop view.
 
 Measure cold and repeated generation, editing, multiple references, actual
 RAM/VRAM peaks, cancellation, offline refusal, storage recovery and restored

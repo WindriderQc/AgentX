@@ -72,11 +72,8 @@ const PromptConfigSchema = new mongoose.Schema({
 // Compound index for name + version (unique combination)
 PromptConfigSchema.index({ name: 1, version: 1 }, { unique: true });
 
-PromptConfigSchema.pre('save', function(next) {
+PromptConfigSchema.pre('save', function() {
   this.updatedAt = Date.now();
-  if (typeof next === 'function') {
-    next();
-  }
 });
 
 // Static method to get active prompt by name (random selection for A/B)

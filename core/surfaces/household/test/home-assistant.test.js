@@ -128,7 +128,7 @@ test('a completed native receipt without a streamed page retains Maison on the s
 for (const [input, page, wrongPage, optionalHome] of [
   ['combien de watts tire la prise 2 de l’atelier?', SECOND_PAGE, PANEL, true],
   ['montre-moi la maison', PANEL, 'ecosystem', true],
-  ['montre-moi l’écosystème', 'ecosystem', PANEL, false]
+  ['montre-moi l’écosystème et explique le réseau', 'ecosystem', PANEL, false]
 ]) test('a cut Hermes stream preserves the exact display for: ' + input, async t => {
   const { env, save } = optionalHome ? instance(t) : { env: {} };
   if (optionalHome) save({}, [SECOND]);

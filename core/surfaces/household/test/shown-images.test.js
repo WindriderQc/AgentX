@@ -61,11 +61,14 @@ test('device-bound frame previews are never offered as drawing references', asyn
 });
 
 test('a change edits the named picture, fitted, in its own shape', async () => {
-  const { calls, events, reads, complete } = fixture();
+  const { calls, events, reads, complete, service } = fixture();
+  const config = service.status();
+  service.status = () => ({ ...config, familyCreationProfile: { id: 'create', width: 1024, height: 1024 } });
   const display = [change(1)];
   await complete(display);
   assert.equal(calls.length, 1);
   const { body } = calls[0];
+  assert.equal(body.profile, 'quick');
   assert.equal(body.references.length, 1);
   const reference = jpeg.decode(Buffer.from(body.references[0], 'base64'));
   assert.equal(Math.max(reference.width, reference.height), 1536, 'fitted to the reference limit');

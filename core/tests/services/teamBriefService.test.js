@@ -8,7 +8,8 @@ function sources(overrides = {}) {
     mailJournal: { search: async input => { calls.push(['mail', input]); return { ok: true, entries: [{ threadId: 't1', subject: 'Synthetic subject', summary: 'Synthetic digest.' }], total: 1, truncated: false }; } },
     financeQuery: {
       balances: async () => ({ accounts: [{ code: 'EOP', balanceCents: 123456, asOf: '2026-03-10' }] }),
-      transactions: async input => { calls.push(['transactions', input]); return { rows: [{ date: '2026-02-27', description: 'Synthetic row', flowCents: -1200 }], totals: {} }; },
+      latestPersonalEvidence: async () => { calls.push(['latestPersonalEvidence']); return {
+        latestTransactionDate: '2026-02-27', latestTransactionSource: { status:'unverified' }, description:'Synthetic row' }; },
       monthly: async input => { calls.push(['monthly', input]); return { months: [{ month: '2026-03', inCents: 500000, outCents: -420050, netCents: 79950 }] }; },
       statements: async input => { calls.push(['statements', input]); return { statements: [] }; }
     },
@@ -50,7 +51,8 @@ describe('the standing brief of a collaborator', () => {
     // The ledger stops in February: March, the current month, has no data, and no transaction row leaks into the brief.
     expect(sections.freshness).toMatchObject({ latestTransactionDate: '2026-02-27', currentMonth: '2026-03', currentMonthHasData: false });
     expect(JSON.stringify(sections.freshness)).not.toContain('Synthetic row');
-    expect(s.calls).toContainEqual(['transactions', { limit: 1 }]);
+    expect(s.calls).toContainEqual(['latestPersonalEvidence']);
+    expect(sections.freshness.latestTransactionSource).toEqual({status:'unverified'});
   });
 
   test('a part Core cannot read is marked unavailable and the others still answer', async () => {

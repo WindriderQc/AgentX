@@ -61,3 +61,29 @@ test('route path identities override conflicting body values and no GET can hand
   assert.equal(response.body.status, 'success');
   assert.equal(routes['GET /runs/:requestId/sessions/:invocationId/handoff'], undefined);
 });
+
+test('Hermes sessions are read-only, and only a proven historical OpenCode invocation can be copied', async () => {
+  const actions = [];
+  const payload = { ...selection, handoffRequestId: handoff, revision: 'a'.repeat(64), confirm: true };
+  let harness = 'hermes';
+  const sessions = new CodingSessionsControl(new CodingDispatchControl({ executors: [
+    { id: selection.executorId, harness: 'hermes', sshTarget: 'operator@worker' },
+  ], sshRunner: async (target, command) => {
+    const action = command.split(' ')[2]; actions.push(action);
+    const data = action === 'list' ? { ...selection, sessions: [{ harness, invocationId: invocation }] }
+      : { ...selection, harness, canHandoff: true, handoffConfigured: true, handoffRequestId: handoff };
+    return { stdout: JSON.stringify({ status: 'success', data }) };
+  } }));
+  assert.equal((await sessions.call('list', selection)).sessions[0].harness, 'hermes');
+  const page = await sessions.call('read', selection);
+  assert.equal(page.canHandoff, false);
+  assert.equal(page.handoffConfigured, false);
+  await assert.rejects(sessions.call('handoff', payload), error => error.statusCode === 409);
+  harness = undefined;
+  await assert.rejects(sessions.call('handoff', payload), error => error.statusCode === 503);
+  assert.deepEqual(actions, ['list', 'read', 'read', 'read']);
+  harness = 'opencode';
+  assert.equal((await sessions.call('read', selection)).canHandoff, true);
+  await sessions.call('handoff', payload);
+  assert.deepEqual(actions.slice(-2), ['read', 'handoff']);
+});

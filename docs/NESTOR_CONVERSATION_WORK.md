@@ -211,6 +211,14 @@ action contracts. These extra contracts cannot consume the relay's existing
 input budget. It receives no selected private memory, action tools or owner bus. Deterministic
 child safety runs before this path. The next turn tries the unchanged main route.
 
+For a Family text question, an active local image reservation on the principal
+can trigger that same guardian immediately. Core uses the native admission
+refusal and its workload owner, never a drawing card or a queue label.
+It leaves the renderer running and skips the interactive yield wait for this
+refusal only. A new drawing still needs the principal. Other workloads retain
+their wait policy and voice keeps its scoped guardian. The existing local
+host order, resident pin, context budget and admission checks still apply.
+
 Hermes initially owns its ordinary native run and tools. Speaking again can detach
 its foreground through the existing background-member delivery, leaving that
 same transport and durable Hermes journal active. A guardian turn requires a
@@ -229,11 +237,12 @@ its previous key, run and state, so a stale read cannot replace a newer run.
 Finalization retains Household's existing 50,000-character reply bound; the
 separate native conversation-work result contract keeps its 16,000-character bound.
 
-Both paths announce the temporary relay in text and voice with an explicit
-automatic AgentX notice, distinct from the guardian's generated reply. When no
-guardian can accept the turn, the warm, deterministic service notice identifies
-itself as automatic; its technical explanation remains in the turn's evidence.
-It records tools as `not_run`, rather than claiming that a model rejected tools.
+Super Dad and Family keep the handoff in the execution badge and turn evidence.
+The guardian answers directly in text and voice, including during detached
+Hermes work and after a tool refusal. It explains a limitation only when it
+affects the current request. When no guardian can
+accept the turn, Core returns a deterministic service message. Its evidence
+records tools as `not_run` and retains the technical explanation.
 Scripted greetings are marked as automatic in the visible conversation.
 The Family relay retains the server's household clock. Supplied weather keeps
 its original source projection plus separately converted local observation and
@@ -242,8 +251,8 @@ current. Core also supplies natural observation introductions in French and
 English, including the date for an earlier-day reading. Weather replies must
 carry that observation time in their opening, followed by the conditions and a
 friendly remark; an unknown time stays unknown rather than borrowing retrieval
-time. Guardian instructions keep the answer conversational and leave the
-automatic service announcement to Core.
+time. The direct current-weather summary in Family voice uses a fresh prepared
+reading without a model call and records source and timestamps in the receipt.
 Canonical intake binds
 each stable turn id before inference; a duplicate reads its existing outcome
 without a second inference, including after interruption or an uncertain reply.
@@ -266,9 +275,14 @@ comma-separated; any unknown name disables the offered relay toolset. This
 setting changes neither native agent grants nor the owner bus. The dedicated
 OpenClaw guardian retains its existing tool-deny fences.
 
-Family speaks a handoff announcement once when it enters a verified relay
-episode. The next completed Main reply ends that episode. The legacy greeting
-does not prepend another introduction on Family.
+In Family, a concrete limitation such as an unavailable drawing capability
+can include the verified reason. A direct question such as
+“Que fait Big Brain ?” uses a bounded read of native ownership for the selected
+primary. The public answer can identify model tests, image reservations,
+maintenance or another request. A reservation does not prove execution.
+Unknown ownership yields a short statement of uncertainty. Job titles,
+identities, private prompts and time estimates stay out of the answer.
+This observation grants no capacity, retries or tool permissions.
 
 The Family/Core and personal Hermes local relay can use these bounded reads.
 Family also inherits public Web search from its existing Family tool catalogue

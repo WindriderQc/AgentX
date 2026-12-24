@@ -17,6 +17,20 @@ router.get('/judge/qualifications', async (req, res) => {
     }
 });
 
+router.get('/judge/qualifications/:id/blind-reasoning', async (req, res) => {
+    try {
+        if (!validateObjectId(req.params.id, res, 'Qualification ID')) return;
+        const record = await getQualificationRecord(req.params.id);
+        if (!record) return res.status(404).json({ status: 'error', error: 'Qualification record not found' });
+        const { blindStatus } = require('../../src/services/benchmark/blindQualification');
+        const data = await blindStatus(record.id, record.qualification_contract_fingerprint);
+        res.json({ status: 'success', data });
+    } catch (err) {
+        logger.error('Failed to read blind qualification', { error: err.message });
+        res.status(500).json({ status: 'error', error: 'Cannot read blind qualification' });
+    }
+});
+
 router.get('/judge/qualifications/:id', async (req, res) => {
     try {
         if (!validateObjectId(req.params.id, res, 'Qualification ID')) return;

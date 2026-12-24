@@ -1,5 +1,21 @@
 'use strict';
 
+const { TrustedRuntimeServiceError } = require('./trustedRuntimeError');
+
+// The gateway speaks OpenAI. Native chat accepts the schema itself as format.
+function chatFormat(request) {
+  if (request.format !== undefined) return request.format;
+  const response = request.response_format;
+  if (response?.type !== 'json_schema') return undefined;
+  const schema = response.json_schema?.schema;
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema) || !Object.keys(schema).length) {
+    throw new TrustedRuntimeServiceError('A non-empty JSON schema object is required.', {
+      code: 'INFERENCE_SCHEMA_INVALID', statusCode: 400
+    });
+  }
+  return schema;
+}
+
 function buildLocalPayload(request, model, options, keepAlive) {
   const common = {
     model,
@@ -17,11 +33,12 @@ function buildLocalPayload(request, model, options, keepAlive) {
     };
   }
   if (request.mode === 'chat') {
+    const format = chatFormat(request);
     return {
       ...common,
       messages: request.messages,
       ...(Array.isArray(request.tools) && { tools: request.tools }),
-      ...(request.format !== undefined && { format: request.format }),
+      ...(format !== undefined && { format }),
       ...(request.think !== undefined && { think: request.think })
     };
   }

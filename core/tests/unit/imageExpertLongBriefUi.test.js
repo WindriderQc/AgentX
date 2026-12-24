@@ -16,7 +16,8 @@ class Element {
 }
 const settle = async () => { for (let count = 0; count < 80; count++) await Promise.resolve(); };
 async function expert({ prompt = 'x'.repeat(9958), constraints = manifest, available = true, sessionPending, turnError, delayedFailure = false,
-  prepareReferences, references, inspection, savedTurn, savedTurns = [], inspectionFence = null, omitInspectionFence = false, referenceCount = 1, inspectionAvailable } = {}) {
+  prepareReferences, references, inspection, savedTurn, savedTurns = [], inspectionFence = null, omitInspectionFence = false,
+  referenceCount = 1, inspectionAvailable = true, inspectionSource = 'agentx-vision' } = {}) {
   const elements = new Map(), get = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
   const current = { ready: true, locked: false, prompt, profile: 'quality', width: 1024, height: 576, referenceCount, referenceEpoch: 1, seed: '73', constraints, references };
   const getContext = () => {
@@ -32,7 +33,7 @@ async function expert({ prompt = 'x'.repeat(9958), constraints = manifest, avail
     if (body) posts.push({ url, body });
     let data;
     if (url.endsWith('/status')) data = { available, resources: [], routing: {},
-      ...(inspectionAvailable !== undefined && { referenceInspection: { supported: true, available: inspectionAvailable } }) };
+      ...(inspectionAvailable !== null && { referenceInspection: { supported: true, available: inspectionAvailable, source: inspectionSource } }) };
     else if (url.endsWith('/sessions') && body) {
       if (sessionPending) await sessionPending;
       const session = { sessionId, label: 'Fixture', createdAt: '2026-01-01T00:00:00Z' }; sessions.push(session); data = { session };
@@ -250,7 +251,8 @@ const inspected = [
   { position: 1, kind: 'upload', attachmentId: 'attachment-one', sha256: 'b'.repeat(64), mimeType: 'image/jpeg', byteLength: 14, width: 2, height: 2 }
 ];
 test('explicit reference inspection sends only ordered descriptors and preserves manual Apply/Create', async () => {
-  const ui = await expert({ references: inspected, referenceCount: 2, inspection: { state: 'completed', requestId: 'native-request', nativeReceipt: { runId: 'observed-run' } } });
+  const ui = await expert({ references: inspected, referenceCount: 2, inspection: { state: 'completed', requestId: 'native-request',
+    nativeReceipt: { source: 'agentx', runId: 'observed-run' } } });
   const original = ui.current.prompt; ui.get('imagex-message').value = 'An unsent question';
   await ui.fire('imagex-inspect-references');
   expect(ui.prepare).toHaveBeenCalledTimes(1);
@@ -259,6 +261,7 @@ test('explicit reference inspection sends only ordered descriptors and preserves
   expect(ui.current.prompt).toBe(original); expect(ui.get('imagex-message').value).toBe('An unsent question');
   expect(ui.apply).not.toHaveBeenCalled(); expect(ui.get('imagex-apply').disabled).toBe(false);
   expect(ui.get('imagex-inspection-receipt').textContent).toContain('Native run: observed-run');
+  expect(ui.get('imagex-inspection-receipt').textContent).toContain('AgentX inspected');
   expect(ui.get('imagex-inspection-receipt').textContent).toContain('Image 2 · upload');
 });
 test('ordinary refinement remains text-only even when canonical selected references are available', async () => {
@@ -360,10 +363,11 @@ test('a restored session without required fence metadata keeps inspection unavai
   expect(ui.get('imagex-inspect-references').disabled).toBe(true);
   expect(ui.get('imagex-inspection-help').textContent).toContain('unavailable');
 });
-test('an older installed specialist disables inspection without disabling text-only advice or discarding the draft', async () => {
-  const ui = await expert({ references: inspected, referenceCount: 2, inspectionAvailable: false }), original = ui.current.prompt;
+test.each([{ inspectionAvailable: false }, { inspectionAvailable: null }, { inspectionSource: 'openclaw-main' }])(
+  'missing AgentX vision disables inspection without losing advice or the draft (%j)', async override => {
+  const ui = await expert({ references: inspected, referenceCount: 2, ...override }), original = ui.current.prompt;
   expect(ui.get('imagex-inspect-references').disabled).toBe(true);
-  expect(ui.get('imagex-inspection-help').textContent).toContain('needs its reference-inspection update');
+  expect(ui.get('imagex-inspection-help').textContent).toContain('AgentX reference inspection is unavailable');
   await ui.fire('imagex-inspect-references'); expect(ui.posts).toHaveLength(0); expect(ui.prepare).not.toHaveBeenCalled();
   await ui.fire('imagex-plan'); expect(ui.posts[1].body.context.inspectReferences).toBeUndefined(); expect(ui.current.prompt).toBe(original);
 });

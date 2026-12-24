@@ -276,6 +276,46 @@ class CatchupTests(unittest.TestCase):
         self.assertEqual([m["status"] for m in value["memories"]], ["uncertain"])
         self.assertEqual(value["unresolved"], ["scan illisible"])
 
+    def test_native_cursor_yields_only_to_a_live_pending_catchup_dispatch(self):
+        self.thread("thread-mail1", "Synthetic page being reviewed")
+        (self.root / "backfill.lock").touch()  # Keep mailbox discovery out of the fixture.
+        lock = catchup.Lock(self.root, catchup.LOCK_NAME)
+        self.assertTrue(lock.acquire())
+        self.addCleanup(lock.release)
+        observed = []
+
+        def during_extract(_):
+            observed.append(self.archive.native_next())
+            old = time.time() - 3600
+            catchup.os.utime(lock.file, (old, old))
+            observed.append(self.archive.native_next())
+            lock.touch()
+            return review()
+
+        client = FakeClient(replies=during_extract, busy=["capacity"])
+        status = catchup.catchup(self.archive, client, lock, sleep=lambda _: None)
+        live, stale = observed
+        self.assertEqual((live["outcome"], live.get("catchup")), ("empty", True))
+        self.assertNotIn("page", live)
+        self.assertEqual(live["progress"]["unresolvedInferenceAttempts"], 1)
+        self.assertEqual(stale["outcome"], "uncertain")
+        self.assertEqual((status["phase"], status["reviewed"], len(client.calls)), ("done", 1, 1))
+        self.assertEqual(len(list((self.root / "review-attempts").glob("*/dispatch-*.json"))), 1)
+        self.assertEqual(self.archive.native_status()["unresolvedInferenceAttempts"], 0)
+
+    def test_live_catchup_lock_cannot_hide_an_unconfirmed_dispatch(self):
+        self.thread("thread-mail1", "Synthetic page with a lost response")
+        lock = catchup.Lock(self.root, catchup.LOCK_NAME)
+        self.assertTrue(lock.acquire())
+        self.addCleanup(lock.release)
+        client = FakeClient(replies=lambda _: TimeoutError())
+        self.assertEqual(catchup.catchup(self.archive, client, lock)["phase"], "uncertain")
+        step = self.archive.native_next()
+        self.assertEqual(step["outcome"], "uncertain")
+        self.assertEqual(step["requests"][0]["phase"], "unconfirmed")
+        self.assertEqual(step["requests"][0]["requestId"], client.calls[0]["requestId"])
+        self.assertEqual(len(client.calls), 1)
+
     def test_agent_turn_only_collects_while_the_catchup_lock_is_fresh(self):
         self.thread("thread-mail1", "Ordinary synthetic mail")
         for scope in catchup.QUERIES if hasattr(catchup, "QUERIES") else ("invoices", "mailbox"):

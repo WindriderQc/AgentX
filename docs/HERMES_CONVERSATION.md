@@ -1,4 +1,51 @@
-# Hermes in the personal conversation
+# Hermes in personal and family conversations
+
+## Dedicated local Family profile
+
+Personal and Family use separate APIs, profiles and credentials. Configure
+`HOUSEHOLD_FAMILY_HERMES_URL` as an explicit loopback or private LAN origin.
+Use separate random bearer keys of at least 16 characters for
+`HOUSEHOLD_FAMILY_HERMES_TOKEN` (Core to Hermes) and
+`HOUSEHOLD_FAMILY_HERMES_PROVIDER_TOKEN` (Hermes to Core). Keep both on the
+server. Enable `HOUSEHOLD_CONVERSATION_RELAY_ENABLED=true` and the existing
+[Family voice and guardian routing](AGENTS_AND_VOICE.md). Protected local-only
+policy still excludes native engines.
+
+Use the native runs API on a separate profile. Configure its only provider
+for Chat Completions at Core's private
+`/api/voice-personas/family/inference/v1` with the provider key and
+`agentx-primary`. Disable fallback providers, native tools, attachments,
+memory, scheduled work, auxiliary calls and automatic recovery. Begin
+the profile's SOUL.md with a `<family-persona>` section, close it with
+`</family-persona>` and keep it within 8192 characters. This is the
+profile's contribution to the family prompt. The generated environment
+preamble stays out of the local family system message.
+
+Core sends the submitted text or voice transcript and an opaque turn
+reference. A new native session key per turn prevents replaying history
+outside the parent's selected window. A single authenticated callback on
+the same Core process binds the exact text and profile to that turn. The
+callback reuses the local conversation service, including its admission,
+history, parental grants, tool loop, kitchen timer, screens, spoken response
+projection and read-only guardian. Only the final assistant stream goes
+back through Hermes. Core checks it against the native receipt, retains the
+run ID and records the actual serving host, including a relay. No second
+model pass is required. An expired callback after a restart cannot perform
+new actions. Inspect the saved turn and native receipt before retrying.
+
+For an operator check, leave `HOUSEHOLD_FAMILY_CONVERSATION_BACKEND=agentx`.
+Create a single Family session with the ordinary family pack, mode and
+scope and explicit `backend=hermes`, supplying the provider bearer on the
+private connection at session creation. Ordinary clients retain the
+configured default. Qualify audio, tools, views, interruption and guardian
+handoff before changing the default to `hermes`. Only the family scope
+of `kidx_nestor` uses this profile. Reader and the local LLMx scene
+path stay separate. Set the default back to `agentx` to roll back new
+sessions. Retain the Family API and provider for existing Hermes sessions.
+The personal API is never a fallback.
+
+Check the isolated paths with `node --test core/surfaces/household/test/family-hermes.test.js`
+and `npm test --prefix core -- --runInBand --runTestsByPath tests/integration/household-family-hermes.test.js`.
 
 ### Send only the current household input to native engines
 
@@ -12,7 +59,7 @@ conversation offered for that task. The same policy covers retries and worker
 callbacks. A lost admission with an older enriched payload needs native
 reconciliation. Stored user preferences are preserved.
 
-The browser still submits its screen fields. In this mode the turn skips
+On the personal surface the browser still submits its screen fields. In this mode the turn skips
 intake of the selected card and the ArtX observation, and also skips starting
 the local contextual collaborator and contextual illustration sampler. The
 browser can still display material that Core opens directly. The opt-in
@@ -24,7 +71,7 @@ separate from user text. Simple questions get a direct answer. Before substantia
 work Hermes is asked to outline one or two steps and their purpose in one public
 sentence, then continue the authorized work in the same turn. Typed turns in
 explicit-input mode carry empty instructions. Retries preserve the original body.
-The shared voice presentation instruction asks for the spoken summary first
+The [shared voice instruction](CONTENT_PRESENTATION.md#voice-and-screen-instructions) asks for the spoken summary first
 and complete supporting detail in screen blocks. A block opening releases the
 summary to playback while the written content is still streaming.
 
@@ -46,7 +93,9 @@ For a direct question about the configured model, Core reads the personal
 Hermes profile's model selection and resolves local aliases against the active
 routing snapshot. Core gives the read 1.5 seconds and reports the configured
 target or an unavailable reading with a local status receipt. This read starts
-no native run or inference.
+no native run or inference. For other wordings, the personal agent can call
+the owner-only `model_status` tool to read the same configured target. It
+accepts no profile or host supplied by the model.
 The provider that actually served an earlier turn belongs to that turn's receipt.
 
 This mode allows the native engine to use its own previous history and actual
@@ -58,26 +107,33 @@ history to stay local, the stricter option below takes precedence.
 
 With `HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY=true` the browser offers only
 AgentX / Ollama for new household sessions. Configure Core's inference hosts
-for local models. The server also allows **OpenCode** under this setting.
-It assumes that the server and its provider are local. The flag alone cannot
-establish where either runs. Before handling private sources, verify the
-OpenCode endpoint, its provider and model routing, or leave OpenCode unconfigured.
+for local models. Core rejects explicit Hermes, OpenClaw and OpenCode
+selections before submitting a protected turn. A local listener cannot
+establish where its native worker sends inference requests. The explicit
+input restriction above does not establish local execution either.
 
-Retained Hermes and OpenClaw sessions remain readable. A new turn in either
-returns `HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY`. The user can
-start a new local session. A native run with a known identity can still be
-observed or stopped. A lost Hermes dispatch without a run identity requires
+Core retains the original transcript and native identifiers. Opening another
+turn in a native session returns `HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY`.
+Start a new AgentX conversation to continue locally. The OpenCode model
+catalogue, Desktop history refresh and reconciliation also stay unavailable
+under this policy. A known Hermes run can still be observed or stopped.
+A lost Hermes dispatch without a run identity requires
 native reconciliation because replay would submit the original private payload.
 The native work observer and browser speech-service fallback are unavailable
 while this policy is active. The owner-memory adapters must also be installed on
 native runtimes accessed independently of Core's household sessions.
 
+A separate native worker would need verified isolation for the full lifetime
+of its persisted sessions. Qualification uses synthetic inputs and a counted
+external destination. Check provider overrides, tool results, compaction,
+fallback, retry and process restart. A refusal before dispatch checks Core’s
+admission policy alone. Keep independently operated channels separate.
 
 Nestor's personal surface can use Hermes for its native agent loop while Core
 keeps the visible conversation, selected context and receipts. The browser's
 existing microphone, local transcription, segmented speech, interruption and
 reactive avatar remain in use. Family and LLMx scene sessions cannot select
-Hermes. Existing conversations keep their selected engine.
+the personal Hermes profile. Existing conversations keep their selected engine.
 
 ## Configuration
 
@@ -124,6 +180,18 @@ Qualify discovery and real tool execution separately. Core's catalogue is not
 evidence that the current Hermes turn can call it, and a configured MCP URL is
 not a completed capability check.
 
+### Specialist consultations
+
+For a completed Hermes `consult_team` request, read `evidence.runtime.provider`
+and `evidence.runtime.model` on the result for the same `requestId`. Each
+identifier comes from the matching native receipt. Missing fields are unknown.
+The top-level `runtime` names the engine. A reported alias identifies only
+what Hermes observed. For CloudX, the owner MCP tool checks Core’s current
+cloud budget before a new request. A closed or unavailable budget blocks a
+new request and leaves `status` available for earlier requests.
+See the optional [subscription transport](../integrations/hermes/cloud-transport/README.md)
+for shared Hermes OAuth and the additional budget checks at each model call.
+
 ## Turns and interruption
 
 Core records a dispatch fence in the canonical conversation before admission.
@@ -136,8 +204,15 @@ Public text deltas and content-free tool activity are translated into the
 existing conversation stream. Internal reasoning and raw tool arguments/results
 are excluded. Core separates confirmed commentary from the next phase in the
 text and speech stream, including answers supplied by the terminal receipt.
-The terminal native receipt supplies the actual model/provider
-and usage, including fallback; a configured model label alone is insufficient.
+Hermes can omit an interim marker for repeated tool commentary. When the
+personal voice stream ends with the entire native answer but the preceding
+text is unconfirmed, Core checks a bounded page of that native session once.
+The current request, time, tool names and paired call IDs, every commentary
+and the complete answer must agree. Plain speech allows different blank-line
+spacing between the same lines. No history is forwarded to a model or
+added to the turn by this check. Failed verification keeps the mismatch.
+The terminal native receipt supplies reported model, provider and usage.
+The served model and provider alone cannot establish that a fallback occurred.
 Content-free tool-completion receipts are journaled before consuming the next
 event. Duplicate turns and archived recovered replies retain those receipts,
 native tokens and provider, including when the reply text was already saved.
@@ -174,7 +249,10 @@ lets a new spoken turn use the existing local guardian while an exact
 detached Hermes run is still transported and freshly observed running. The
 original action, native session and result stay with Hermes. Missing native
 proof gives a status, never a guessed busy state or another dispatch. This is
-separate from a background reviewer. Return context identifies the relay turns
+separate from a background reviewer. For direct requests to file Pipeline
+tickets or GitHub issues, the relay explains that it cannot submit them.
+When asked to resume a conversation without prior messages, it asks which
+topic to resume. Return context identifies the relay turns
 as historical reference data and asks for visible corrections when necessary.
 
 Hermes retains its own native execution history on the operator's host. Core's
@@ -206,3 +284,42 @@ run by a fresh status read, without repeating the stop. If it remains uncertain,
 the original fence stays held. Content-free error codes and run identity accompany
 the error in server diagnostics, including failures after HTTP streaming began.
 These fixtures do not establish the root cause of a historical transport failure.
+
+### End a broken provider stream after delivery
+
+For a dedicated Hermes API profile, install
+[`agentx-stream-delivery`](../integrations/hermes/stream-delivery) as
+`plugins/agentx-stream-delivery` under the profile home, enable it in
+`plugins.enabled` and restart the idle gateway. The plugin targets top-level
+`api_server` requests to `agentx-primary` through the custom chat-completions
+provider. It runs inside Hermes, where a stream lost after visible output
+and a genuine output-token limit can both appear as `finish_reason=length`.
+Only Hermes' marked partial stream ends the turn as a non-retryable failure.
+The native transcript retains the fragment. Core records the failure and
+the next user message can continue in the same session. Normal length
+continuations, pre-delivery error handling and successful-turn reviews keep
+their native behavior.
+
+The Hermes request hooks lack the native response marker. This opt-in
+adapter wraps the private `agent.turn_truncation._continue_text` decision
+in the profile process. Test every candidate runtime before starting
+the gateway. Use a fresh disposable Hermes home with the candidate's
+dependencies, only this plugin enabled and a plugin link to the exact
+release being checked. The check uses synthetic responses and no model.
+
+```sh
+export HERMES_HOME="$probe_home" AGENTX_PROBE_HOME="$probe_home"
+export HERMES_DISABLE_LAZY_INSTALLS=1
+hermes --run-module unittest discover -s "$release/stream-delivery" -p verify_runtime.py
+```
+
+Require both a zero exit code and the line `agentx.stream-delivery.v1 verified`.
+The probe requires actual plugin discovery, a failed run without continuation
+after a broken stream or a missing terminal event, and normal continuation
+at a real output limit. An empty or skipped test run cannot qualify a build.
+Keep an independently runnable, tested fallback for an incompatible update.
+Verify the enabled plugin and its target again after restoring the profile.
+The full CPU suite is `python integrations/hermes/test/test_stream_delivery.py`
+in a Hermes environment. A real mid-stream break requires separate live
+qualification. To remove this policy, retire its startup check, disable
+the plugin and restart the idle gateway.

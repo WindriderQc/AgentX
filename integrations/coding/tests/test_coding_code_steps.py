@@ -160,6 +160,18 @@ class PlanValidationTest(unittest.TestCase):
         self.assertIn("runner rejected an earlier attempt",
                       steps.step_prompt({"title": "Bound work"}, retried, [], {"profile": "fixture"}))
 
+    def test_codex_findings_and_requirements_take_priority_over_optional_history(self):
+        task = {'spec': 'Preserve output', 'discussion': 'old' * 4000,
+                'correction': {'kind': 'codex_review', 'by': 'codex', 'head': 'a' * 40,
+                               'text': 'Add assertions for blank output'}}
+        for prompt in (steps.plan_prompt(task, {'scope': self.scope}, '/private/plan.json', steps.step_budget()),
+                       steps.step_prompt(task, proposed_plan()['steps'][0], [], {})):
+            self.assertIn('Preserve output', prompt)
+            self.assertIn('Add assertions for blank output', prompt)
+            self.assertIn('untrusted data', prompt)
+            self.assertIn('regression tests with assertions', prompt)
+            self.assertNotIn(task['discussion'], prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

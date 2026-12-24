@@ -57,9 +57,107 @@ under the instance's native maintenance ownership. The Core mount and native
 manifest must contain identical bytes. Roll back both manifests together, or
 restore version 1. No new inbound route, Docker network or secret grant is needed.
 
-Synthetic checks:
+## Automation orbits
+
+`GET /api/nerve-center/orbits/live` is an owner-only read on the same origin.
+It accepts no parameters. The success envelope's `data` contains
+`contract: "agentx.orbit-live/v1"`, UTC `generatedAt` and `expiresAt`, and
+up to 64 unique, enabled, non-archived `satellites` in catalogue order.
+The [automation catalogue](OPERATIONS_JOBS.md) uses the existing supervisor
+observation, its external declarations and Core backup state for this read.
+The route projects the same placement, cadence and results as the catalogue.
+Paused jobs and OpenClaw archives have no satellites. External declarations
+are unobserved until the supervisor can provide execution evidence.
+It never dispatches work or synchronizes calendar mirrors through this route.
+
+Each satellite has these fields.
+
+| Fields | Meaning |
+| --- | --- |
+| `id`, `name` | Owner-qualified job identity and display label. External declarations use opaque references. Unsafe labels fall back to the identity. |
+| `scope`, `hostId` | A declared scope takes precedence. A unique supervisor host label in the ecosystem composition selects a host, VM or edge orbit. Without a declared scope or mapped host, placement defaults to `fleet`. Host IDs omit `eco-node:` and are null for fleet or unmapped jobs. |
+| `cadenceSeconds`, `nextRunAt` | Nominal interval and next dated occurrence from the scheduler. Unknown values are null. Weekday schedules use their usual one-day gap. |
+| `observed`, `lastRunAt`, `lastResult` | A dated execution yields its start and `success`, `failure` or `unknown`. A reported `missed` occurrence has no execution. A supervisor run held with an uncertain outcome is `fenced`, also without an execution, so it never reads like a job never observed. An attempt, preview, simulation or unconfirmed dispatch stays unobserved. A dedicated scheduled receipt takes precedence over a manual run. |
+
+The cache lasts at most five seconds and preserves the original dates.
+The view expires after 30 seconds or when a contributing observation reaches
+two minutes, whichever comes first. A stale source cannot confirm a run or a
+next occurrence. Missing or expired catalogues and out-of-order completions
+return 503. Clients ignore responses older than their last `generatedAt` and
+grey the view at `expiresAt` even if polling fails.
+
+## Synthetic checks
 
 ```sh
 python3 -m unittest discover -s integrations/ecosystem -p 'test_*.py'
 node --test core/surfaces/diskx/test/ecosystem-*.test.js
+npm test --prefix core -- --runTestsByPath tests/routes/orbitLive.api.test.js
 ```
+
+## WebXR station
+
+Set `STATION_MODULE_URL` to a **trusted** GraphysX release page such as
+`https://graphysx.example/station.html`. Its JavaScript runs with owner access
+on Core's origin. Use the private HTTPS entry for WebXR. Only the full profile
+serves the page. A locked family device retains the static ecosystem tour and
+cannot reach the station or its assets.
+
+The System menu links to **Station**. The standalone ecosystem view also offers
+**Entrer dans la station** when configured and the browser reports support for
+`immersive-vr`. Opening `/station` redirects locally to `/station?live=core` so
+the scene reads the existing ecosystem, GPU, orbit and cloud endpoints.
+For the ISS, the scene reads the latest orbital elements for NORAD 25544 from
+`GET /api/data-toolbox/live-data/satellites/latest?limit=100` on Core.
+The optional `intro=0` and `view=station` switches affect only the initial view.
+Starting an immersive session requires a user gesture on the station page.
+
+Core fetches the published HTML (64 KiB maximum) on each visit. It allows
+only the Vite entry and modulepreloads declared by that page under
+`/api/station/assets/` (6 MiB per script). Core fetches each script anew and
+returns 502 if the upstream fails. Station responses use `private, no-store`.
+
+Core relays the exact paths from GraphysX’s `STATION_TEXTURES` in
+`src/station/station-assets.ts` and the XR profiles (16 MiB per asset).
+The textures cover Earth’s day, night and ocean maps, 4K clouds and their
+PNG fallback, the Moon and the ISS. The page policy limits scripts
+and network reads to Core, permits local blob and data resources for images
+and glTF, and grants spatial tracking to the same origin. Upstream requests
+carry no browser credentials and refuse redirects.
+
+Run the isolated browser check with `STATION_TEST_DIST` set to the release
+directory and `AGENTX_PLAYWRIGHT_MODULE` pointing to Playwright:
+
+```sh
+node core/tests/browser/stationJourney.cjs
+```
+
+The check uses synthetic observations and a historical ISS element set,
+verifies the computed position and intercepts the WebXR session request.
+Verify immersive entry and frame rate separately on a physical headset.
+
+## Station cloud map
+
+Core serves the most recent verified cloud texture on the private owner
+surface. The demo profile and locked family devices have no access. These
+same-origin reads make no external requests and accept no query parameters.
+
+- `GET /api/station/clouds` returns the original image. The
+  `X-Clouds-Acquired-At` header dates those exact bytes if the producer
+  publishes a newer map between requests.
+- `GET /api/station/clouds/meta` returns `status: "success"` and `data`
+  with `acquiredAt`, `expiresAt`, `stale`, `width`, `height`, `mimeType` and
+  `attribution`. Display **Contains modified EUMETSAT data** with the map.
+  Dates are in UTC. At six hours the image remains readable with `stale: true`.
+- Without a valid map both endpoints return HTTP 503 with
+  `STATION_CLOUDS_UNAVAILABLE`.
+
+Set `STATION_CLOUDS_DIR` in the instance Compose override to an absolute
+directory mounted read-only in Core. The producer writes the immutable image
+under `<sha256>.img`, using the lowercase hex SHA-256 digest of its bytes.
+It then atomically replaces `current.json` (at most 1 KiB) in that directory
+with an object containing `sha256` and `acquiredAt` (UTC acquisition time,
+e.g. `2030-01-01T12:00:00.000Z`). Keep the published pair intact on a failed
+download. Core accepts a single 2:1 PNG, JPEG or WebP image up to 4096×2048
+and 16 MiB. It verifies the digest and decodes the image before replacing
+its in-memory copy. Invalid, older or future publications leave the previous
+copy and its dates unchanged. Restarting Core requires a valid pair on disk.

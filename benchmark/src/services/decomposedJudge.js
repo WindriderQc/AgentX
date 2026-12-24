@@ -162,9 +162,9 @@ const ATTENTION_PROBES = Object.freeze([
  * @returns {Promise<Object>} { passed: boolean|null, probes: Array }
  *   passed is null when a probe could not be answered.
  */
-async function attentionCheck(response, judgeConfig, taskContext = {}) {
+async function attentionCheck(response, judgeConfig, taskContext = {}, checks = ATTENTION_PROBES) {
     const probes = [];
-    for (const probe of ATTENTION_PROBES) {
+    for (const probe of checks) {
         throwIfJudgeCancelled(judgeConfig);
         const answer = await askBinaryQuestion(response, probe.q, judgeConfig, taskContext);
         probes.push({ key: probe.key, question: probe.q, expected: probe.expected, answer, correct: answer === probe.expected });
@@ -205,6 +205,12 @@ async function score(response, prompt, judgeConfig) {
         return score(response, { ...prompt, scoring_type: DEFAULT_DECOMPOSED_CATEGORY }, judgeConfig);
     }
 
+    return scoreWithQuestions(response, prompt, judgeConfig, category, questions);
+}
+
+// A specialized reading can restrict its question bank and task context
+// while retaining the same calls, weights, probes and evidence as score().
+async function scoreWithQuestions(response, prompt, judgeConfig, category, questions, checks = ATTENTION_PROBES) {
     logger.info('Starting decomposed judging', {
         prompt: prompt.name || 'unknown',
         category,
@@ -356,7 +362,7 @@ async function score(response, prompt, judgeConfig) {
     let attention = { passed: null, probes: [] };
     try {
         throwIfJudgeCancelled(judgeConfig);
-        attention = await attentionCheck(response, judgeConfig, taskContext);
+        attention = await attentionCheck(response, judgeConfig, taskContext, checks);
     } catch (err) {
         rethrowIfJudgeCancelled(err, judgeConfig);
         logger.warn('Attention check could not be completed', { prompt: prompt.name || 'unknown', error: err?.message || String(err) });
@@ -427,6 +433,7 @@ async function score(response, prompt, judgeConfig) {
 
 module.exports = {
     score,
+    scoreWithQuestions,
     askBinaryQuestion,
     scoreDimension,
     attentionCheck,

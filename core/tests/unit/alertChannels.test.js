@@ -43,8 +43,8 @@ describe('alert channels', () => {
   });
 
   it('shares one list between rules and alerts', () => {
-    expect(Alert.schema.path('channels').caster.enumValues).toEqual([...ALERT_CHANNELS]);
-    expect(AlertRule.schema.path('channels').caster.enumValues).toEqual([...ALERT_CHANNELS]);
+    expect(Alert.schema.path('channels').getEmbeddedSchemaType().enumValues).toEqual([...ALERT_CHANNELS]);
+    expect(AlertRule.schema.path('channels').getEmbeddedSchemaType().enumValues).toEqual([...ALERT_CHANNELS]);
   });
 
   it('rejects a rule that names an unknown channel', async () => {

@@ -6,6 +6,11 @@
   'use strict';
 
   var SCHEMA = 'agentx.image-text-project/v1';
+  var LAYER_SCHEMA = 'agentx.image-text-project/v2';
+  var MAX_LAYERS = 8;
+  var MAX_LAYER_BYTES = 8 * 1024 * 1024;
+  var MAX_LAYER_PROJECT_BYTES = 24 * 1024 * 1024;
+  var MAX_LAYER_NAME = 128;
   var MAX_BASE64_BYTES = 64 * 1024 * 1024;
   var MAX_JSON_BYTES = 65 * 1024 * 1024;
   var MAX_LABELS = 100;
@@ -17,6 +22,9 @@
   var FONT_FAMILY = 'Arial, Helvetica, sans-serif';
   var BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   var cachedMeasurementContext;
+  // Position updates keep the embedded originals. Reuse the base64 check
+  // only for the exact string, even if a caller mutates the source object.
+  var encodedSizes = new WeakMap();
 
   function fail(message) { throw new Error(message); }
 
@@ -65,7 +73,7 @@
     if (last < 0 || (padding && (last & (padding === 2 ? 15 : 3)) !== 0)) {
       fail('Source contains noncanonical base64 data.');
     }
-    return { mime: 'image/' + prefix[1], base64: base64 };
+    return { mime: 'image/' + prefix[1], base64: base64, bytes: base64.length / 4 * 3 - padding };
   }
 
   function textValue(value) {
@@ -91,17 +99,63 @@
     return value;
   }
 
-  function validate(project) {
-    record(project, 'Project', ['schema', 'source', 'labels']);
-    if (project.schema !== SCHEMA) fail('Unsupported image text project schema.');
-    var source = project.source;
+  function validateSource(source, budget, overlay) {
     record(source, 'Source', ['operationId', 'sha256', 'width', 'height', 'dataUrl']);
     identifier(source.operationId, 'Source operationId');
     if (typeof source.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(source.sha256)) {
       fail('Source SHA-256 must be a lowercase hexadecimal digest.');
     }
     dimensions(source.width, source.height);
-    imageData(source.dataUrl);
+    var url = source.dataUrl;
+    var checked = encodedSizes.get(source);
+    if (!checked || checked.url !== url) {
+      checked = { url: url, bytes: imageData(url).bytes };
+      encodedSizes.set(source, checked);
+    }
+    if (budget) {
+      if (overlay && checked.bytes > MAX_LAYER_BYTES) fail('An image layer exceeds 8 MiB.');
+      budget.bytes += checked.bytes;
+      budget.pixels += source.width * source.height;
+      if (budget.bytes > MAX_LAYER_PROJECT_BYTES) fail('Embedded images exceed 24 MiB in total.');
+      if (budget.pixels > MAX_PIXELS) fail('Embedded images exceed 16 million pixels in total.');
+    }
+    var copy = { operationId: source.operationId, sha256: source.sha256,
+      width: source.width, height: source.height, dataUrl: url };
+    encodedSizes.set(copy, checked);
+    return copy;
+  }
+
+  function validateLayers(layers, budget) {
+    if (!Array.isArray(layers) || layers.length > MAX_LAYERS) fail('A project can contain at most 8 image layers.');
+    var ids = new Set();
+    return Array.from(layers, function (layer) {
+      record(layer, 'Layer', ['id', 'name', 'x', 'y', 'width', 'rotation', 'visible', 'locked', 'source']);
+      var id = identifier(layer.id, 'Layer id');
+      if (ids.has(id)) fail('Image layer identifiers must be unique.');
+      ids.add(id);
+      if (typeof layer.name !== 'string' || layer.name.length > MAX_LAYER_NAME * 2 ||
+          !layer.name.trim() || Array.from(layer.name).length > MAX_LAYER_NAME ||
+          /[\u0000-\u001f\u007f-\u009f]/.test(layer.name)) fail('Invalid image layer name.');
+      if (typeof layer.visible !== 'boolean' || typeof layer.locked !== 'boolean') fail('Invalid image layer switches.');
+      return {
+        id: id, name: textValue(layer.name),
+        x: number(layer.x, 'Layer x', 0, 1), y: number(layer.y, 'Layer y', 0, 1),
+        width: number(layer.width, 'Layer width', 0.001, 2),
+        rotation: number(layer.rotation, 'Layer rotation', -180, 180),
+        visible: layer.visible, locked: layer.locked,
+        source: validateSource(layer.source, budget, true)
+      };
+    });
+  }
+
+  function validate(project) {
+    var layered = project && project.schema === LAYER_SCHEMA;
+    var keys = ['schema', 'source', 'labels'];
+    if (layered) keys.push('layers');
+    record(project, 'Project', keys);
+    if (!layered && project.schema !== SCHEMA) fail('Unsupported image text project schema.');
+    var budget = layered ? { bytes: 0, pixels: 0 } : null;
+    var source = validateSource(project.source, budget, false);
     if (!Array.isArray(project.labels) || project.labels.length > MAX_LABELS) {
       fail('Project exceeds the label limit.');
     }
@@ -123,20 +177,15 @@
         align: label.align
       };
     });
-    return {
-      schema: SCHEMA,
-      source: {
-        operationId: source.operationId, sha256: source.sha256,
-        width: source.width, height: source.height, dataUrl: source.dataUrl
-      },
-      labels: labels
-    };
+    var copy = { schema: project.schema, source: source, labels: labels };
+    if (layered) copy.layers = validateLayers(project.layers, budget);
+    return copy;
   }
 
   function create(source) { return validate({ schema: SCHEMA, source: source, labels: [] }); }
 
   function jsonSize(value) {
-    // Most project bytes are ASCII base64. Only labels need extra UTF-8 bytes.
+    // Most project bytes are ASCII base64. Labels and layer names may need extra UTF-8 bytes.
     var size = value.length;
     if (size > MAX_JSON_BYTES) fail('Project JSON exceeds the size limit.');
     for (var character of value) {
@@ -202,6 +251,56 @@
     };
   }
 
+  function luminance(color) {
+    var hex = color.length === 4 ? color.slice(1).replace(/./g, '$&$&') : color.slice(1);
+    return [0.2126, 0.7152, 0.0722].reduce(function (sum, weight, i) {
+      var channel = parseInt(hex.slice(i * 2, i * 2 + 2), 16) / 255;
+      return sum + weight * (channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4));
+    }, 0);
+  }
+
+  function contrast(foreground, background) {
+    if (!background) return null;
+    var a = luminance(foreground), b = luminance(background);
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }
+
+  // Inspect the same layout used by Canvas and SVG. Never change approved text or positions.
+  function review(project, context) {
+    var width = project.source.width, height = project.source.height;
+    context.save();
+    try {
+      // A change between generic families suggests fallback. This cannot prove glyph coverage.
+      context.font = '32px ' + FONT_FAMILY.replace('sans-serif', 'monospace');
+      var sample = 'Été à Québec — 14 h 30', mono = context.measureText(sample).width;
+      context.font = '32px ' + FONT_FAMILY.replace('sans-serif', 'serif');
+      var fallback = context.measureText(sample).width !== mono;
+      context.direction = 'ltr';
+      var labels = project.labels.map(function (label) {
+        context.textAlign = label.align;
+        var position = layout(project, label, context), box = position.background;
+        var padding = label.background ? 0 : label.fontSize * 0.2;
+        var outside = box.x + padding < 0 || box.y + padding < 0 ||
+          box.x + box.width - padding > width || box.y + box.height - padding > height;
+        var clipped = outside || position.lines.some(function (line, index) {
+          var metrics = context.measureText(line), baseline = position.baseline + index * position.lineHeight;
+          return position.x - metrics.actualBoundingBoxLeft < 0 || position.x + metrics.actualBoundingBoxRight > width ||
+            baseline - metrics.actualBoundingBoxAscent < 0 || baseline + metrics.actualBoundingBoxDescent > height;
+        });
+        return { clipped: clipped, contrast: contrast(label.color, label.background) };
+      });
+      return { fallback: fallback, labels: labels };
+    } finally { context.restore(); }
+  }
+
+  // Rotation is about the centre. Both renderers use native coordinates
+  // and the oriented source dimensions, never the preview's CSS size.
+  function layerBox(project, layer) {
+    var width = project.source.width * layer.width;
+    return { x: project.source.width * layer.x, y: project.source.height * layer.y,
+      width: width, height: width * layer.source.height / layer.source.width };
+  }
+
   function svg(project) {
     project = validate(project);
     var source = project.source;
@@ -210,6 +309,14 @@
     '<title>Image text project</title>',
     '<image x="0" y="0" width="' + source.width + '" height="' + source.height +
       '" preserveAspectRatio="none" href="' + source.dataUrl + '"/>'];
+    (project.layers || []).forEach(function (layer) {
+      if (!layer.visible) return;
+      var box = layerBox(project, layer);
+      parts.push('<g data-layer-id="' + escapeXml(layer.id) + '" transform="translate(' + box.x + ' ' + box.y +
+        ') rotate(' + layer.rotation + ')"><image x="' + (-box.width / 2) + '" y="' + (-box.height / 2) +
+        '" width="' + box.width + '" height="' + box.height + '" preserveAspectRatio="none" href="' +
+        layer.source.dataUrl + '"/></g>');
+    });
     var context = measurementContext();
     project.labels.forEach(function (label) {
       var position = layout(project, label, context);
@@ -234,7 +341,7 @@
     return parts.join('');
   }
 
-  function draw(context, project, image) {
+  function draw(context, project, image, layerImages) {
     project = validate(project);
     var width = image && (image.naturalWidth || image.width);
     var height = image && (image.naturalHeight || image.height);
@@ -244,6 +351,14 @@
     if (!context || !context.canvas || context.canvas.width !== width || context.canvas.height !== height) {
       fail('Canvas dimensions do not match the source.');
     }
+    var visible = (project.layers || []).filter(function (layer) { return layer.visible; });
+    visible.forEach(function (layer) {
+      var bitmap = layerImages && layerImages.get(layer.id);
+      if (!bitmap || (bitmap.naturalWidth || bitmap.width) !== layer.source.width ||
+          (bitmap.naturalHeight || bitmap.height) !== layer.source.height) {
+        fail('Decoded image layer dimensions do not match the source.');
+      }
+    });
     context.save();
     try {
       // The renderer owns this complete canvas, independent of prior drawing state.
@@ -257,6 +372,16 @@
       if ('filter' in context) context.filter = 'none';
       context.clearRect(0, 0, width, height);
       context.drawImage(image, 0, 0, width, height);
+      visible.forEach(function (layer) {
+        var box = layerBox(project, layer);
+        context.save();
+        try {
+          context.translate(box.x, box.y);
+          context.rotate(layer.rotation * Math.PI / 180);
+          context.imageSmoothingEnabled = true;
+          context.drawImage(layerImages.get(layer.id), -box.width / 2, -box.height / 2, box.width, box.height);
+        } finally { context.restore(); }
+      });
       context.textBaseline = 'alphabetic';
       context.direction = 'ltr';
       project.labels.forEach(function (label) {
@@ -285,8 +410,28 @@
     return bytes;
   }
 
+  // Read only IFD0's inline SHORT orientation. Never follow external values,
+  // thumbnail data or nested directories in an imported file.
+  function readOrientation(bytes, start, length) {
+    if (length < 8) return 1;
+    var view = new DataView(bytes.buffer, bytes.byteOffset + start, length);
+    var order = view.getUint16(0), little = order === 0x4949;
+    if ((!little && order !== 0x4d4d) || view.getUint16(2, little) !== 42) return 1;
+    var directory = view.getUint32(4, little);
+    if (directory < 8 || directory + 2 > length) return 1;
+    var count = view.getUint16(directory, little);
+    for (var i = 0, entry = directory + 2; i < count && entry + 12 <= length; i++, entry += 12) {
+      if (view.getUint16(entry, little) === 0x0112 && view.getUint16(entry + 2, little) === 3 &&
+          view.getUint32(entry + 4, little) === 1) {
+        var orientation = view.getUint16(entry + 8, little);
+        return orientation >= 1 && orientation <= 8 ? orientation : 1;
+      }
+    }
+    return 1;
+  }
+
   function readDimensions(bytes, mime) {
-    var width, height;
+    var width, height, orientation = 1;
     if (mime === 'image/png') {
       var signature = [137, 80, 78, 71, 13, 10, 26, 10];
       if (bytes.length < 33 || signature.some(function (value, index) { return bytes[index] !== value; }) ||
@@ -296,6 +441,17 @@
       }
       var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       width = view.getUint32(16); height = view.getUint32(20);
+      var pixels = false, end = false;
+      for (var chunk = 33; chunk + 12 <= bytes.length;) {
+        var size = view.getUint32(chunk), type = view.getUint32(chunk + 4);
+        if (chunk + size + 12 > bytes.length) fail('Source contains a truncated PNG chunk.');
+        if (type === 0x6163544c) fail('Animated PNG images are not supported.'); // acTL
+        if (type === 0x65584966) orientation = readOrientation(bytes, chunk + 8, size); // eXIf
+        if (type === 0x49444154) pixels = true; // IDAT
+        if (type === 0x49454e44) { end = true; break; } // IEND
+        chunk += size + 12;
+      }
+      if (!pixels || !end) fail('Source contains an incomplete PNG.');
     } else {
       if (bytes.length < 4 || bytes[0] !== 255 || bytes[1] !== 216) fail('Source does not contain a JPEG header.');
       var offset = 2;
@@ -308,18 +464,22 @@
         if (offset + 2 > bytes.length) fail('Source contains a truncated JPEG header.');
         var length = bytes[offset] * 256 + bytes[offset + 1];
         if (length < 2 || offset + length > bytes.length) fail('Source contains a truncated JPEG segment.');
+        if (marker === 225 && length >= 8 && bytes[offset + 2] === 69 && bytes[offset + 3] === 120 &&
+            bytes[offset + 4] === 105 && bytes[offset + 5] === 102 && !bytes[offset + 6] && !bytes[offset + 7]) {
+          orientation = readOrientation(bytes, offset + 8, length - 8);
+        }
         if ([192, 193, 194, 195, 197, 198, 199, 201, 202, 203, 205, 206, 207].indexOf(marker) !== -1) {
           if (length < 8) fail('Source contains an invalid JPEG frame.');
+          if (width != null) fail('Source contains multiple JPEG frames.');
           height = bytes[offset + 3] * 256 + bytes[offset + 4];
           width = bytes[offset + 5] * 256 + bytes[offset + 6];
-          break;
         }
         offset += length;
       }
       if (width == null || height == null) fail('Source does not contain JPEG dimensions.');
     }
     dimensions(width, height);
-    return { width: width, height: height };
+    return orientation >= 5 ? { width: height, height: width } : { width: width, height: height };
   }
 
   // A local/LAN HTTP origin may not have SubtleCrypto. This bounded SHA-256
@@ -385,24 +545,61 @@
     return sha256Fallback(bytes);
   }
 
-  async function verifySource(project, options) {
-    project = validate(project);
-    var data = imageData(project.source.dataUrl);
+  function encodeBase64(bytes) {
+    if (typeof bytes.toBase64 === 'function') return bytes.toBase64();
+    if (typeof Buffer !== 'undefined') return Buffer.from(bytes).toString('base64');
+    var chunks = [];
+    // A multiple of three keeps every non-final base64 segment unpadded.
+    for (var offset = 0; offset < bytes.length; offset += 24576) {
+      chunks.push(root.btoa(String.fromCharCode.apply(null, bytes.subarray(offset, offset + 24576))));
+    }
+    return chunks.join('');
+  }
+
+  async function sourceFromFile(file, operationId) {
+    identifier(operationId, 'Source operationId');
+    if (!file || (file.type !== 'image/png' && file.type !== 'image/jpeg')) fail('Choose a PNG or JPEG image.');
+    number(file.size, 'File size', 1, MAX_LAYER_BYTES, true);
+    var bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.length !== file.size) fail('File size changed while reading.');
+    var size = readDimensions(bytes, file.type);
+    var source = {
+      operationId: operationId, sha256: await hashBytes(bytes), width: size.width, height: size.height,
+      dataUrl: 'data:' + file.type + ';base64,' + encodeBase64(bytes)
+    };
+    encodedSizes.set(source, { url: source.dataUrl, bytes: bytes.length });
+    return source;
+  }
+
+  async function verifyImage(source, options) {
+    var data = imageData(source.dataUrl);
     var bytes = decodeBase64(data.base64);
     var size = readDimensions(bytes, data.mime);
-    if (size.width !== project.source.width || size.height !== project.source.height) {
+    if (size.width !== source.width || size.height !== source.height) {
       fail('Source dimensions do not match the embedded image.');
     }
     var hash = await hashBytes(bytes, options);
-    if (hash !== project.source.sha256) fail('Source SHA-256 does not match the embedded image.');
+    if (hash !== source.sha256) fail('Source SHA-256 does not match the embedded image.');
     return { mime: data.mime, width: size.width, height: size.height, sha256: hash };
+  }
+
+  async function verifySource(project, options) {
+    project = validate(project);
+    var receipt = await verifyImage(project.source, options);
+    // Hidden layers can reappear. Verify those too, one at a time to bound
+    // temporary byte buffers before the editor decodes any pixels.
+    for (var layer of project.layers || []) await verifyImage(layer.source, options);
+    return receipt;
   }
 
   return {
     SCHEMA: SCHEMA, MAX_JSON_BYTES: MAX_JSON_BYTES, MAX_BASE64_BYTES: MAX_BASE64_BYTES,
+    LAYER_SCHEMA: LAYER_SCHEMA, MAX_LAYERS: MAX_LAYERS, MAX_LAYER_NAME: MAX_LAYER_NAME,
+    MAX_LAYER_BYTES: MAX_LAYER_BYTES, MAX_LAYER_PROJECT_BYTES: MAX_LAYER_PROJECT_BYTES, MAX_LAYER_PIXELS: MAX_PIXELS,
+    sourceFromFile: sourceFromFile, layerBox: layerBox,
     MAX_LABELS: MAX_LABELS, MAX_TEXT_LENGTH: MAX_TEXT_LENGTH, MAX_EDGE: MAX_EDGE, MAX_PIXELS: MAX_PIXELS,
     MIN_FONT_SIZE: MIN_FONT_SIZE, MAX_FONT_SIZE: MAX_FONT_SIZE, FONT_FAMILY: FONT_FAMILY,
     create: create, validate: validate, stringify: stringify, parse: parse,
-    svg: svg, draw: draw, hashBytes: hashBytes, verifySource: verifySource
+    svg: svg, draw: draw, review: review, hashBytes: hashBytes, verifySource: verifySource
   };
 });

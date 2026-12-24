@@ -1,4 +1,5 @@
 .image-text-editor {
+  scroll-margin-top: 74px;
   margin-top: 24px;
   border-top: 1px solid var(--border-color, #434538);
   padding-top: 18px;
@@ -39,6 +40,7 @@
   overflow: hidden;
 }
 #image-text-canvas {
+  scroll-margin-top: 74px;
   display: block;
   width: 100%;
   height: auto;
@@ -70,4 +72,52 @@
 @media (max-width: 480px) {
   .text-editor-actions > .quiet-button { flex: 1 1 100%; text-align: center; }
   .text-editor-grid { grid-template-columns: 1fr; }
+}
+.image-text-editor .text-editor-review {
+  border: 1px solid var(--studio-border, #434538);
+  border-radius: 10px;
+  padding: 12px;
+  margin-block: 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  background: #191a14;
+}
+.text-editor-review ul, #image-text-warnings { padding-left: 18px; }
+#image-text-next { color: var(--studio-accent, #a8e6d3); }
+#image-text-warnings { color: #ffe4a5; font-size: 13px; line-height: 1.55; }
+.text-editor-review .text-editor-checkbox { align-items: flex-start; margin: 8px 0; }
+.text-editor-review input[type=checkbox] { margin-top: 3px; }
+.text-editor-review .quiet-button { white-space: normal; }
+
+/* Work on the same canvas as lettering. Only the image itself captures drags. */
+.layer-actions, #image-layer-bar { margin-block: 14px; }
+.image-text-editor .text-editor-actions a { text-decoration: none; }
+.image-text-editor .layer-actions .quiet-button:first-child { background: var(--studio-accent); color: #17231c; font-weight: 650; }
+.image-text-editor #image-layer-bar .quiet-button, .image-text-editor #image-layer-transform .quiet-button,
+.image-text-editor .layer-actions .quiet-button { flex: 1 1 auto; text-align: center; min-height: 42px; box-sizing: border-box; }
+.image-text-editor .text-editor-actions > .quiet-button { display: inline-flex; justify-content: center; align-items: center; }
+.image-text-editor .text-editor-actions > .quiet-button[hidden] { display: none !important; }
+#image-layer-count { font-size: .9rem; color: var(--studio-accent); }
+#image-layer-manager { margin-bottom: 16px; }
+#image-layer-select { margin-top: 6px; }
+#image-layer-options .layer-tools { display: flex; align-items: center; gap: 4px 16px; flex-wrap: wrap; }
+#image-layer-options .layer-tools label { margin-block: 9px; }
+#image-layer-options .layer-tools input { accent-color: var(--studio-accent); }
+#image-layer-warning { color: #ffe4a5; font-size: .9rem; line-height: 1.5; }
+#image-text-canvas.placing-image { cursor: grab; touch-action: none; }
+#image-text-canvas.placing-image:active { cursor: grabbing; }
+#image-text-editor .text-editor-preview {
+  background: repeating-conic-gradient(#292c25 0 25%, #1f221c 0 50%) 0 0 / 22px 22px;
+}
+#image-layer-transform { container-type: inline-size; }
+.layer-transform-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; margin-bottom: 16px; align-items: center; }
+#image-layer-anchors { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+#image-layer-anchors .quiet-button { padding: 0; min-width: 40px; min-height: 42px; line-height: 1; font-size: 18px; }
+.layer-sliders label { display: block; }
+.layer-sliders output { float: right; font-variant-numeric: tabular-nums; color: var(--studio-accent); }
+#image-layer-options input[type=range] { box-sizing: border-box; accent-color: var(--studio-accent); width: 100%; padding: 0; margin: 6px 0; min-height: 30px; }
+@media (pointer:coarse) { #image-layer-anchors .quiet-button { min-width:44px; min-height:44px; } }
+@container (max-width: 292px) {
+  .layer-transform-grid { grid-template-columns: 1fr; gap: 10px; }
+  #image-layer-anchors { justify-self: center; }
 }

@@ -67,8 +67,10 @@ test('frame permission is limited to known HTML pages and exact configured exter
     assert.equal(res.headers.get('X-Frame-Options'), 'DENY');
   }
   const res = response(); middleware({ method: 'GET', path: '/dad', query: {} }, res, () => {});
-  assert.match(res.headers.get('Content-Security-Policy'), /frame-src 'self' https:\/\/service.test$/);
+  assert.match(res.headers.get('Content-Security-Policy'), /frame-src 'self' https:\/\/www\.youtube-nocookie\.com https:\/\/service.test$/);
   assert.match(res.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
+  const family = response(); middleware({ method: 'GET', path: '/panel', query: {} }, family, () => {});
+  assert.doesNotMatch(family.headers.get('Content-Security-Policy'), /youtube/);
 });
 
 test('RAG and Benchmark screen pages allow self framing while APIs and ordinary pages keep their policy', async () => {

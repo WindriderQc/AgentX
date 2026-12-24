@@ -18,6 +18,34 @@ explicit accepted model and Core's OpenAI gateway: set
 synthesis refuses without it. Shadow mode is the default and this CLI has no apply/approve
 command.
 
+## Scheduled shadow reconciliation
+
+From this directory, `python -m memory_review.reconcile --model agentx-primary`
+reconciles the existing UTC daily key submitted by both coding collectors.
+It requires a collecting shadow run and refuses mixed sources, collector errors,
+automatic application and a previously started synthesis. It never opens a
+replacement window or retries past runs. It checks Core's automation policy
+again before submitting candidates and reads back the completed or pending
+review state. Keep Core's automation off for this schedule. A run's own
+shadow label alone cannot override server policy.
+
+The optional `--hermes-dm-db /absolute/path/to/state.db` uses an isolated
+owner profile and a single numeric `AGENTX_MEMORY_REVIEW_OWNER_IDS` value.
+The SQLite reader supports schema 35 and uses a read-only snapshot including
+the WAL. It checks the Telegram DM peer, session origin and per-message inbound
+stamp before reading plain user text. It excludes threads, shared routes,
+other profiles, delegated sessions, tool output and structured media. It
+does not invoke Hermes or fall back to exports. An empty profile contributes
+zero observations. A private watermark advances only after Core acknowledges
+the full batch. Add `--check` to validate local prerequisites and schema
+without reading any message, contacting Core or invoking inference.
+
+Exit 2 indicates a preflight refusal. Any other failure after dispatch requires
+reconciliation of the original run before intervention. Keep all console output
+in a private log.
+
+## Collector sources
+
 Windows consumers may use the private HTTPS LAN entry without a human code.
 Review calls and synthesis send no parental credential. Remove obsolete code-file
 settings from supervisor wrappers; they no longer authenticate these requests.

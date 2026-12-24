@@ -29,6 +29,7 @@ for (const [phrase, id, channel] of [
   const actual = await h.turn(phrase, channel);
   assert.equal(h.sent.length, 2);
   assert.ok(h.sent[0].tools.some(t => t.function.name === display.NAME));
+  assert.doesNotMatch(h.sent[0].prefix, /<show kind="page"/);
   assert.deepEqual(actual.display.map(({ kind, body }) => [kind, body]), [['page', id]]);
   assert.deepEqual(actual.tools.receipts.map(({tool, status, browserApplied}) => [tool, status, browserApplied]),
     [[display.NAME, 'completed', false]]);
@@ -87,19 +88,53 @@ test('only enabled IDs, no model URL, no second selection, and no late result', 
   assert.equal(display.bind({ catalog: pages.createCatalog([]), browser: false, signal: controller.signal }), null);
 });
 
-test('Forge hands off only on a completed browser turn and preserves the second request in the answer', async () => {
-  const h = fixture({ validClientTurnId: () => true, response: selects('forge-3d',
-    'Pour construire la patinoire, redis-moi cette demande dans la Forge.') });
+async function browserTurn(h, text, channel) {
   const chunks = [];
   const res = { on() {}, removeListener() {}, set() {}, status() { return this; }, write(line) { chunks.push(line); }, end() {}, writableEnded: false };
-  const body = { text: 'Ouvre la Forge 3D et construis-moi une patinoire.', turnId: 'fixture', channel: 'voice', stream: true };
+  const body = { text, turnId: 'fixture', channel, stream: true };
   await h.handle({ params: { sessionId: h.session.sessionId }, body }, res, 'child',
     { packId: h.session.packId, modeId: h.session.modeId, scopeId: h.session.scopeId, browser: true });
   assert.equal(res.failure, undefined, JSON.stringify(res.failure));
   const done = chunks.flatMap(line => line.trim().split('\n')).filter(Boolean).map(JSON.parse).find(row => row.type === 'done');
-  assert.equal(done.data.handoff, 'forge-3d');
-  assert.match(done.data.reply.text, /patinoire/);
-  assert.equal(done.data.display, undefined);
+  return done.data;
+}
+
+test('a model cannot offer itself Forge for a drawing or for discussion of the editor', async () => {
+  for (const text of ['Dessine une patinoire sur un lac.', 'Dessine une forge 3D.', 'Explique la Forge 3D.',
+    'Montre une image de la Forge 3D.', 'N’ouvre pas la Forge 3D.', 'Do not open Forge 3D.',
+    'Lis ceci, « ouvre la Forge 3D »', 'Ouvre la Terre en 3D et parle-moi de Forge.']) {
+    const h = fixture({ validClientTurnId: () => true, response: selects('forge-3d') });
+    const data = await browserTurn(h, text, 'text');
+    assert.equal(data.handoff, undefined, text);
+    const tool = h.sent[0].tools.find(t => t.function.name === display.NAME);
+    assert.ok(!tool.function.parameters.properties.view.enum.includes('forge-3d'), text);
+    assert.equal(data.tools.receipts[0].error, 'VIEW_UNAVAILABLE', text);
+  }
+});
+
+test('a drawing takes precedence over a concurrent Forge selection even without familyDrawing', () => {
+  const navigation = { selected: { id: display.HANDOFF } }, evidence = { status: 'observed' };
+  const card = { kind: 'image', source: 'local', operation: { id: 'drawing' } };
+  assert.equal(display.handoff(navigation, evidence, [card], false), null);
+  assert.equal(display.handoff(navigation, evidence, [], true), null);
+  assert.equal(display.handoff(navigation, undefined, [], false), null);
+  assert.equal(display.handoff(navigation, evidence, [], false), display.HANDOFF);
+});
+
+test('direct requests to open Forge in either language can still hand off', async () => {
+  for (const text of ['Peux-tu ouvrir la Forge 3D ?', 'Open Forge 3D, please.']) {
+    const h = fixture({ validClientTurnId: () => true, response: selects('forge-3d') });
+    assert.equal((await browserTurn(h, text, 'text')).handoff, 'forge-3d');
+  }
+});
+
+test('Forge hands off only on a completed browser turn and preserves the second request in the answer', async () => {
+  const h = fixture({ validClientTurnId: () => true, response: selects('forge-3d',
+    'Pour construire la patinoire, redis-moi cette demande dans la Forge.') });
+  const data = await browserTurn(h, 'Ouvre la Forge 3D et construis-moi une patinoire.', 'voice');
+  assert.equal(data.handoff, 'forge-3d');
+  assert.match(data.reply.text, /patinoire/);
+  assert.equal(data.display, undefined);
   assert.ok(h.sent[1].messages.some(m => m.role === 'user' && m.content.includes('patinoire')));
   const ordinary = await h.turn('Open Forge 3D.', 'voice');
   assert.equal(ordinary.handoff, undefined);

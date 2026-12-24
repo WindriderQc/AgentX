@@ -7,6 +7,8 @@ jest.mock('../../../src/clients/coreApiClient', () => ({
 }));
 
 const coreApiClient = require('../../../src/clients/coreApiClient');
+const ConcurrencyQueue = require('../../../src/services/benchmark/ConcurrencyQueue');
+const { openJudgeCall } = require('../../../src/services/scoring/judgeCall');
 const { enterInference, withInference, runPromptAfterYield, yieldWaitMs, forgetWorkload } = require('../../../src/services/benchmark/workloadYield');
 
 const PROOF = { workloadAdmissionId: 'admission-1', workloadGeneration: 'generation-1' };
@@ -15,11 +17,40 @@ const sentBodies = () => coreApiClient.coreRequest.mock.calls.map(call => JSON.p
 
 beforeEach(() => {
     jest.clearAllMocks();
+    coreApiClient.coreRequest.mockReset();
     forgetWorkload('batch-1');
     coreApiClient.getWorkloadAdmissionIdentity.mockImplementation(id => (id === 'batch-1' ? PROOF : null));
 });
 
 describe('workload yield point', () => {
+    test('drain excludes a still-open yield and the judge starts its own timer only on resume', async () => {
+        jest.useFakeTimers({ now: 0 });
+        try {
+            coreApiClient.coreRequest
+                .mockResolvedValueOnce(answer({ yield: true, yielded: true, retryAfterMs: 2000 }))
+                .mockResolvedValueOnce(answer({ yield: false }));
+            const queue = new ConcurrencyQueue(1);
+            const grade = jest.fn();
+            const task = queue.add(async () => {
+                const call = await openJudgeCall({ batch_id: 'batch-1' }, 200);
+                try { grade(call.signal.aborted); } finally { call.cleanup(); }
+            });
+            await jest.advanceTimersByTimeAsync(500);
+            const drain = queue.drain({ timeoutMs: 300, pausedMs: () => yieldWaitMs('batch-1') });
+            await jest.advanceTimersByTimeAsync(1000);
+            expect(yieldWaitMs('batch-1')).toBe(1500);
+            expect(grade).not.toHaveBeenCalled();
+            await jest.advanceTimersByTimeAsync(1000);
+            await task;
+            await expect(drain).resolves.toMatchObject({ timedOut: false, completed: 1, failed: 0 });
+            expect(grade).toHaveBeenCalledTimes(1);
+            expect(grade).toHaveBeenCalledWith(false);
+            expect(yieldWaitMs('batch-1')).toBe(2000);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
     test('a request without a workload admission goes straight on', async () => {
         const inference = await enterInference('interactive-test');
         expect(inference.yielded).toBe(false);

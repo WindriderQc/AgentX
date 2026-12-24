@@ -125,7 +125,7 @@
   // After a broken stream, only read the retained turn. Never submit its
   // text again, even when the native history has not reached this page yet.
   async function recover({ session, turnId, family, current, signal, api, sessionBase, status, turnLanguage,
-    showPageBlocks, showWritten, showTools, showExecution, workflow, activity, reportedError = false }) {
+    showPageBlocks, showWritten, showTools, showExecution, workflow, activity, reportedError = false, streamedText, onDelta }) {
     if (family || session.ephemeral || !session.sessionId || !turnId || !current()) return null;
     const url = `${sessionBase}/${encodeURIComponent(session.sessionId)}/history?turnId=${encodeURIComponent(turnId)}`;
     // Only these backends can reconcile a native run in the history route.
@@ -162,7 +162,12 @@
         showExecution(turn);
         workflow?.stream(turnId, { type: 'done', data: turn });
         activity('done', { sessionId: session.sessionId, traceId: turn.traceId });
-        return { text: turn.replyText, language: turn.speechLanguage || turnLanguage };
+        const language = turn.speechLanguage || turnLanguage;
+        // A live speech stream already owns every received word, including any
+        // unfinished clause. Only append the missing suffix of an exact match.
+        if (streamedText && turn.replyText.startsWith(streamedText) && turn.replyText.length > streamedText.length && current())
+          onDelta?.(turn.replyText.slice(streamedText.length), language);
+        return { text: turn.replyText, language };
       }
       if (data?.pending === false || reportedError && !native) break;
       await waitForHistory(recoverySignal);

@@ -5,6 +5,7 @@ const { MongoMemoryServer } = require('mongodb-memory-server');
 const mongoOptions = require('../../../../shared/testing/mongoOptions');
 const { generalPromptFilter, QUALIFICATION_PROMPT_NAMES, isQualificationPrompt } = require('../../../../shared/benchmarkQualification');
 const focused = require('../../../data/benchmark-prompts-focused.json');
+const challenges = require('../../../data/benchmark-prompts-challenge.json');
 const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
 const BenchmarkResult = require('../../../models/BenchmarkResult');
 const { checkResponseBudgets } = require('../../../src/services/benchmark/preflightBudgets');
@@ -23,7 +24,7 @@ let server, library, ordinary, scenario;
 beforeAll(async () => {
     server = await MongoMemoryServer.create();
     await mongoose.connect(server.getUri(), mongoOptions);
-    library = await BenchmarkPrompt.insertMany([...focused, regular]);
+    library = await BenchmarkPrompt.insertMany([...focused, ...challenges, regular]);
     ordinary = library.at(-1);
     scenario = library[0];
 });
@@ -48,6 +49,8 @@ test('level, category, sampling and preflight use the general catalog while expl
     }
     expect((await checkPromptCoverage([3, 4, 5])).totalPrompts).toBe(1);
     expect((await checkPromptCoverage([], focused.map((_, i) => String(library[i]._id)))).totalPrompts).toBe(10);
+    const challengeIds = library.slice(focused.length, -1).map(p => String(p._id));
+    expect((await checkPromptCoverage([5], challengeIds)).totalPrompts).toBe(12);
     const budgets = promptIds => checkResponseBudgets([], {}, { host: 'test-host', model: 'test-judge', num_ctx: 8192 }, {
         levels: [3, 4, 5], promptIds, assessJudgeCategories: async () => ({}),
         resolveJudgeNumCtx: async () => ({ numCtx: 8192 })
@@ -60,6 +63,7 @@ test('automatic coverage cannot request a qualification ID including one saved i
     const catalog = await loadCatalogPrompts();
     expect([...catalog.values()].map(p => p.name)).toEqual([regular.name]);
     await expect(promptVersions([String(ordinary._id)])).resolves.toHaveLength(1);
+    await expect(promptVersions([String(library.at(-2)._id)])).rejects.toMatchObject({ code: 'COVERAGE_INTENT_CHANGED' });
     await expect(promptVersions([String(scenario._id)])).rejects.toMatchObject({ code: 'COVERAGE_INTENT_CHANGED' });
 });
 
@@ -71,7 +75,9 @@ test('both boards and their denominators exclude named qualification results acr
         quality_cohort_fingerprint: 'legacy' });
     const base = scored('also-general', ordinary, 3);
     const dedicated = scored('qualification-only', scenario, 10);
+    const challenge = scored('challenge-only', library.at(-2), 10);
     await BenchmarkResult.collection.insertMany([
+        challenge, { ...challenge, model: base.model, prompt_fingerprint: 'challenge-fingerprint' },
         base, { ...dedicated, model: base.model, prompt_fingerprint: 'qualification-fingerprint' },
         { ...dedicated, success: false, quality_score: null },
         { ...dedicated, quality_cohort_fingerprint: 'dedicated' },
@@ -89,5 +95,5 @@ test('both boards and their denominators exclude named qualification results acr
     expect((await getSummary()).leaderboard.map(row => row.model)).toEqual([base.model]);
     expect(await BenchmarkResult.countDocuments(generalPromptFilter('prompt_name', { prompt_name: 'unrelated' }))).toBe(0);
     // The explicit batch report retains every original answer and failure.
-    expect(await BenchmarkResult.countDocuments({ batch_id: batchId })).toBe(5);
+    expect(await BenchmarkResult.countDocuments({ batch_id: batchId })).toBe(7);
 });

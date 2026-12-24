@@ -7,21 +7,40 @@ window.followConversationMember = function ({ api, sessionBase, transcript, stat
     const name = speaker?.name || session.persona?.name || 'Nestor';
     const url = `${sessionBase}/${encodeURIComponent(session.sessionId)}/member-reply?turn=${encodeURIComponent(turnId)}`;
     const here = () => conversation.session?.sessionId === session.sessionId;
-    status.textContent = `${name} is continuing in the background. Its answer will be spoken as soon as it is ready.`;
+    const waiting = language.value === 'en' ? `${name} is continuing in the background.`
+      : `${name} poursuit son travail en arrière-plan.`;
+    status.textContent = waiting;
     for (let round = 0; round < 20 && here(); round += 1) {
       let work;
-      try { work = (await api(url))?.work; } catch { return; }
-      if (!work || !here()) return;
-      if (work.pending) continue;
+      try { work = (await api(url))?.work; } catch { work = null; }
+      if (!here()) return;
+      if (work?.turnId === turnId && work.pending && round < 19) continue;
+      if (status.textContent === waiting) status.textContent = '';
+      if (work?.turnId !== turnId || work.pending) return;
       transcript.querySelector('.empty')?.remove();
-      const row = document.createElement('div');
+      const previous = [...transcript.querySelectorAll('.conversation-message.assistant[data-turn]')]
+        .find(item => item.dataset.turn === turnId);
+      const row = previous || document.createElement('div');
+      row.dataset.turn = turnId;
       if (work.status !== 'answered' || !work.reply?.text) {
-        row.className = 'conversation-message activity'; row.textContent = `${name} could not finish its answer.`;
+        if (previous) {
+          WrittenReply.render(row, { outcome: 'failed' }, { language: language.value });
+          return;
+        }
+        row.className = 'conversation-message activity';
+        row.dataset.outcome = 'failed';
+        row.textContent = language.value === 'en' ? `${name} could not finish the answer.` : `${name} n’a pas pu terminer sa réponse.`;
         transcript.append(row); transcript.scrollTop = transcript.scrollHeight;
         return;
       }
+      if (row.dataset.spoken === 'true') return;
+      if (!WrittenReply.render(row, work.reply, { language: language.value })) {
+        if (row._writtenTurn) return;
+        row.textContent = work.reply.text;
+      }
       row.className = 'conversation-message assistant'; row.dataset.speaker = name; row.dataset.spoken = 'false';
-      row.textContent = work.reply.text; WrittenReply.render(row, work.reply, { language: language.value }); transcript.append(row); transcript.scrollTop = transcript.scrollHeight;
+      if (!previous) transcript.append(row);
+      transcript.scrollTop = transcript.scrollHeight;
       for (const block of work.reply.display || []) show(block);
       // Said at the first pause; the text is already on screen and in the history.
       for (let attempt = 0; attempt < 90 && here(); attempt += 1) {

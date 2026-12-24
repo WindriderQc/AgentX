@@ -13,87 +13,16 @@
  *   network_scanners       — registered scanner agents + last-seen heartbeat
  */
 const { ObjectId } = require('mongodb');
-const { sanitizeDevice } = require('../utils/networkInput');
+const { applyScanResults } = require('./networkIngest');
 const activityEvents = require('./activityEvents');
 
-// A scanner whose heartbeat is within this window is considered "active".
-const ACTIVE_WINDOW_MS = 90_000;       // 90s — ~18 missed 5s polls of slack
+const { ACTIVE_WINDOW_MS, describeScanner, SILENT_AFTER_MS } = require('./networkCoverage');
 // A pending request is served to agents for this long after it is enqueued.
 const REQUEST_TTL_MS = 120_000;        // 2 minutes
 const MAX_PENDING_PER_POLL = 5;        // cap requests handed to one agent at once
 
-const DEVICES = 'network_devices';
 const REQUESTS = 'network_scan_requests';
 const SCANNERS = 'network_scanners';
-
-/**
- * Upsert discovered devices into network_devices. Shared by the in-container
- * fallback scan and the agent-ingest path. Tags each device with `scanSource`
- * (which scanner/vantage reported it) and stamps `lastScanAt`.
- *
- * Entries that are not a plain IPv4 `ip` with an optional MAC and string
- * hostname/vendor are dropped and counted in `rejected`.
- *
- * `pruneMissing` is scoped to the SAME scanSource so one vantage never marks
- * another vantage's exclusively-seen devices offline. A result with no valid
- * device prunes nothing (`pruneSkipped`): a scanner that sees not even itself
- * has observed nothing, and must not turn its whole inventory offline.
- */
-async function applyScanResults(db, devices, { scanSource = 'unknown', pruneMissing = false } = {}) {
-  const reported = Array.isArray(devices) ? devices : [];
-  const list = reported.map(sanitizeDevice).filter(Boolean);
-  const rejected = reported.length - list.length;
-  const now = new Date();
-
-  const bulkOps = list.map(device => ({
-    updateOne: {
-      filter: device.mac ? { mac: device.mac } : { ip: device.ip, mac: { $in: [null, ''] } },
-      update: {
-        $set: {
-          ip: device.ip,
-          mac: device.mac,
-          hostname: device.hostname,
-          vendor: device.vendor,
-          status: 'online',
-          lastSeen: now,
-          scanSource,
-          lastScanAt: now
-        },
-        $setOnInsert: { firstSeen: now, alias: '', notes: '' }
-      },
-      upsert: true
-    }
-  }));
-
-  if (bulkOps.length > 0) {
-    const written = await db.collection(DEVICES).bulkWrite(bulkOps);
-    // An upserted row is a device the inventory did not hold: a later sweep
-    // updates it, so a device is announced once.
-    const inserted = Object.keys(written?.upsertedIds || {}).map(index => list[Number(index)]).filter(Boolean);
-    await activityEvents.devicesFirstSeen(db, inserted, { scanSource });
-  }
-
-  let markedOffline = 0;
-  const pruneSkipped = pruneMissing === true && list.length === 0;
-  if (pruneMissing === true && !pruneSkipped) {
-    const discoveredIps = new Set(list.map(d => d.ip));
-    // Only prune devices THIS scanner previously reported — never another vantage's.
-    const ownOnline = await db.collection(DEVICES)
-      .find({ status: 'online', scanSource }).toArray();
-    const offlineOps = ownOnline
-      .filter(d => !discoveredIps.has(d.ip))
-      .map(d => ({ updateOne: { filter: { _id: d._id }, update: { $set: { status: 'offline' } } } }));
-
-    if (offlineOps.length > 0) {
-      await db.collection(DEVICES).bulkWrite(offlineOps);
-      markedOffline = offlineOps.length;
-    }
-  }
-
-  const summary = { discovered: list.length, updated: bulkOps.length, markedOffline, rejected };
-  if (pruneSkipped) summary.pruneSkipped = 'no valid device reported';
-  return summary;
-}
 
 /** Upsert a scanner heartbeat. Called on every agent poll and every result post. */
 async function registerScanner(db, info = {}) {
@@ -110,33 +39,54 @@ async function registerScanner(db, info = {}) {
   if (info.capabilities !== undefined) set.capabilities = info.capabilities;
   if (info.lastScanAt) set.lastScanAt = new Date(info.lastScanAt);
 
-  const result = await db.collection(SCANNERS).updateOne(
-    { scannerId },
-    { $set: set, $setOnInsert: { firstSeen: now } },
-    { upsert: true }
-  );
+  let result;
+  try {
+    result = await db.collection(SCANNERS).updateOne(
+      { scannerId, retiredAt: null },
+      { $set: set, $setOnInsert: { firstSeen: now } },
+      { upsert: true }
+    );
+  } catch (error) {
+    // The unique scannerId index also guards a poll racing retirement.
+    if (error.code === 11000 && await isRetired(db, scannerId)) return null;
+    throw error;
+  }
   await activityEvents.collectorSeen(db, 'network', scannerId, {
     inserted: (result?.upsertedCount || 0) > 0, hostname: set.hostname
   });
   return scannerId;
 }
 
-function decorateScanner(doc, now = Date.now()) {
-  const lastSeenMs = doc.lastSeen ? new Date(doc.lastSeen).getTime() : 0;
-  return { ...doc, active: now - lastSeenMs < ACTIVE_WINDOW_MS };
+async function isRetired(db, ...ids) {
+  const scannerIds = ids.map(id => String(id || '').trim()).filter(Boolean);
+  return !!await db.collection(SCANNERS).findOne({
+    scannerId: { $in: scannerIds }, retiredAt: { $ne: null }
+  }, { projection: { _id: 1 } });
+}
+
+// Operator-only. Never infer retirement from a missed poll or a stale scan.
+async function retireScanner(db, scannerId, now = new Date()) {
+  if (typeof scannerId !== 'string' || !scannerId.trim()) throw new Error('Scanner id required');
+  const registry = db.collection(SCANNERS);
+  const result = await registry.updateOne({
+    scannerId, retiredAt: null, lastSeen: { $lt: new Date(now.getTime() - SILENT_AFTER_MS) }
+  }, { $set: { retiredAt: now } });
+  if (result.modifiedCount) return 'retired';
+  if (await isRetired(db, scannerId)) return 'already retired';
+  throw new Error('Unknown scanner or last heartbeat not older than five minutes');
 }
 
 /** List all registered scanners with a derived `active` flag. */
 async function listScanners(db) {
   const docs = await db.collection(SCANNERS).find({}).sort({ lastSeen: -1 }).toArray();
   const now = Date.now();
-  return docs.map(d => decorateScanner(d, now));
+  return docs.map(d => describeScanner(d, now));
 }
 
 /** True when at least one scanner heartbeat is within ACTIVE_WINDOW_MS. */
 async function hasActiveScanner(db) {
   const cutoff = new Date(Date.now() - ACTIVE_WINDOW_MS);
-  const doc = await db.collection(SCANNERS).findOne({ lastSeen: { $gt: cutoff } });
+  const doc = await db.collection(SCANNERS).findOne({ retiredAt: null, lastSeen: { $gt: cutoff, $lte: new Date() } });
   return !!doc;
 }
 
@@ -210,6 +160,8 @@ module.exports = {
   REQUEST_TTL_MS,
   applyScanResults,
   registerScanner,
+  isRetired,
+  retireScanner,
   listScanners,
   hasActiveScanner,
   enqueueScanRequest,

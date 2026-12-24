@@ -1,6 +1,6 @@
 'use strict';
 const { selectors, hash } = require('./expertReferences');
-const { safeReceipt } = require('./expertInspection');
+const { safeReceipt, verifiedInspection } = require('./expertInspection');
 const textPolicy = require('../../../public/js/image-text-policy');
 const { forSurface } = require('../surfaceConversationService');
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -24,9 +24,7 @@ async function resolve(reference, request, profile, received = {}) {
       ...(received.originals || []).map((bytes, index) => ({ ...expected[index + (received.parent ? 1 : 0)], sha256: hash(bytes) }))];
     if (actual.length !== expected.length || JSON.stringify(actual) !== JSON.stringify(expected)) throw fail();
   }
-  if (expert.context?.inspectReferences && (expert.inspection?.state !== 'completed'
-    || expert.inspection.nativeReceipt?.completion !== 'completed'
-    || expert.inspection.nativeReceipt?.requestId !== expert.inspection.requestId)) throw fail();
+  if (expert.context?.inspectReferences && !verifiedInspection(expert.inspection)) throw fail();
   return { ...reference, agent: 'imagex', harness: 'hermes',
     reportedModel: expert.reportedModel || null, promptEdited: !textPolicy.matchesSavedPrompt(proposal.prompt,
       request.visualPrompt ?? request.prompt, request.constraints, request.textPolicy),

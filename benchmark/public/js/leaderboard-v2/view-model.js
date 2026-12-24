@@ -109,6 +109,8 @@ export function toGeneralistBoardEntry(entry, scoreAxis = 'composite') {
         coverage:        entry.coverage ?? null,
         testedCategories: entry.testedCategories ?? null,
         testCount:       entry.totalTests || 0,
+        budgetFailures:  entry.budgetFailures || 0,
+        executionBudget: entry.executionBudget || null,
         resultCount:     perf?.rows ?? entry.totalTests ?? 0,
         cohortScore,
         promptLevelCounts: entry.promptLevelCounts || {},
@@ -119,6 +121,7 @@ export function toGeneralistBoardEntry(entry, scoreAxis = 'composite') {
         judgeModels:     entry.judgeModels || [],
         judgeModel:      perf?.judgeModel || entry.judgeModels?.[0] || null,
         scorerVersions:  Object.keys(entry.scorerVersions || {}).length ? entry.scorerVersions : (perf?.scorerVersions || {}),
+        numericScoreRevisions: entry.numericScoreRevisions || null,
         earliestTimestamp: perf?.earliestTimestamp || entry.earliestTimestamp || null,
         latestTimestamp: entry.latestTimestamp || perf?.latestTimestamp || null,
         difficultyPenalty: entry.difficultyPenalty ?? 0,
@@ -166,6 +169,14 @@ export function toGeneralistBoardEntry(entry, scoreAxis = 'composite') {
         qualityCohortFingerprint: entry.qualityCohortFingerprint || null,
         promptCoverage:  entry.promptCoverage || null,
         catalogProgress: entry.catalogProgress || null,
+        rankingCells: entry.rankingCells || null,
+        rankingStability: entry.rankingStability || null,
+        reasoningMode: entry.reasoningMode || 'unknown',
+        jsonDiagnostics: entry.jsonDiagnostics || null,
+        numericAssessment: entry.numericAssessment || null,
+        pairedComparison: entry.pairedComparison || null,
+        pairedScope: entry.pairedScope === true,
+        unresolvedPeers: entry.unresolvedPeers || 0,
         stalePrompts:    entry.stalePrompts || [],
         performance: perf,
         voice: entry.voice || null,
@@ -202,6 +213,10 @@ export function toBoardGroup(group, { scoreAxis = 'composite', hostNameMap = {} 
     const convert = (row) => {
         const entry = toGeneralistBoardEntry(row, scoreAxis);
         if (hostName) entry.hostName = hostName;
+        const ref = entry.pairedComparison?.reference;
+        if (ref) entry.pairedComparison = {
+            ...entry.pairedComparison, reference: { ...ref, hostName: hostNameMap[ref.host] }
+        };
         return entry;
     };
     const headline = convert(group.headline);

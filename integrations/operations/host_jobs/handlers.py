@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import sys
 
-from .store import JobError, load
+from .store import JobError, LOCAL_JOBS, load
 
 
 def prepare(job, request_id, source_at=None):
@@ -16,7 +16,19 @@ def prepare(job, request_id, source_at=None):
     environment["AGENTX_OPERATION_REQUEST_ID"] = request_id
     kind = job["kind"]
     cwd, receipt = None, None
-    if kind == "apt-maintenance-plan":
+    if kind == "secretary-health":
+        if options.get("operationsRoot"):
+            from . import triage_health
+            command = triage_health.command(options)
+        else:
+            script = Path(options["productRoot"]) / "integrations/secretary/openclaw_gmail_secretary_watchdog.py"
+            command = [options["python"], str(script), "--account", options["account"],
+                       "--gog", options["gog"], "--openclaw", options["openclaw"],
+                       "--triage-job-id", options["triageJobId"], "--operations-legacy-id", options["legacyWatchdogId"]]
+    elif kind in LOCAL_JOBS:
+        from . import local_jobs
+        command = local_jobs.command(job)
+    elif kind == "apt-maintenance-plan":
         receipt = Path(options["stateRoot"]) / "plans" / (request_id + ".json")
         command = [options["python"], str(Path(__file__).resolve().parents[1] / "apt-maintenance-plan.py"),
                    "--policy", options["policy"], "--receipt", str(receipt), "--request", request_id, "--enforce-window"]
@@ -73,10 +85,17 @@ def prepare(job, request_id, source_at=None):
     return command, cwd, environment, receipt
 
 
-def metrics(job, receipt, stdout):
+def metrics(job, receipt, stdout, request_id=None):
     value = load(receipt, {}) if receipt else {}
     result = {}
-    if job["kind"] == "apt-maintenance-plan":
+    if job["kind"] in LOCAL_JOBS:
+        from . import local_jobs
+        return local_jobs.metrics(job, stdout, request_id)
+    if job["kind"] == "secretary-health":
+        if not request_id or stdout.strip() != "GMAIL_SECRETARY_HEALTH_OK " + request_id:
+            raise JobError("INVALID_HEALTH_RESULT", "The health probe did not confirm this request.")
+        result = {"verified": True, "noModelCall": True}
+    elif job["kind"] == "apt-maintenance-plan":
         # Never project package names, local paths or the private manifest.
         if value.get("state") == "completed" and value.get("mode") == "simulate":
             result = {key: value.get("metrics", {}).get(key) for key in

@@ -27,6 +27,16 @@ in each loaded language before readiness. Schedule a live start through the
 [heavy-work queue](../../../docs/HEAVY_WORK_QUEUE.md).
 Reference audio, transcripts, credentials and model files stay outside Git.
 
+For a language with standard weights only, assign a built-in voice to each
+configured voice ID. For example, a worker with only the `narrator` reference
+can run with `--language both --preset en:narrator=alba`. French keeps the
+reference. English uses the built-in voice under the same public ID. Repeat
+`--preset` for each mapping. The startup log reports the assignments.
+The names come from the pinned Pocket catalog. Paths, URLs, duplicate
+assignments and undeclared IDs fail startup. Without a mapping the original
+reference still requires cloning support. Prepare the matching preset
+embeddings in the offline cache before restarting a managed worker.
+
 `--eos-threshold` defaults to 0. The model's lower default ended some cloned
 utterances early during qualification; check short replies and long sentences
 by listening before changing it. `--no-end-fade` disables the final audio fade

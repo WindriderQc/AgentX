@@ -4,7 +4,6 @@
  */
 
 const crypto = require('crypto');
-const logger = require('../../config/logger');
 
 const DOCUMENT_IDENTITY_VERSION = 'source-content-v1';
 
@@ -67,6 +66,8 @@ function insideSurrogatePair(text, index) {
 }
 
 function splitIntoChunks(text, chunkSize, chunkOverlap) {
+  // Importing the ranking helper alone must not initialize file transports.
+  const logger = require('../../config/logger');
   if (typeof text !== 'string') {
     throw new Error('splitIntoChunks: text must be a string');
   }

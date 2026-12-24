@@ -41,11 +41,26 @@ export function openClawOptions(elements) {
 
 export function syncSourceControls(elements) {
   const openclaw = elements.hostInput?.value === 'openclaw';
-  const agent = openclaw && elements.modelSelect?.value?.startsWith('openclaw:agent:');
+  const hermes = elements.hostInput?.value === 'hermes';
+  const agent = hermes || (openclaw && elements.modelSelect?.value?.startsWith('openclaw:agent:'));
   for (const key of ['topK', 'numCtx', 'repeatPenalty', 'presencePenalty', 'frequencyPenalty', 'stopSequences', 'keepAlive']) {
-    if (elements[key]) elements[key].disabled = openclaw;
+    if (elements[key]) elements[key].disabled = openclaw || hermes;
   }
   if (elements.numPredict) elements.numPredict.disabled = agent;
   syncGenerationControls(elements);
-  if (openclaw && elements.routingModeSelect) elements.routingModeSelect.value = 'manual';
+  if ((openclaw || hermes) && elements.routingModeSelect) elements.routingModeSelect.value = 'manual';
+}
+
+export async function appendHermesSource(elements, state) {
+  state.hermesProfiles = [];
+  try {
+    const response = await fetchWithDeadline('/api/playground/hermes/profiles', { cache: 'no-store' });
+    if (!response.ok) return;
+    const { profiles } = await response.json();
+    state.hermesProfiles = profiles.map(({ name, execution }) => ({ name, agentId: execution.agentId }));
+    if (!state.hermesProfiles.length) return;
+    const option = new Option('Hermes · native profiles', 'hermes');
+    option.dataset.agents = JSON.stringify(state.hermesProfiles);
+    elements.hostInput.appendChild(option);
+  } catch { state.hermesProfiles = []; }
 }

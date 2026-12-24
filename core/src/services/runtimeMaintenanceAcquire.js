@@ -49,7 +49,7 @@ function createMaintenanceAcquisition({ clean, ttlMs, secret, reapExpired }) {
     return { acquired: true, ...existing, idempotent: true };
   }
 
-  async function acquireMaintenance({ principal, requestId, scope, hosts, ttl, purpose } = {}) {
+  async function acquireMaintenance({ principal, requestId, scope, hosts, ttl, purpose, isVoiceQuiet } = {}) {
     purpose = MAINTENANCE_PURPOSES.includes(purpose) ? purpose : null;
     principal = clean(principal);
     requestId = clean(requestId);
@@ -101,6 +101,15 @@ function createMaintenanceAcquisition({ clean, ttlMs, secret, reapExpired }) {
         'inferences.0': { $exists: false }
       };
     }
+    // A synthesis or follow-up can arrive during the build or the reads above.
+    // Sample the app's own witness after idempotency resolution, just before
+    // the CAS. This only gates new deploys; host maintenance and recovery stay
+    // independent. An installation without the voice surface has no witness.
+    if ((scope === CORE_RECREATE_SCOPE || scope === 'runtime-deploy')
+      && isVoiceQuiet !== undefined && isVoiceQuiet() !== true) {
+      const { blockers } = deployBlockers(current, { service: maintenanceService(scope), now, voiceBusy: true });
+      return { acquired: false, reason: 'waiting for voice inactivity', blockers };
+    }
     const updated = await RuntimeCoordination.findOneAndUpdate(
       { _id: 'runtime', maintenance: null, 'coreWriters.0': { $exists: false }, ...idle,
         ...(scope === CORE_RECREATE_SCOPE ? {} : admitsHosts(hosts, resourceIds)) },
@@ -131,10 +140,11 @@ function createMaintenanceAcquisition({ clean, ttlMs, secret, reapExpired }) {
     };
   }
 
-  async function listDeployBlockers({ service } = {}) {
+  async function listDeployBlockers({ service, isVoiceQuiet } = {}) {
     await reapExpired();
     const state = await RuntimeCoordination.findById('runtime').lean();
-    return deployBlockers(state, { service, now: new Date() });
+    return deployBlockers(state, { service, now: new Date(),
+      voiceBusy: service !== 'benchmark' && isVoiceQuiet !== undefined && isVoiceQuiet() !== true });
   }
 
   return { acquireMaintenance, listDeployBlockers };

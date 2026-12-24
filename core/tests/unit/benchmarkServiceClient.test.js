@@ -39,9 +39,10 @@ describe('BenchmarkServiceClient', () => {
       expect(url.pathname).toBe('/api/profiler/evidence/inference/owner%2Fmodel%3A8b');
       expect(url.searchParams.get('hostUrl')).toBe('http://host-a:11434');
       expect(url.searchParams.has('artifactDigest')).toBe(false);
+      expect(url.searchParams.has('toolOnly')).toBe(false);
     });
 
-    it('binds tool evidence lookup to the exact artifact identity', async () => {
+    it.each([false, true])('binds tool evidence lookup to the exact artifact identity (toolOnly=%s)', async toolOnly => {
       mockFetch.mockResolvedValue({
         ok: true,
         text: async () => JSON.stringify({
@@ -54,13 +55,22 @@ describe('BenchmarkServiceClient', () => {
         hostId: 'host-a',
         digest: 'sha256:a',
         runtimeFingerprint: 'runtime-a'
-      })).resolves.toMatchObject({
+      }, toolOnly ? { toolOnly: true } : undefined)).resolves.toMatchObject({
         toolQualification: { state: 'supported', qualified: true }
       });
       const url = new URL(mockFetch.mock.calls[0][0]);
       expect(url.searchParams.get('hostId')).toBe('host-a');
       expect(url.searchParams.get('artifactDigest')).toBe('sha256:a');
       expect(url.searchParams.get('runtimeFingerprint')).toBe('runtime-a');
+      expect(url.searchParams.get('toolOnly')).toBe(toolOnly ? '1' : null);
+    });
+
+    it('does not request a tool-only projection without a complete identity', async () => {
+      mockFetch.mockResolvedValue({ ok: true, text: async () => '{"data":{}}' });
+      await client.getInferenceEvidence('model-a', 'http://host-a:11434', { hostId: 'host-a' }, { toolOnly: true });
+      const url = new URL(mockFetch.mock.calls[0][0]);
+      expect(url.searchParams.has('toolOnly')).toBe(false);
+      expect(url.searchParams.has('hostId')).toBe(false);
     });
 
     it('reads the compact readiness roster and exact context evidence', async () => {

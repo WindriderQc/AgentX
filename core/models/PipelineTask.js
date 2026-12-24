@@ -261,6 +261,7 @@ const PipelineTaskSchema = new mongoose.Schema({
   automationLease: { type: AutomationLeaseSchema, default: undefined },
   codingCapacity: { type: mongoose.Schema.Types.Mixed, default: undefined },
   codingCapacityRecovery: { type: mongoose.Schema.Types.Mixed, default: undefined },
+  codingBrief: { type: mongoose.Schema.Types.Mixed, default: undefined },
   codingAutonomy: { type: mongoose.Schema.Types.Mixed, default: undefined },
   // Core-owned durable state for one multi-host code-step graph. The pure DAG
   // service validates every complete replacement before this Mixed value is
@@ -307,6 +308,9 @@ PipelineTaskSchema.index(
   { source: 1, sourceKey: 1 },
   { unique: true, partialFilterExpression: { sourceKey: { $type: 'string' } } }
 );
+PipelineTaskSchema.index({ 'codingBrief.objectiveKey': 1 }, { unique: true, partialFilterExpression: {
+  'codingBrief.objectiveKey': { $type: 'string' }, status: { $in: ['queued', 'blocked', 'in_progress', 'review'] }
+} });
 PipelineTaskSchema.index({ 'automation.mode': 1, status: 1, priority: 1 });
 PipelineTaskSchema.index({ personalCaptureId: 1 }, { unique: true, partialFilterExpression: { personalCaptureId: { $type: 'string' } } });
 PipelineTaskSchema.index({ 'automationLease.expiresAt': 1 });

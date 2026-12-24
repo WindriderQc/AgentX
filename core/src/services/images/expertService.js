@@ -8,6 +8,7 @@ const constraints = require('../../../public/js/image-brief-constraints');
 const textPolicy = require('../../../public/js/image-text-policy');
 const referenceSelection = require('./expertReferences');
 const inspectionStage = require('./expertInspection');
+const { visionAvailable, MAX_IMAGE_BYTES } = require('../imageAnalysisService');
 const { officialDashboardUrl } = require('./expertDashboard');
 const ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const MAX_ENVELOPE_UNITS = 60000, MAX_ENVELOPE_BYTES = 65536;
@@ -41,7 +42,8 @@ function boundEnvelope(envelope) {
 }
 
 function createService({ conversations = forSurface('image-workshop'), bridge = gateway,
-  workshop = presentation, imageService = images, references = referenceSelection.createResolver(), analyze } = {}) {
+  workshop = presentation, imageService = images, references = referenceSelection.createResolver(), analyze,
+  checkVision = visionAvailable } = {}) {
   const inspection = inspectionStage.createLifecycle({ conversations, analyze });
   const running = new Map(), admissions = new Map();
   async function status() {
@@ -49,9 +51,13 @@ function createService({ conversations = forSurface('image-workshop'), bridge = 
     if (!bridge.configured()) return { configured: false, available: false, dashboardUrl };
     try {
       const native = await bridge.invoke({ action: 'describe' }, { timeoutMs: 12000 });
+      let available = false;
+      if (native.capabilities?.referenceInspectionEvidence === gateway.REFERENCE_INSPECTION_VERSION) {
+        // A healthy text relay cannot attest to the pinned model's vision support.
+        try { available = await checkVision() === true; } catch { /* Text advice remains available. */ }
+      }
       return { configured: true, available: true, ...native, referenceInspection: { supported: true,
-        available: native.capabilities?.referenceInspectionEvidence === 1, source: 'openclaw-main',
-        maxReferences: 2, maxImageBytes: 3 * 1024 * 1024 }, dashboardUrl };
+        available, source: inspectionStage.SOURCE, maxReferences: 2, maxImageBytes: MAX_IMAGE_BYTES }, dashboardUrl };
     }
     catch { return { configured: true, available: false, dashboardUrl, message: 'The Hermes relay does not answer. Manual creation remains available.' }; }
   }
@@ -64,7 +70,7 @@ function createService({ conversations = forSurface('image-workshop'), bridge = 
   }
   async function createSession() {
     return conversations.createSession({ ...identity(randomUUID()), modeId: 'imagex', label: 'imageX conversation',
-      agentId: 'imagex', backend: 'openclaw' });
+      agentId: 'imagex', backend: 'hermes' });
   }
   async function turns(sessionId) {
     const scope = identity(sessionId);
@@ -193,8 +199,9 @@ function createService({ conversations = forSurface('image-workshop'), bridge = 
       const rows = await conversations.listTurns(scope, { limit: 50 });
       if (rows.some(row => ['accepted', 'running'].includes(row.outcome) && running.has(row.traceId))) throw failure('Hermes is already working in this conversation.', 409);
       if (!bridge.configured()) throw failure('The link to Hermes is not configured.', 503);
-      if (input.context.inspectReferences && bridge.supportsReferenceInspection
-        && !await bridge.supportsReferenceInspection()) throw failure('The native imageX worker must be updated before reference inspection. Your brief is kept.', 503);
+      if (input.context.inspectReferences && !await bridge.supportsReferenceInspection?.()) {
+        throw failure('The imageX worker cannot receive AgentX reference inspections. Your brief is kept.', 503);
+      }
       const resolved = input.context.references ? await references.resolve(sessionId, input.context.references,
         { forInspection: input.context.inspectReferences === true }) : { references: [], inputs: [] };
       const acceptedContext = { ...input.context, ...(input.context.references && { references: resolved.references }) };

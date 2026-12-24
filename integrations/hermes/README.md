@@ -1,6 +1,6 @@
 # Hermes image specialist
 
-Hermes runs alongside OpenClaw in its own profile. The specialist develops image
+Hermes runs in a dedicated profile. The specialist develops image
 briefs and gives ComfyUI workflow advice. AgentX Core retains image generation,
 GPU admission, recovery and the archive.
 
@@ -17,8 +17,9 @@ inspection evidence; they contain no provider credentials or native routing chan
 for the configured profile, bounds the Hermes run, and consumes the official
 stream-JSON protocol. Planning returns text containing a JSON plan; the caller
 validates the plan before submitting anything. A supplied native action key
-retains the exact plan across retries and refuses a changed brief. Planning and
-consultation expose skill tools, with no terminal or generation tool.
+retains the exact plan across retries and refuses a changed brief or a changed
+version 2 inspection result. Planning and consultation expose skill tools,
+with no terminal or generation tool.
 An optional `request.textPolicy` carries Atelier's checkbox, strategy and exact
 labels. Enabled planning returns a `textPlan` alongside the visual prompt;
 Core and the gateway validate it before application. Hermes preserves supplied
@@ -33,6 +34,9 @@ of its fallback reserve. The limits cover the current labels; additions or longe
 placements consume extra space, and the actual returned plan is validated again.
 
 Configure `HERMES_BIN`, `IMAGEX_PROFILE` and `IMAGEX_HOME` in the host wrapper.
+Set `IMAGEX_RUN_BUDGET_SOURCE=profile` when the installed CLI reads its
+execution budget from the profile. The worker keeps its transport deadline.
+Other installations keep the 120-second CLI budget.
 The profile needs `config.yaml` and a `workspace/` directory. Configure `AGENTX_URL`
 for `images.py`, which provides current status, workshop inspection, idempotent
 creation, operation observation and SHA-verified image download. It never retries
@@ -72,12 +76,16 @@ to fit the installed Studio transport bounds. If the current envelope alone is
 too large, it refuses before saving a turn or invoking Hermes. The native imageX
 tool retains its existing 8,000-unit input contract.
 
-Core uses its existing `OPENCLAW_GATEWAY_URL` and server-only
-`OPENCLAW_GATEWAY_TOKEN` to call the plugin's gateway-authenticated
-`POST /api/agentx/imagex/studio` route. The worker wrapper must forward `"$@"`;
+Set `AGENTX_IMAGEX_SOCKET` to the absolute path of the private Unix socket
+served by [the studio relay](image-studio-relay.mjs). Core uses that socket
+exclusively when configured. The relay reuses the Studio contract from
+`integrations/openclaw/imagex` without starting an OpenClaw process. On
+installations without a socket, Core can still use `OPENCLAW_GATEWAY_URL` and
+the server-only `OPENCLAW_GATEWAY_TOKEN` for the same
+`POST /api/agentx/imagex/studio` route. The worker wrapper must forward `"$@"`.
 `--events` exposes bounded JSONL operational events while the default native
-tool protocol remains JSON. Only tool names and durations leave the worker;
-tool arguments, outputs and stderr are excluded. A restart marks an unfinished
+tool protocol remains JSON. Tool events contain only names and durations.
+Tool arguments, outputs and stderr are excluded. A restart marks an unfinished
 text consultation interrupted. A reference inspection retains its durable native
 identity and unknown dispatch fence; it never repeats inference automatically.
 
@@ -89,13 +97,16 @@ distinguishes configured routing from the model declared at Hermes startup;
 that declaration does not attest an actual fallback. The consultation receives
 bounded successful conversation history and current recipe evidence, with no
 reference image bytes, private worker addresses or general owner conversations.
-Optional selected-reference inspection uses Core's shared native Main analysis
-helper before Hermes reasoning; `referenceInspection` carries only bounded text,
-ordered verified metadata and a completed Main receipt. The worker validates it
-and attributes the advisory analysis instead of claiming it saw the pixels.
-Without evidence it retains the no-unseen-images instruction. `describe` reports
-`referenceInspectionEvidence: 1` while `visualInspection` remains false for the
-text specialist. Profile editing remains in the native dashboard.
+On explicit request, Core analyzes the selected images with AgentX Vision
+before Hermes reasoning. The relay and worker both validate the version 2
+`referenceInspection` envelope. It carries bounded advisory text, ordered
+verified metadata and a completed vision receipt for `agentx-primary`.
+Hermes attributes the analysis and keeps the uncertainty of the observations.
+Without evidence it must leave the visual content undescribed. Both readers
+also accept the original version 1 OpenClaw Main envelope for rollback.
+`describe` reports `referenceInspectionEvidence: 2` for the worker's protocol.
+It does not attest model availability. `visualInspection` remains false for
+the text specialist. Profile editing remains in the native dashboard.
 
 When the instance runs the official `hermes dashboard`, set `HERMES_PUBLIC_URL`
 to its browser-facing URL (including any reverse-proxy prefix). Atelier shows
@@ -108,41 +119,44 @@ The shared full-profile navigation also exposes Hermes through
 tokens. An internal `HERMES_DASHBOARD_URL` alone enables status probes, not a
 browser launcher. Core, Benchmark and RAG consume the same launcher catalogue.
 
-Run `python3 -m unittest discover -s integrations/hermes/test` and
+Run `python3 -m unittest discover -s integrations/hermes/test`,
+`node --test integrations/hermes/test/*.test.mjs` and
 `npm test --prefix integrations/openclaw/imagex`, along with the personal harness
 suite when changing its shared adapter. Installation, native tool availability,
 reasoning-provider access and a completed restored image each need live checks.
 
 ## Updating an existing imageX installation
 
-Prepare the reviewed Core build, the entire `integrations/openclaw/imagex`
-plugin and the Hermes sibling files above from one revision. Stage these local
-artifacts and record their source digests before requesting the instance's
-maintenance/queue window. Preserve the current Hermes executable/profile,
-`config.yaml`, reasoning/fallback provider choices, environment/credentials,
-workspace/memory and existing skills. Preserve OpenClaw Main's installed model,
-context and grants; this update supplies advisory evidence, not a replacement
-agent configuration. Keep all instance paths and receipts outside public Git.
+Prepare the reviewed Core build, the relay and the Hermes sibling files above
+from one revision. The relay imports `studio.mjs`, `inspection.mjs` and
+`expert.mjs` from `integrations/openclaw/imagex`, plus `image-text-policy.js`
+and `image-brief-constraints.js` from `core/public/js`. Keep those relative
+paths. Stage these local artifacts and record their source digests before
+requesting the instance's maintenance window. Preserve the current Hermes
+executable, profile, `config.yaml`, provider choices, environment, credentials,
+workspace, memory and existing skills. Keep all instance paths and receipts
+outside public Git.
 
 Under the native service owner, stop the affected consumers, snapshot their
-current code/plugin/skill files, replace the reviewed worker siblings and entire
-plugin through its existing installation mechanism, and update only the existing
+current code and skill files, replace the relay modules and reviewed worker
+siblings through their existing installation mechanism, and update the existing
 `agentx-images/SKILL.md`. Start the native owners with fresh processes, then the
 matched Core build. A partial deployment must not advertise inspection as
-installed. Roll back all matched artifacts together through those same owners;
-never remove canonical unknown-execution fences or coordination records.
+installed. Roll back all matched artifacts together through those same owners.
+Preserve canonical unknown-execution fences and coordination records.
 
-Verify inventory without inference: sibling hashes/imports match the reviewed
-revision, the active wrapper forwards `"$@"`, `describe` reports the expected
-`imagex` profile and `capabilities.referenceInspectionEvidence: 1`, and resource
-receipts match the installed AgentX skill. Confirm all five resource entries
+Verify inventory without inference. Confirm that sibling hashes and imports
+match the reviewed revision and the active wrapper forwards `"$@"`. Check that
+`describe` reports the expected `imagex` profile and
+`capabilities.referenceInspectionEvidence: 2`. Check resource receipts against
+the installed AgentX skill. Confirm all five resource entries
 (identity, AgentX skill, ComfyUI skill, notebook, memory) retain their prior
 availability; this change creates neither a new skill collection nor a new
 reasoning profile. Compare disclosed routing/fallback fields with the snapshot,
-and verify the registered gateway-authenticated studio route and matched Core
+and verify the configured studio transport and matched Core
 status. `visualInspection: false` still means Hermes receives text evidence.
-Source tests and read-only inventory do not attest a live Main analysis; any
-native acceptance uses a separately authorized queued synthetic-reference
+Source tests and read-only inventory do not attest a live vision result.
+Native acceptance uses a separately authorized queued synthetic-reference
 campaign and retains its original request and native result identity.
 
 The optional [dashboard voice plugin](dashboard-voice/README.md) adds browser

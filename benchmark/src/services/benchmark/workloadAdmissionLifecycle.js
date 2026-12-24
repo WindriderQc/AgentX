@@ -18,12 +18,14 @@ async function beginManagedWorkload(workloadId, options = {}) {
     const ttlMs = Number(options.ttlMs) > 0
         ? Number(options.ttlMs)
         : DEFAULT_MANAGED_WORKLOAD_TTL_MS;
-    await acquireWorkloadAdmission(id, {
+    const admission = await acquireWorkloadAdmission(id, {
         requestId: options.requestId || `benchmark:${id}`,
         ...(options.recoveryRequestId && { recoveryRequestId: options.recoveryRequestId }),
         kind: options.kind || 'benchmark',
         batchId: options.batchId || null,
         hosts: Array.isArray(options.hosts) ? options.hosts.filter(Boolean) : [],
+        ...(options.sharedHosts && { sharedHosts: options.sharedHosts }),
+        ...(options.judges && { judges: options.judges }),
         ttlMs
     });
 
@@ -72,6 +74,7 @@ async function beginManagedWorkload(workloadId, options = {}) {
     let closed = false;
     return {
         workloadId: id,
+        sharedHosts: admission?.sharedHosts || [],
         signal: controller.signal,
         assertActive: heartbeat.assertActive,
         cancel(reason) {

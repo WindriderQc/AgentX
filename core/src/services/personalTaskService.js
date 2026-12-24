@@ -226,6 +226,12 @@ async function resolvePersonalTask(ref, { openOnly = false } = {}) {
   });
 }
 
+function checkRevision(input, task) {
+  if (Object.hasOwn(input, 'revision') && (!Number.isInteger(input.revision) || input.revision !== (task.__v ?? 0))) {
+    throw new PersonalTaskError('Cette action a changé. Actualisez la liste avant de réessayer.', { status: 409, code: 'SECRETARY_EDIT_CONFLICT' });
+  }
+}
+
 async function updatePersonalTask(input = {}) {
   const raw = boundedText(input.ref, 20);
   if (!/^\d{1,4}$/.test(raw)) throw new PersonalTaskError('ref must be a numeric personal task id', { code: 'SECRETARY_REF_REQUIRED' });
@@ -237,9 +243,7 @@ async function updatePersonalTask(input = {}) {
     throw new PersonalTaskError('dueAt, priority or relevantUntil is required', { code: 'SECRETARY_UPDATE_REQUIRED' });
   }
   const task = await resolvePersonalTask(raw, { openOnly: true });
-  if (Object.hasOwn(input, 'revision') && (!Number.isInteger(input.revision) || input.revision !== (task.__v ?? 0))) {
-    throw new PersonalTaskError('Cette action a changé. Actualisez la liste avant de réessayer.', { status: 409, code: 'SECRETARY_EDIT_CONFLICT' });
-  }
+  checkRevision(input, task);
   const changes = [];
   const fields = {};
   if (hasDueAt) {
@@ -266,7 +270,11 @@ async function updatePersonalTask(input = {}) {
 }
 
 async function completePersonalTask(input = {}) {
+  if (Object.hasOwn(input, 'revision') && !/^\d{1,4}$/.test(String(input.ref || ''))) {
+    throw new PersonalTaskError('Use the original numeric task id with a revision.', { code: 'SECRETARY_REF_REQUIRED' });
+  }
   const task = await resolvePersonalTask(input.ref);
+  checkRevision(input, task);
   if (task.status === 'done') return { alreadyDone: true, task: publicTask(task) };
   if (personalReview(task).state !== 'accepted') {
     throw new PersonalTaskError('Review this proposal in My day before completing it.', { status: 409, code: 'SECRETARY_REVIEW_REQUIRED' });

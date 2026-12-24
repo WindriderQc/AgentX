@@ -6,7 +6,6 @@ const {
   buildAgentOpsProjection,
   mergeAutomations,
   parseAgentRegistry,
-  parseRuntimeStatus,
   parseOpenClawManifest,
   openClawManifestProvenance,
   parseScheduled,
@@ -15,6 +14,7 @@ const {
   productAlertEvidence,
   requireEcosystemSnapshot,
 } = require('../agent-ops/projection');
+const { buildFullSnapshot } = require('../ecosystem-snapshot-mcp');
 const { buildServiceHealth } = require('../agent-ops/health');
 const { registerAgentOps } = require('../agent-ops/routes');
 
@@ -176,42 +176,48 @@ test('bounded parsers retain registry, manifest, and Active schedule contracts',
   assert.deepEqual(declared.find((agent) => agent.id === 'overseer').owns, ['mongodb:pipelinetasks']);
   assert.equal(parseOpenClawManifest(manifest)[0].name, 'Nestor');
   assert.equal(parseScheduled(schedules).length, 2);
-  assert.equal(parseRuntimeStatus(`${registry}\nruntimes:\n  hermes:\n    status: retired_2026_09_03\n`, 'hermes'), 'retired_2026_09_03');
 });
 
-test('retired and stopped Hermes is omitted from live readiness', async () => {
-  const routes = [];
-  const retiredRegistry = `${registry}\nruntimes:\n  hermes:\n    status: retired_2026_09_03_openclaw_migration\n`;
-  const data = await buildAgentOpsProjection({
+function projectionWithLegacyRegistry(fetchJson = fakeFetch) {
+  const legacy = `${registry}\nruntimes:\n  hermes:\n    status: retired_2026_09_03_openclaw_migration\n`;
+  return buildAgentOpsProjection({
     repoRoot: '/workspace/agentx',
-    readText: (file) => file.endsWith('agent-registry.yml')
-      ? Promise.resolve(retiredRegistry)
-      : fakeRead(file),
-    fetchJson: async (route) => {
-      routes.push(route);
-      if (route === '/api/hermes/status') return { ok: false, statusCode: 503, error: 'retired service unavailable', durationMs: 1 };
-      return fakeFetch(route);
-    },
+    readText: (file) => file.endsWith('agent-registry.yml') ? Promise.resolve(legacy) : fakeRead(file),
+    fetchJson,
     getOpenClawRuntimeEvidence: async () => openclawEvidence,
   });
-  assert.equal(routes.includes('/api/hermes/status'), true);
-  assert.equal(Object.hasOwn(data.sources, 'hermes'), false);
-  assert.equal(data.runtimeLayers.some((runtime) => runtime.id === 'hermes'), false);
-  assert.equal(data.warnings.some((warning) => warning.id === 'source-hermes'), false);
+}
+
+test('Agent Ops and ecosystem_snapshot show Hermes as active despite a historical registry label', async () => {
+  const data = await projectionWithLegacyRegistry();
+  const snapshot = buildFullSnapshot(data);
+  assert.equal(data.sources.hermes.status, 'ok');
+  assert.deepEqual(data.sources.hermes.issues, []);
+  for (const layers of [data.runtimeLayers, snapshot.runtime.layers]) {
+    assert.equal(layers.find(layer => layer.id === 'hermes').type, 'active agent runtime');
+    assert.equal(layers.find(layer => layer.id === 'hermes').status, 'ok');
+    assert.equal(layers.find(layer => layer.id === 'openclaw').type, 'retiring runtime');
+    assert.equal(layers.find(layer => layer.id === 'openclaw').status, 'ok');
+  }
+  for (const records of [data.warnings, snapshot.operatorWarnings.records, snapshot.drift.records]) {
+    assert.equal(records.some(record => record.id === 'source-hermes'), false);
+  }
 });
 
-test('retired but active Hermes is surfaced as runtime drift', async () => {
-  const retiredRegistry = `${registry}\nruntimes:\n  hermes:\n    status: retired_2026_09_03_openclaw_migration\n`;
-  const data = await buildAgentOpsProjection({
-    repoRoot: '/workspace/agentx',
-    readText: (file) => file.endsWith('agent-registry.yml') ? Promise.resolve(retiredRegistry) : fakeRead(file),
-    fetchJson: fakeFetch,
-    getOpenClawRuntimeEvidence: async () => openclawEvidence,
-  });
-  assert.equal(data.sources.hermes.status, 'degraded');
-  assert.deepEqual(data.sources.hermes.issues, ['HERMES_RETIRED_RUNTIME_ACTIVE']);
-  assert.equal(data.runtimeLayers.find((runtime) => runtime.id === 'hermes').type, 'retired runtime drift');
-  assert.equal(data.warnings.some((warning) => warning.id === 'source-hermes'), true);
+test('Hermes readiness still requires a running gateway and fresh evidence', async () => {
+  for (const response of [
+    { ok: false, statusCode: 503, error: 'service unavailable' },
+    { ok: true, body: { gateway: { running: false, freshness: { fresh: true } } } },
+    { ok: true, body: { gateway: { running: true, freshness: { fresh: false, reason: 'stale' } } } },
+    { ok: true, body: { gateway: { running: true } } },
+  ]) {
+    const data = await projectionWithLegacyRegistry(async route => route === '/api/hermes/status' ? response : fakeFetch(route));
+    assert.equal(data.sources.hermes.status, 'degraded');
+    assert.equal(data.warnings.some(warning => warning.id === 'source-hermes'), true);
+    const layer = buildFullSnapshot(data).runtime.layers.find(runtime => runtime.id === 'hermes');
+    assert.equal(layer.type, 'active agent runtime');
+    assert.equal(layer.status, 'degraded');
+  }
 });
 
 test('stale OpenClaw manifests expose provenance and cannot mask registry or runtime agents', async () => {
@@ -596,4 +602,115 @@ test('automation health requires an observed terminal result and retains a runni
   const result = mergeAutomations(jobs, []);
   assert.deepEqual(result.map(job => job.health), ['unknown', 'unknown', 'unknown', 'healthy', 'skipped', 'running', 'error', 'paused']);
   assert.equal(result.find(job => job.id === 'succeeded').lastDurationMs, 0);
+});
+
+test('retired Agent Ops reads only Hermes listeners and AgentX receipts without legacy manifests or schedules', async () => {
+  const now = () => new Date('2026-08-20T01:20:00.000Z');
+  const startedAt = now().toISOString();
+  const calls = [];
+  const snapshot = {
+    available: true, supervisor: { lastTickAt: startedAt },
+    jobs: [{ id: 'scheduled', name: 'Summary', state: 'completed', enabled: true,
+      lastRun: { trigger: 'manual', state: 'completed', startedAt },
+      lastScheduledRun: { trigger: 'scheduled', state: 'failed', startedAt, code: 'DROPPED' },
+      schedule: { type: 'daily', at: '04:00', timezone: 'UTC' } }]
+  };
+  const options = {
+    env: { AGENTX_OPENCLAW_RETIRED: 'true' }, fetchJson: fakeFetch, now,
+    readText: file => { calls.push(file); return fakeRead(file); },
+    getOpenClawRuntimeEvidence: async () => { calls.push('unexpected CLI'); return openclawEvidence; },
+    getHermesProfileEvidence: async () => ({ available: false, agents: [
+      { id: 'main', runtime: 'hermes', observed: true }, { id: 'family', runtime: 'hermes', observed: false }
+    ], issues: ['Family unavailable'] }),
+    operationsSnapshot: () => snapshot
+  };
+  const data = await buildAgentOpsProjection(options);
+  assert.equal(data.openclawRetired, true);
+  assert.equal(data.sources.hermesProfiles.status, 'degraded');
+  assert.equal(data.sources.operations.status, 'ok');
+  assert.equal(data.sources.openclaw, undefined);
+  assert.equal(data.runtimeLayers.some(row => row.id === 'openclaw'), false);
+  assert.equal(data.links.openclaw, null);
+  assert.equal(data.handoffs.openclaw, null);
+  assert.equal(data.agents.find(row => row.id === 'family').status, 'unobserved');
+  const main = data.agents.find(row => row.id === 'main');
+  assert.equal(main.runtime, 'hermes');
+  assert.equal(main.model.primary, null);
+  assert.equal(main.status, 'observed');
+  assert.equal(data.summary.observedAgents, 1);
+  assert.equal(data.automations[0].health, 'error');
+  assert.equal(data.automations[0].lastError, 'DROPPED');
+  assert.equal(data.automations[0].source, 'agentx-operations');
+  snapshot.supervisor.lastTickAt = '2026-08-19T11:00:00.000Z';
+  const stale = await buildAgentOpsProjection(options);
+  assert.equal(stale.sources.operations.status, 'degraded');
+  assert.equal(stale.automations.length, 0);
+  assert.doesNotMatch(calls.join(' '), /SCHEDULED|manifest|CLI/);
+});
+
+test('Hermes listener observations merge only their registry API roles and keep evidence and assignments', async () => {
+  const members = ['personal', 'family', 'main', 'secretary', 'comptable', 'leadx', 'cloudx', 'networkx', 'reviewer'];
+  const roles = members.map(id => [
+    '  hermes_' + (id === 'personal' ? 'principal' : id) + ':',
+    '    runtime: hermes_gateway_api',
+    '    type: ' + (id === 'personal' ? 'personal_conversation_runtime' : 'consultation'),
+    '    boundary: scope-' + id
+  ].join('\n'));
+  const other = ['principal', 'secretary', 'comptable'].map(id => '  hermes_' + id + '_telegram:\n    runtime: hermes_gateway');
+  const yaml = ['agents:', ...roles, ...other, '  imagex:\n    runtime: hermes_cli_profile',
+    '  editor:\n    type: coding_agent', '  auditor:\n    type: coding_agent', '  ops:\n    type: operations_role'].join('\n');
+  const now = () => new Date('2026-08-20T01:20:00.000Z');
+  const options = {
+    env: { AGENTX_OPENCLAW_RETIRED: 'true' }, now,
+    fetchJson: async route => {
+      const result = await fakeFetch(route);
+      if (result.body.data?.tasks) result.body.data.tasks[0].assignee = 'hermes_main';
+      return result;
+    },
+    readText: file => file.endsWith('agent-registry.yml') ? Promise.resolve(yaml) : fakeRead(file),
+    getHermesProfileEvidence: async () => ({ available: true, agents: members.map(id => ({ id, runtime: 'hermes', observed: true })) }),
+    operationsSnapshot: () => ({ available: true, jobs: [], supervisor: { lastTickAt: now().toISOString() } })
+  };
+  const data = await buildAgentOpsProjection(options);
+  assert.equal(data.summary.registeredAgents, 16);
+  assert.equal(data.summary.observedAgents, 9);
+  for (const id of members) {
+    const agent = data.agents.find(row => row.id === id);
+    assert.equal(agent.responsibility, 'scope-' + id);
+    assert.equal(agent.status, 'observed');
+  }
+  assert.equal(data.agents.filter(row => row.id.endsWith('-telegram') && row.confidence === 'configured').length, 3);
+  assert.equal(data.agents.find(row => row.id === 'imagex').runtime, 'hermes_cli_profile');
+  assert.equal(data.agents.find(row => row.id === 'main').workCount, 1);
+  assert.equal(data.responsibilities.lanes.find(lane => lane.agentId === 'hermes-main').work.length, 1);
+  const view = require('../agent-ops/team').teamView(data, [
+    { id: 'member', agentId: 'hermes_main' }, { id: 'alternate', styleOf: 'hermes_main' }]);
+  assert.equal(view.agents.find(row => row.id === 'main').persona.id, 'member');
+  assert.equal(view.agents.find(row => row.id === 'main').styles.length, 1);
+  assert.equal(view.team.orphans.length, 0);
+  assert.equal(view.team.styles.length, 0);
+  const unavailable = await buildAgentOpsProjection({ ...options,
+    getHermesProfileEvidence: async () => ({ available: false, agents: [{ id: 'main', runtime: 'hermes', observed: false }] }) });
+  assert.equal(unavailable.summary.observedAgents, 0);
+  assert.equal(unavailable.agents.find(row => row.id === 'main').status, 'unobserved');
+  assert.equal(unavailable.agents.find(row => row.id === 'hermes-family').status, 'registered');
+});
+
+test('Operations pauses are silent, unknown results stay visible and verified failures remain critical', async () => {
+  const now = () => new Date('2026-08-20T01:20:00.000Z');
+  const jobs = [
+    { id: 'disabled', enabled: false, state: 'unknown' },
+    { id: 'pending', enabled: true, state: 'unknown', lastScheduledRun: { state: 'unknown' } },
+    { id: 'failure', enabled: true, deliveryMuted: true, lastScheduledRun: { state: 'failed' } }
+  ];
+  const data = await buildAgentOpsProjection({
+    env: { AGENTX_OPENCLAW_RETIRED: 'true' }, now, fetchJson: fakeFetch, readText: fakeRead,
+    operationsSnapshot: () => ({ available: true, supervisor: { lastTickAt: now().toISOString() }, jobs }),
+    getHermesProfileEvidence: async () => ({ available: true, agents: [] })
+  });
+  const records = buildFullSnapshot(data).drift.records;
+  assert.equal(records.some(row => row.id === 'automation-disabled'), false);
+  assert.equal(records.find(row => row.id === 'automation-pending').code, 'AUTOMATION_RESULT_UNVERIFIED');
+  assert.equal(records.find(row => row.id === 'automation-failure').code, 'AUTOMATION_RUNTIME_FAILURE');
+  assert.equal(data.warnings.find(row => row.id === 'automation-failure').severity, 'critical');
 });

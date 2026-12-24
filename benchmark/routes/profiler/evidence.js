@@ -101,14 +101,21 @@ router.get('/inference/:modelName', async (req, res) => {
       return res.status(400).json({ status: 'error', error: 'modelName and hostUrl are required' });
     }
     const toolIdentity = toolIdentityFromQuery(modelName, hostUrl, req.query);
+    const readToolQualification = () => toolIdentity
+      ? toolQualifications.resolveQualification(toolIdentity)
+      : missingToolEvidence();
+    // Core already read live readiness to resolve this artifact. Older clients
+    // still receive the full projection, even when they supply an identity.
+    if (req.query.toolOnly === '1') {
+      const toolQualification = await readToolQualification();
+      return res.json({ status: 'success', data: { toolQualification } });
+    }
     const [hostProfile, modelProfile, toolQualification] = await Promise.all([
       HostProfile.findOne({ hostUrl })
         .select('hostId hostUrl displayName gpu gpus gpuDriverIdentityVersion ollama cpu gpuDriverActivation.requestId gpuDriverActivation.preparationId gpuDriverActivation.targetFingerprint gpuDriverActivation.state')
         .lean(),
       modelProfiles.getByName(modelName),
-      toolIdentity
-        ? toolQualifications.resolveQualification(toolIdentity)
-        : missingToolEvidence()
+      readToolQualification()
     ]);
     let serializedModelProfile = serializeModelProfile(modelProfile);
     const hostId = hostProfile?.hostId || null;

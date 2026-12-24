@@ -136,6 +136,7 @@ function createOpenCodeTransport({ env = process.env, fetchImpl = globalThis.fet
   }
 
   async function catalog(signal, directory) {
+    requireProtectedBackend('opencode', env);
     const keys = modelChoices(env);
     const query = directory ? '?' + new URLSearchParams({ 'location[directory]': directory }) : '';
     let rows;

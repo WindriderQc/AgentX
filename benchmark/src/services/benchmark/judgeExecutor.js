@@ -8,7 +8,9 @@ const { multiJudgeScore, shouldEscalateToMultiJudge, AGREEMENT_REVIEW_THRESHOLD 
 const { normalizeScoringCategory, DEFAULT_SCORING_CATEGORY } = require('../scoring/scoringConfigs');
 const { throwIfJudgeCancelled } = require('../scoring/judgeCall');
 const { executionReviewReason } = require('./executionReview');
-const { buildJudgeQualificationContract } = require('./judgeQualificationContract');
+const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
+const { isNumeric, needsProof } = require('./numericAssessment');
+const { numericConclusion } = require('../scoring/numericConclusion');
 
 function cancellationSignal(config = {}) {
     return config.cancelSignal || config.signal || null;
@@ -37,12 +39,12 @@ async function invalidateAmbiguousJudgeWrite(resultId, phase) {
     return receipt;
 }
 
-async function persistJudgeUpdate(resultId, update, cancellationConfig, phase) {
+async function persistJudgeUpdate(resultId, update, cancellationConfig, phase, guard) {
     throwIfJudgeCancelled(cancellationConfig);
     const signal = cancellationSignal(cancellationConfig);
     try {
         const receipt = await BenchmarkResult.updateOne(
-            { _id: resultId, success: { $ne: false } },
+            guard || { _id: resultId, success: { $ne: false } },
             update,
             signal ? { signal } : undefined
         );
@@ -231,7 +233,8 @@ async function applyScoresToResult(resultId, scores, resultData, cancellationCon
             'truncation.judge_tokens': scores.truncation?.judge_tokens ?? null
         }, failure, resultData.legacyJudgeError || legacyJudgeError(resultData)),
         cancellationConfig,
-        'judge score persistence'
+        'judge score persistence',
+        resultData.guard
     );
 
     return {
@@ -244,9 +247,9 @@ async function applyScoresToResult(resultId, scores, resultData, cancellationCon
     };
 }
 
-async function judgeResult(resultId, judgeConfig = {}, batchHardwareSnapshot = null, multiJudgeConfig = null) {
+async function judgeResult(resultId, judgeConfig = {}, batchHardwareSnapshot = null, multiJudgeConfig = null, guard = null) {
     throwIfJudgeCancelled(judgeConfig);
-    const result = await BenchmarkResult.findById(resultId);
+    const result = await (guard ? BenchmarkResult.findOne(guard) : BenchmarkResult.findById(resultId));
     throwIfJudgeCancelled(judgeConfig);
     if (!result) {
         throw new Error(`Result not found: ${resultId}`);
@@ -261,7 +264,7 @@ async function judgeResult(resultId, judgeConfig = {}, batchHardwareSnapshot = n
     const originalPrompt = await findOriginalPrompt(result);
     throwIfJudgeCancelled(judgeConfig);
     const promptData = buildPromptData(result, originalPrompt);
-    const resultData = buildResultScoreContext(result);
+    const resultData = { ...buildResultScoreContext(result), guard };
     const mergedConfig = resolveJudgeConfig(judgeConfig, {
         resultDefaults: { judge_model: result.judge_model, judge_host: result.judge_host }
     });
@@ -269,13 +272,36 @@ async function judgeResult(resultId, judgeConfig = {}, batchHardwareSnapshot = n
     multiJudgeConfig = multiJudgeConfig || mergedConfig.multi_judge || null;
     mergedConfig.multi_judge = multiJudgeConfig;
 
+    // Recovery can find a task still running after its result was written.
+    // Repeating the deterministic shortcut would erase the recorded probes.
+    if (result.scoring_method === 'decomposed' && result.scorer_version === SCORER_VERSION
+        && result.deterministic_type === 'numeric' && result.correctness_source === 'deterministic'
+        && result.composite_formula === 'deterministic_only' && !multiJudgeConfig?.enabled) {
+        const prior = qualificationContractFingerprint(result.judge_qualification_contract);
+        if (prior && prior === qualificationContractFingerprint(buildJudgeQualificationContract(mergedConfig))) {
+            const { quality_score, scoring_method, composite_score, judge_confidence, needs_review, review_reason } = result;
+            return { quality_score, scoring_method, composite_score, judge_confidence, needs_review, review_reason };
+        }
+    }
+
+    // An incorrect final answer must not dispatch a general judge that sees
+    // the key. Only the subsequent blind reading may grade requested working.
+    const proof = isNumeric(result) && promptData.category === 'math' && promptData.scoring_type === 'math'
+        && !promptData.reference_tests && needsProof(result) ? numericConclusion(result) : null;
     const baseScores = await scoreResponse({
         response: result.response,
         prompt: promptData,
+        ...(proof && { numericProof: proof }),
+        ...((proof || mergedConfig.skipLLM) && { skipLLM: true }),
         judgeConfig: mergedConfig,
         _batchHardwareSnapshot: batchHardwareSnapshot
     });
     throwIfJudgeCancelled(mergedConfig);
+    if (proof) {
+        const scores = proof.correct === null ? baseScores
+            : await require('./numericReasoningJudge').withNumericReasoning(result, promptData, baseScores, mergedConfig);
+        return applyScoresToResult(resultId, scores, resultData, mergedConfig);
+    }
 
     const useMultiJudge = shouldEscalateToMultiJudge({
         category: result.prompt_category,

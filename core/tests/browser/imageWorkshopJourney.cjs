@@ -14,6 +14,8 @@ const longText = length => { const tail = '\nFIN DU BRIEF COMPLET — SENTINELLE
 const original = longText(9958), overBrief = longText(32001), overMessage = longText(32001), bigMessage = '  ' + 'm'.repeat(31983) + '\nFIN MESSAGE   ';
 assert.equal(original.length, 9958); assert.equal(overBrief.length, 32001); assert.equal(bigMessage.length, 32000);
 const sourcePaths = ['core/src/app.js', 'core/routes/local-images.js', 'core/routes/image-expert.js', 'core/public/js/local-images.js',
+  'core/public/js/image-workshop-display.js', 'core/public/js/image-pending.js',
+  'core/public/js/local-images-guide.js', 'core/views/pages/images-guide.ejs', 'core/public/css/local-images-guide.css',
   'core/public/js/image-expert.js', 'core/public/js/image-brief-constraints.js', 'core/public/js/image-brief-constraints-ui.js',
   'core/src/services/images/expertService.js', 'core/views/pages/images.ejs', 'core/views/pages/image-expert.ejs',
   'core/views/pages/image-brief-proposal.ejs', 'core/views/pages/image-text-editor.ejs', 'core/views/pages/image-compare.ejs',
@@ -51,16 +53,20 @@ const bridge = { configured: () => available, async invoke(envelope) {
 } };
 const fixturePng = new PNG({ width: 1024, height: 1024 }); fixturePng.data.fill(180); const imageBytes = PNG.sync.write(fixturePng), imageSha = hash(imageBytes);
 const turbo = req('./src/services/images/workshopPresentation').recipeInfo('turbo', { family: 'qwen21', sampling: 'qwen21-turbo',
-  label: 'Synthetic Turbo', steps: 8, maxPixels: 4300800, recipe: { id: 'fixture-turbo', version: '1' } });
+  label: 'Synthetic Turbo', diffusion: 'synthetic_bf16.safetensors', steps: 8, maxPixels: 4300800, recipe: { id: 'fixture-turbo', version: '1' } });
+const workers = [{ id: 'one', label: 'First PC', profiles: ['fast'] }, { id: 'two', label: 'Second PC', gpu: 'Demo GPU', vramGiB: 12 }];
+turbo.license = 'Test licence';
 const profiles = [{ id: 'quality', family: 'qwen21', label: 'Synthetic recipe', steps: 25, maxPixels: 4194304 },
   { id: 'fast', family: 'klein', label: 'Synthetic Klein', steps: 4, maxPixels: 1048576 }, turbo];
-const operation = id => ({ id, state: 'completed', runtimeRestored: true, profile: 'quality', label: 'Synthetic recipe',
+const operation = id => ({ id, worker: 'two', timings: { waitMs: 1250, totalMs: 89500, phasesMs: { generating: 40000, restoring: 47100 } },
+  resources: { status: 'recorded', attribution: 'shared-child', child: { startupMs: 200 }, vram: { status: 'sampled-lower-bound', observedMaxMiB: 7720 } }, state: 'completed', runtimeRestored: true, profile: 'quality', label: 'Synthetic recipe',
   createdAt: '2026-01-01T00:00:00Z', updatedAt: id === createdId ? new Date(Date.UTC(2026, 0, 1) + generation.length).toISOString() : '2026-01-01T00:00:00Z', artifact: { width: 1024, height: 1024, sha256: imageSha, url: `/api/images/operations/${id}/image` } });
-const imageService = { status: () => ({ configured: true, defaultProfile: 'quality', profiles }),
+const imageService = { status: () => ({ configured: true, defaultProfile: 'quality', conversationProfile: { id: 'fast' }, profiles }),
+  studioAction: async key => { assert.equal(key, generation.at(-1).actionKey); return createdId; },
   list: async () => [operation(parentId)], get: async id => operation(id), image: async () => ({ bytes: imageBytes, mimeType: 'image/png' }),
   draft: async () => ({ ...copy(generation.at(-1)), visualPrompt: generation.at(-1)?.prompt }),
   async accept(body) { textContract.compose(body.prompt, body.constraints, body.textPolicy); generation.push(copy(body)); return operation(createdId); } };
-const workshop = { overview: async () => ({ worker: null, profiles }),
+const workshop = { overview: async () => ({ workers, worker: workers[0], profiles, maxReferences: 2, dimensions: { minEdge: 256, maxEdge: 2752 } }),
   details: async id => ({ id, recipe: { id: 'quality', label: 'Synthetic recipe', family: 'qwen21', steps: 25 }, request: { prompt: 'Synthetic archived image', seed: 42, width: 1024, height: 1024 },
     ...(id === createdId && { request: { ...copy(generation.at(-1)), prompt: textContract.compose(generation.at(-1).prompt, generation.at(-1).constraints, generation.at(-1).textPolicy) } }),
     ...(id === createdId && generation.at(-1)?.parent && { lineage: { version: 1, parent: { ...generation.at(-1).parent, width: 1024, height: 1024 } } }), actualDimensions: { width: 1024, height: 1024 }, runtimeRestored: true }) };
@@ -71,6 +77,95 @@ async function paste(page, id, text) {
   await page.waitForFunction(({ id, text }) => document.getElementById(id).value === text, { id, text });
 }
 async function enabled(page, id) { await page.waitForFunction(id => !document.getElementById(id).disabled, id); }
+async function creationDefaults(context, url, device) {
+  const page = await context.newPage();
+  page.on('pageerror', error => errors.push(error.message));
+  const recipe = { id: 'draw', label: 'New picture', creationOnly: true, qualifiedSizes: [{ width: 1024, height: 1024 }],
+    captioner: 'caption-fixture.safetensors', maxPixels: 4194304, declaredIdentity: { id: 'drawing', version: '2' } };
+  const extra = { creationProfile: recipe.id, profiles: [...profiles, recipe] };
+  const posts = [];
+  await page.route('**/api/images/status', route => route.fulfill({ json: { ok: true, ...imageService.status(), ...extra } }));
+  await page.route('**/api/images/workshop', async route => route.fulfill({ json: { ok: true, ...await workshop.overview(), ...extra } }));
+  await page.route('**/api/images/operations', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posts.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true, operation: operation(parentId) } });
+  });
+  await page.route('**/api/images/operations/*/draft', route => route.fulfill({ json: { ok: true,
+    draft: { profile: 'quality', prompt: 'Historical description', width: 1024, height: 1024, seed: 13 } } }));
+  const profile = page.locator('#image-profile'), size = page.locator('#image-size');
+  const file = page.locator('#image-references');
+  const reference = { name: 'fixture.png', mimeType: 'image/png', buffer: imageBytes };
+  await page.goto(url); await enabled(page, 'image-new');
+  assert.equal(await profile.inputValue(), 'draw');
+  assert.equal(await size.inputValue(), '1024,1024');
+  assert.match(await page.textContent('#image-components'), /caption-fixture/);
+  await page.locator('#image-prompt').fill('A cabin in daylight');
+  await size.selectOption('1280,768');
+  assert.equal(await profile.inputValue(), 'quality');
+  await size.selectOption('1024,1024');
+  assert.equal(await profile.inputValue(), 'draw');
+  await file.setInputFiles(reference);
+  assert.equal(await profile.inputValue(), 'quality');
+  assert.equal(await size.inputValue(), '1024,1024');
+  await file.setInputFiles([]);
+  assert.equal(await profile.inputValue(), 'draw');
+  await page.locator('#image-gallery button').first().click();
+  await page.locator('#image-use-reference').click();
+  assert.equal(await profile.inputValue(), 'quality');
+  await page.locator('#image-selected-reference button').click();
+  assert.equal(await profile.inputValue(), 'draw');
+  await page.locator('#image-quick').click();
+  await file.setInputFiles(reference); await file.setInputFiles([]);
+  assert.equal(await profile.inputValue(), 'fast');
+  await profile.selectOption('quality');
+  await file.setInputFiles(reference); await file.setInputFiles([]);
+  assert.equal(await profile.inputValue(), 'quality');
+  await profile.selectOption('draw');
+  assert.equal(await page.locator('#image-size option').count(), 1);
+  await file.setInputFiles(reference);
+  assert.equal(await profile.inputValue(), 'draw');
+  assert.match(await page.textContent('#image-create-help'), /editing recipe/);
+  assert.equal(await page.locator('#image-create').isDisabled(), true);
+  await page.locator('#image-form').evaluate(form => form.requestSubmit());
+  await page.locator('#image-default').click();
+  assert.equal(await profile.inputValue(), 'quality');
+  await file.setInputFiles([]);
+  assert.equal(await profile.inputValue(), 'draw');
+  await open(page, 'image-layout-guide'); await page.locator('#image-layout-new').click();
+  await page.locator('#image-layout-add').click(); await page.locator('#image-layout-name').fill('Cabin');
+  await page.locator('#image-layout-attach').click();
+  await page.waitForFunction(() => document.getElementById('image-profile').value === 'quality');
+  await page.locator('#image-layout-remove-reference').click();
+  assert.equal(await profile.inputValue(), 'draw');
+  assert.equal(posts.length, 0);
+  await page.locator('#image-create').click(); await page.locator('#image-download').waitFor();
+  assert.equal(posts.length, 1);
+  assert.deepEqual([posts[0].profile, posts[0].recipeId, posts[0].recipeVersion, posts[0].references], ['draw', 'drawing', '2', []]);
+  await page.goto(url + '?operation=' + parentId); await enabled(page, 'image-new');
+  assert.equal(await profile.inputValue(), 'quality');
+  await file.setInputFiles(reference); await file.setInputFiles([]);
+  assert.equal(await profile.inputValue(), 'quality');
+  await page.locator('#image-new').click();
+  assert.equal(await profile.inputValue(), 'draw');
+  await page.goto(url + '/guide?lang=fr'); await page.locator('#guide-recipes article').first().waitFor();
+  assert.match(await page.locator('#guide-recipes article').last().textContent(), /sans référence.*1024 × 1024.*caption-fixture.*retouche/);
+  let queued = { ...operation(parentId), profile: 'fast', state: 'queued', runtimeRestored: false, artifact: undefined };
+  await page.route('**/api/images/operations', route => route.fulfill({ json: { ok: true, operations: [queued] } }));
+  await page.route('**/api/images/operations/' + parentId, route => route.fulfill({ json: { ok: true, operation: queued } }));
+  await page.goto(url); await page.locator('#image-stages li.current').waitFor();
+  assert.equal(await profile.inputValue(), queued.profile);
+  assert.equal(await profile.isDisabled(), true);
+  assert.equal(await size.isDisabled(), true);
+  assert.equal(await file.isDisabled(), true);
+  queued = { ...operation(parentId), profile: queued.profile };
+  await enabled(page, 'image-profile');
+  assert.equal(await profile.inputValue(), 'draw');
+  assert.equal(await size.inputValue(), '1024,1024');
+  assert.equal(posts.length, 1);
+  await page.close();
+  checks.push(`${device}: creation defaults follow the format and reference slots. Pinned recipes and historical drafts survive changes. Only one explicit text-only request was simulated.`);
+}
 async function open(page, id) { const selector = ['seed-settings', 'brief-plan-instruction'].includes(id) ? '.' + id : '#' + id; if (!(await page.locator(selector).evaluate(el => el.open))) await page.locator(selector + ' > summary').click(); }
 (async () => {
   const app = express(); app.set('view engine', 'ejs'); app.set('views', path.join(core, 'views'));
@@ -100,11 +195,38 @@ async function open(page, id) { const selector = ['seed-settings', 'brief-plan-i
     await page.waitForFunction(() => document.getElementById('imagex-connection').textContent.includes('connected'));
     await page.waitForFunction(() => !document.getElementById('image-new').disabled);
     assert.equal(await page.locator('#image-profile option').count(), 3);
+    const placement = await page.evaluate(() => Object.fromEntries(['image-prompt', 'image-profile'].map(id => [id, Math.round(document.getElementById(id).getBoundingClientRect().top)])));
+    assert.ok(placement['image-profile'] < viewport.height, 'The recipe is visible without scrolling');
+    checks.push({ device, firstViewTopPx: placement });
     await page.locator('#image-profile').selectOption('turbo');
     assert.match(await page.locator('#image-recipe-summary').textContent(), /8 steps/);
     assert.equal(await page.locator('#image-size option[value="2400,1792"]').count(), 1);
     assert.equal(await page.locator('#image-size option').count(), 7);
+    assert.equal(await page.locator('#image-host').textContent(), 'Second PC');
+    assert.match(await page.locator('#image-recipe-meta').textContent(), /BF16.*Test licence/);
+    await page.locator('#image-size').selectOption('2752,1536');
+    await page.locator('#image-quick').click();
+    assert.equal(await page.locator('#image-profile').inputValue(), 'fast');
+    assert.equal(await page.locator('#image-size').inputValue(), '1024,576');
+    assert.equal(await page.locator('#image-size option[value="768,768"]').count(), 1);
+    assert.equal(await page.locator('#image-size option[value="2048,2048"]').count(), 0);
+    assert.equal(await page.locator('#image-format-change').isVisible(), true);
+    assert.equal(await page.locator('#image-host').textContent(), 'First PC → Second PC');
+    assert.match(await page.locator('#imagex-renderer').textContent(), /First PC → Second PC/);
+    await page.locator('#image-profile').selectOption('turbo');
+    assert.equal(await page.locator('#image-size').inputValue(), '2752,1536');
     await page.locator('#image-size').selectOption('2400,1792');
+    await page.locator('.image-journey a[href="#image-review"]').click();
+    await page.waitForFunction(() => document.querySelector('#image-review').getBoundingClientRect().top < innerHeight);
+    assert.match(await page.locator('#image-review-selection').textContent(), /Synthetic Turbo.*2400×1792/);
+    await page.waitForFunction(() => document.activeElement.id === 'image-review');
+    assert.equal(await page.evaluate(() => {
+      const review = document.querySelector('.image-journey a[href="#image-review"]');
+      const r = review.getBoundingClientRect();
+      return r.top >= 0 && review.contains(document.elementFromPoint(r.left + 4, r.top + 4));
+    }), true, 'Review stays reachable after keyboard focus moves to the check');
+    await page.locator('#image-default').click();
+    assert.equal(await page.locator('#image-profile').inputValue(), 'quality');
     assert.equal(generation.length, renderBefore, 'Selecting Turbo and its format starts no render');
     await page.locator('#image-profile').selectOption('quality');
     await page.locator('#image-size').selectOption('1024,1024');
@@ -117,6 +239,7 @@ async function open(page, id) { const selector = ['seed-settings', 'brief-plan-i
     assert.equal(await page.locator('#imagex-message').isVisible(), false);
     assert.equal(await page.locator('#image-prompt').evaluate(el => el.compareDocumentPosition(document.getElementById('imagex')) & Node.DOCUMENT_POSITION_FOLLOWING), 4);
     for (const id of ['image-prompt', 'imagex-message', 'imagex-plan-instruction', 'imagex-proposal-prompt']) assert.equal(await page.locator('#' + id).getAttribute('maxlength'), null);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await page.screenshot({ path: path.join(reportDir, `entry-${device}.png`), fullPage: true });
     await page.screenshot({ path: path.join(reportDir, `entry-viewport-${device}.png`) });
     // Import stays available before a result exists, without creating an image.
@@ -126,7 +249,12 @@ async function open(page, id) { const selector = ['seed-settings', 'brief-plan-i
     assert.equal(generation.length, renderBefore);
     checks.push(`${device}: brief leads the page; advice is collapsed; irrelevant result tools are hidden and JSON reopening stays accessible.`);
 
-    const gallery = page.locator('#image-gallery button').first(); await gallery.click(); await page.locator('#image-use-reference').click();
+    const gallery = page.locator('#image-gallery button').first(); await gallery.click();
+    await page.locator('#image-receipt > summary').click();
+    const receipt = await page.locator('#image-receipt-facts').textContent();
+    assert.match(receipt, /Before execution1.3 sExecution total1 min 29.5 s.*Restoration47.1 s/);
+    assert.match(receipt, /Shared across jobs.*lower bound≥ 7720 MiB/);
+    await page.locator('#image-use-reference').click();
     await open(page, 'seed-settings');
     await page.locator('#image-seed').fill('73');
     const paddedBrief = ' '.repeat(20) + 'x'.repeat(7990);
@@ -361,6 +489,69 @@ async function open(page, id) { const selector = ['seed-settings', 'brief-plan-i
       }
       assert.equal(await offline.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `No overflow at ${width}px`);
     }
+    const guide = await context.newPage();
+    guide.on('pageerror', error => errors.push(error.message));
+    const lang = device === 'mobile' ? 'fr' : 'en';
+    await guide.goto(url + '/guide?lang=' + lang);
+    await guide.locator('#guide-recipes article').first().waitFor();
+    assert.equal(await guide.locator('.image-guide').getAttribute('lang'), lang);
+    assert.equal(await guide.locator('.guide-steps li').count(), 5);
+    assert.doesNotMatch(await guide.locator('#guide-recipes article').last().textContent(), /First PC/);
+    assert.match(await guide.locator('#guide-recipes article').nth(1).textContent(), /First PC.*Second PC/);
+    await guide.screenshot({ path: path.join(reportDir, `guide-${lang}.png`), fullPage: true });
+    for (const width of [320, 390, 768, 1440]) {
+      await guide.setViewportSize({ width, height: viewport.height });
+      assert.equal(await guide.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Guide fits at ' + width);
+    }
+    checks.push(device + ' guide loads five stages and only eligible machines, with no horizontal scroll.');
+    if (device === 'mobile') {
+      const lost = await context.newPage();
+      const beforeLoss = generation.length;
+      await lost.goto(url);
+      await lost.locator('#image-prompt').fill('A blue teapot');
+      await lost.route('**/api/images/operations', async route => {
+        if (route.request().method() !== 'POST') return route.continue();
+        await route.fetch();
+        await route.abort('failed');
+      });
+      await lost.route('**/api/images/studio-action', route => route.fulfill({ status: 503, json: { ok: false } }));
+      await lost.locator('#image-create').click();
+      await lost.locator('#image-pending button').first().waitFor();
+      assert.equal(await lost.locator('#image-create').isDisabled(), true);
+      assert.equal(await lost.evaluate(() => sessionStorage.getItem('agentx.image-pending.v1').includes('teapot')), false);
+      await lost.unroute('**/api/images/studio-action');
+      await lost.reload();
+      await lost.locator('#image-download').waitFor();
+      assert.equal(await lost.locator('#image-pending').isVisible(), false);
+      assert.equal(generation.length, beforeLoss + 1, 'Recovery after a reload never reposts a lost submission');
+      checks.push('A lost POST response followed by a failed lookup recovers after reload with exactly one synthetic generation.');
+
+      const tracking = await context.newPage();
+      tracking.on('pageerror', error => errors.push(error.message));
+      const beforeTracking = requests.length;
+      let reads = 0;
+      await tracking.route('**/api/images/operations/' + parentId, async route => {
+        ++reads;
+        if (reads === 2) return route.fulfill({ status: 403, json: { ok: false, message: 'Access interrupted' } });
+        const state = reads === 1 ? 'queued' : reads === 3 ? 'restoring' : 'completed';
+        await route.fulfill({ json: { ok: true, operation: { ...operation(parentId), state, runtimeRestored: state === 'completed' } } });
+      });
+      await tracking.goto(url + '?operation=' + parentId);
+      await tracking.locator('#image-stages li.current').waitFor();
+      assert.equal(await tracking.locator('#image-stages li.current').textContent(), 'Queue');
+      assert.match(await tracking.locator('#image-operation-link').textContent(), new RegExp(parentId));
+      assert.equal(await tracking.locator('#image-result-link').getAttribute('href'), '#image-progress');
+      await tracking.locator('#image-recheck').waitFor();
+      assert.equal(await tracking.locator('#image-create').isDisabled(), true);
+      await tracking.locator('#image-recheck').click();
+      await tracking.waitForFunction(() => document.querySelector('#image-stages li.current')?.textContent === 'Restoration');
+      assert.equal(await tracking.locator('#image-output').isVisible(), false);
+      await tracking.locator('#image-output').waitFor();
+      assert.equal(await tracking.locator('#image-result-link').getAttribute('href'), '#image-result');
+      assert.equal(requests.length, beforeTracking);
+      checks.push('Queue, interrupted receipt read, restoration and verified completion use one operation and no writes.');
+    }
+    await creationDefaults(offlineContext, url, device);
     await offlineContext.close(); await context.close();
   }
   const after = sourcePaths.map(file => ({ file, sha256: hash(fs.readFileSync(path.join(tree, file))) }));

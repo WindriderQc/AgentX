@@ -360,9 +360,6 @@ details[open] .gen-explainer-caret { transform: rotate(180deg); }
     order: 3;
   }
 
-  .gen-table {
-    min-width: 880px;
-  }
 }
 
 @media (max-width: 700px) {
@@ -751,7 +748,6 @@ tr:hover .gen-courthouse-link { opacity: 0.7; }
   border: 1px solid var(--r-border, #30312b);
 }
 
-.r-filter-summary { display: none; }
 
 /* Plain-language summary of the active filter view */
 .r-view-summary {

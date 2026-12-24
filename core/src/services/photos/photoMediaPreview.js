@@ -4,13 +4,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { loadExcludedGalleryContent } = require('./photoLibrarySourceExclusions');
 const { groupPatterns } = require('./photoFolderVisibility');
-const { validRoot } = require('./photoMediaInventory');
+const { MAX_BYTES, MAX_PIXELS, jpegPreview, decodeHeic } = require('./photoHeicPreview');
+const { validRoot, spotify } = require('../../../../shared/photoMediaIndex');
 const pictureExt = /\.(?:jpe?g|png|webp|gif|avif|heic|heif|tiff?)$/i;
-const spotify = /(?:^|\/)(?:spotifycache|com\.spotify\.music)(?:\/|$)/i;
 const validRelative = value => typeof value === 'string' && value.length <= 2048 && !/[\x00-\x1f\\]/.test(value)
   && path.posix.normalize(value) === value && !value.startsWith('/') && !value.startsWith('../')
   && pictureExt.test(value) && !spotify.test(value);
-const MAX_BYTES = 24 * 1024 * 1024, LIFE = 30 * 60 * 1000;
+const LIFE = 30 * 60 * 1000;
 
 function createPhotoMediaPreview({ config, cards, folders, excluded = loadExcludedGalleryContent,
   settings = () => {
@@ -28,15 +28,22 @@ function createPhotoMediaPreview({ config, cards, folders, excluded = loadExclud
   }
   async function read(token) {
     if (active >= 2 || typeof token !== 'string' || !/^[\w-]{40,14000}$/.test(token)) return null;
-    let file;
-    active++;
     try {
       const tokenBytes = Buffer.from(token,'base64url');
       const decipher = createDecipheriv('aes-256-gcm',digestKey,tokenBytes.subarray(0,12));
       decipher.setAuthTag(tokenBytes.subarray(12,28));
       const [root,relative,expiration] = JSON.parse(Buffer.concat([decipher.update(tokenBytes.subarray(28)),decipher.final()]).toString('utf8'));
+      if (!Number.isSafeInteger(expiration) || expiration <= now()) return null;
+      return localPreview(root, relative);
+    } catch { return null; }
+  }
+  async function localPreview(root, relative, expected) {
+    if (active >= 2) return null;
+    let file;
+    active++;
+    try {
       const fixed = config(), options = settings();
-      if (!Number.isSafeInteger(expiration) || expiration <= now() || !validRoot(root) || !validRelative(relative) ||
+      if (!validRoot(root) || !validRelative(relative) ||
           !fixed?.libraryId || fixed.imageIndexRoot !== root || options.root !== root) return null;
       const mount = await fs.promises.realpath(path.join(options.mountBase,'photos'));
       const target = await fs.promises.realpath(path.join(mount,relative));
@@ -57,6 +64,7 @@ function createPhotoMediaPreview({ config, cards, folders, excluded = loadExclud
       const after = await file.stat();
       if (length !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) return null;
       const bytes = buffer.subarray(0,length), sha = createHash('sha256').update(bytes).digest('hex');
+      if (expected && (sha !== expected.sha256 || fixed.libraryId !== expected.libraryId)) return null;
       if (excluded().includes(sha)) return null;
       const groups = await folders.groups(fixed.libraryId);
       if (groups.length) {
@@ -67,10 +75,21 @@ function createPhotoMediaPreview({ config, cards, folders, excluded = loadExclud
     } catch { return null; }
     finally { try { await file?.close(); } catch {} active--; }
   }
-  return {link,read};
+  return { link, read,
+    verified:({ relative, root, sha256, libraryId }) => localPreview(root, relative, {sha256, libraryId}) };
 }
 
-const defaultResize = bytes => require('sharp')(bytes,{limitInputPixels:40000000})
-  .rotate().resize({width:1200,height:900,fit:'inside',withoutEnlargement:true}).jpeg({ quality:80 }).toBuffer();
+async function defaultResize(bytes) {
+  const sharp = require('sharp');
+  try {
+    return await jpegPreview(sharp(bytes, { limitInputPixels:MAX_PIXELS }).rotate());
+  } catch (error) {
+    // Some Sharp builds can inspect HEVC in a HEIF container but lack its
+    // pixel decoder. Never use another decoder to bypass a metadata limit.
+    if (bytes.toString('latin1',4,8) !== 'ftyp') throw error;
+    const metadata = await sharp(bytes, { limitInputPixels:MAX_PIXELS }).metadata();
+    return decodeHeic(bytes, metadata);
+  }
+}
 
-module.exports = { createPhotoMediaPreview, spotify };
+module.exports = { createPhotoMediaPreview, spotify, validRelative, MAX_BYTES };

@@ -2,12 +2,12 @@
   <header class="ax-head studio-header">
     <h1 class="ax-head__title"><i class="fas fa-image" aria-hidden="true"></i> From idea to image.</h1>
     <div class="ax-head__meta"><p class="ax-head__eyebrow">Image Workshop · AgentX</p>
-      <p class="ax-head__sub">Describe your image, check your brief, then create. You can review and improve the result. <a class="studio-guide-link" href="/images/guide">How it works, and a few tips →</a> <a class="studio-guide-link" href="/images/labo/">The lab: compare and understand →</a></p></div>
+      <p class="ax-head__sub"><a class="studio-guide-link" href="#image-visual-library">My visuals ↓</a> <a class="studio-guide-link" href="/images/guide">Guide ↗</a> <a class="studio-guide-link" href="/images/labo/">Comparison Lab ↗</a></p></div>
   </header>
   <nav class="image-journey" aria-label="Creation journey">
-    <a href="#image-prompt"><span>01</span> Describe and prepare</a>
-    <a href="#image-review"><span>02</span> Check and create</a>
-    <a href="#image-result"><span>03</span> Review and improve</a>
+    <a href="#image-prompt"><span>01</span> Brief</a>
+    <a href="#image-review"><span>02</span> Review <small id="image-journey-format"></small></a>
+    <a id="image-result-link" href="#image-result"><span>03</span> <b id="image-link-label">Result</b></a>
   </nav>
   <div class="image-layout">
     <section class="image-compose" aria-labelledby="image-compose-title">
@@ -15,19 +15,44 @@
       <p id="image-draft-source" class="draft-source" hidden></p>
       <form id="image-form">
         <label for="image-prompt">Describe the image to create <span>· your brief</span></label>
-        <textarea id="image-prompt" required rows="7" aria-describedby="image-brief-counter image-brief-help" placeholder="Describe the subject, the mood and the details that matter. For an edit, say what changes and what must stay."></textarea>
+        <textarea id="image-prompt" required rows="4" aria-describedby="image-brief-counter image-brief-help" placeholder="Describe the subject, the mood and the details that matter. For an edit, say what changes and what must stay."></textarea>
         <p id="image-brief-counter" class="image-help" role="status" aria-live="polite">Brief kept: 0 / 32,000 characters · final render: 0 / 8,000.</p>
-        <p id="image-brief-help" class="image-help">Paste your whole prompt or describe your idea here. The working brief accepts 32,000 characters. The final render’s 8,000 characters include the constraints and text instructions added by the Workshop; the counter shows the room left for your description.</p>
-        <label for="image-size">Requested format</label>
-        <select id="image-size">
-          <option value="1024,1024">Square · 1024 × 1024 · 1.05 MP</option>
-          <option value="1280,768">Landscape · 1280 × 768 · 0.98 MP</option>
-          <option value="768,1280">Portrait · 768 × 1280 · 0.98 MP</option>
-          <option value="512,512">Small square · 512 × 512 · 0.26 MP</option>
-          <option value="2048,2048">Square · 2048 × 2048 · 4.19 MP</option>
-          <option value="2048,1152">Landscape · 2048 × 1152 · 2.36 MP</option>
-        </select>
+        <p id="image-brief-help" class="image-help">Constraints and lettering count toward the final limit.</p>
+        <div class="image-settings">
+          <div><label for="image-size">Requested format</label>
+            <select id="image-size" required aria-describedby="image-format-help image-format-change">
+              <option value="1024,1024">1024 × 1024</option>
+              <option value="1024,576">1024 × 576</option>
+              <option value="576,1024">576 × 1024</option>
+              <option value="768,768">768 × 768</option>
+              <option value="1280,768">1280 × 768</option>
+              <option value="768,1280">768 × 1280</option>
+              <option value="512,512">512 × 512</option>
+              <option value="2048,2048">2048 × 2048</option>
+              <option value="2048,1152">2048 × 1152</option>
+            </select>
+          </div>
+          <div><label for="image-profile">Render recipe</label>
+            <select id="image-profile" required aria-describedby="image-recipe-meta image-host"></select>
+          </div>
+        </div>
+        <div class="image-intents" aria-label="Brief shortcuts" role="group">
+          <button id="image-quick" type="button" hidden>Quick sketch</button>
+          <button id="image-default" type="button" hidden>Default recipe</button>
+          <a href="#image-text-enabled">Lettering ↓</a>
+          <a href="#image-references">Edit ↓</a>
+        </div>
+        <p id="image-format-change" class="image-help" role="status" hidden></p>
         <p id="image-format-help" class="image-help"></p>
+        <div class="recipe-overview">
+          <p id="image-recipe-meta"></p>
+          <p>Eligible workers · <strong id="image-host">Reading configuration…</strong></p>
+          <details class="recipe-description"><summary>Hardware and recipe details</summary>
+            <p id="image-gpu"></p>
+            <div id="image-recipe-summary" class="recipe-summary"></div>
+            <dl id="image-components"></dl>
+          </details>
+        </div>
         <div id="image-advice" class="brief-assistance">
           <button id="imagex-plan" type="button" class="quiet-button" aria-describedby="imagex-planning-help">Refine my brief</button>
           <a href="#imagex" class="studio-guide-link" data-imagex-open>Advice and questions with imageX</a>
@@ -38,7 +63,7 @@
             <p id="imagex-instruction-counter" class="image-help" role="status">Instruction: 0 / 32,000 characters.</p>
           </details>
           <p id="imagex-planning-help" class="image-help" role="status"></p>
-          <a href="#image-review" class="studio-guide-link">Check or change the recipe ↓</a>
+          <a href="#image-review" class="studio-guide-link">Review and create ↓</a>
           <p id="imagex-notice" class="image-help" role="status"></p>
           <div id="imagex-recovery" class="imagex-recovery" hidden>
             <p id="imagex-recovery-help" class="image-help"></p>
@@ -65,22 +90,17 @@
         </details>
         <%- include('image-brief-constraints') %>
         <%- include('image-text-policy') %>
-        <section id="image-review" class="image-review" aria-labelledby="image-review-title">
+        <section id="image-review" tabindex="-1" class="image-review" aria-labelledby="image-review-title">
           <div class="ax-head ax-head--section"><h3 class="ax-head__title" id="image-review-title">Check what will be sent</h3><div class="ax-head__meta"><p class="ax-head__eyebrow">02 · Check and create</p></div></div>
           <p class="image-help">The brief above, its constraints and the references below are used for the render. If everything is ready, create directly.</p>
-          <div class="field-heading"><label for="image-profile">Render recipe</label><span>Current configuration</span></div>
-          <select id="image-profile" aria-describedby="image-recipe-summary"></select>
-          <details class="recipe-description"><summary>Understand the selected recipe</summary>
-            <div id="image-recipe-summary" class="recipe-summary" aria-live="polite"><p>Reading the available recipes…</p></div>
-            <details class="recipe-components"><summary>See the model components</summary><dl id="image-components"></dl></details>
-            <div class="studio-host"><span class="studio-dot" aria-hidden="true"></span><div><span class="studio-host-label">Local compute</span><strong id="image-host">Reading the configuration…</strong><span id="image-gpu"></span></div></div>
-          </details>
+          <p id="image-review-selection" class="review-selection"></p>
+          <a href="#image-profile" class="studio-guide-link">Change the recipe or format ↑</a>
           <details class="seed-settings"><summary>Seed and reproducibility</summary>
             <label for="image-seed">Seed <span>optional</span></label><input id="image-seed" type="number" min="0" max="9007199254740991" step="1" placeholder="Random if empty">
             <p class="image-help">A seed lets you find the settings again. To preserve a chosen composition, attach its image as a reference.</p>
           </details>
           <div class="references-section"><div class="field-heading"><label for="image-references">References for this request</label><span>2 maximum</span></div>
-            <p class="image-help">Add a photo to transform or use a creation from the library.</p>
+            <p class="image-help">The parent comes first, then files, then the sketch. Describe each role in the brief. Files use a JPEG copy up to 1,536 px on the long edge. Transparency is lost. Inspection allows 2 MiB per uploaded copy and 3 MiB in total.</p>
             <div id="image-selected-reference" class="selected-reference" hidden></div>
             <input id="image-references" type="file" accept="image/png,image/jpeg" multiple>
             <div id="image-reference-previews"></div>
@@ -94,19 +114,26 @@
           <button type="submit" id="image-create" aria-describedby="image-create-help" disabled><span id="image-create-label">Create a new image</span><span aria-hidden="true">↗</span></button>
         </section>
       </form>
-      <div class="image-progress"><p id="image-status" role="status" aria-live="polite">Connecting to the service…</p>
-        <ol id="image-stages" aria-label="Generation stages" hidden><li>Preparation</li><li>Computation</li><li>Archiving</li><li>Restoration</li></ol>
-        <div class="operation-actions"><button id="image-cancel" type="button" hidden>Cancel this generation</button><button id="image-recover" type="button" hidden>Check and recover</button></div>
+      <div id="image-progress" tabindex="-1" class="image-progress">
+        <div id="image-pending" aria-live="polite" hidden></div>
+        <p id="image-status" role="status" aria-live="polite">Connecting to the service…</p>
+        <a id="image-operation-link" class="studio-guide-link" hidden></a>
+        <ol id="image-stages" aria-label="Generation stages" hidden><li>Queue</li><li>Preparation</li><li>Computation</li><li>Archiving</li><li>Restoration</li></ol>
+        <div class="operation-actions"><button id="image-recheck" type="button" hidden>Check progress</button><button id="image-cancel" type="button" hidden>Cancel this generation</button><button id="image-recover" type="button" hidden>Check and recover</button></div>
       </div>
     </section>
-    <section id="image-result" class="image-result" aria-labelledby="image-result-title">
+    <section id="image-result" tabindex="-1" class="image-result" aria-labelledby="image-result-title">
       <div class="panel-heading"><div class="ax-head ax-head--section"><h2 class="ax-head__title" id="image-result-title">Your next result</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">03 · Review and improve</p></div></div><span id="image-result-origin" class="origin-badge" hidden></span></div>
       <p id="image-preview-help" class="image-help">Create from your brief or select an image from the library to review it.</p>
       <div class="image-canvas"><div id="image-placeholder"><span aria-hidden="true">✦</span><p>Your next result appears here.<br>You can also view a kept creation.</p></div><img id="image-output" alt="Locally generated image" hidden></div>
       <dl id="image-result-facts" class="result-facts" hidden></dl>
+      <details id="image-receipt" class="result-details" hidden><summary>Timing and memory</summary>
+        <dl id="image-receipt-facts"></dl>
+        <p class="image-help" id="image-receipt-note"></p>
+      </details>
       <div class="result-actions"><a id="image-download" class="quiet-button" hidden download>Download the original</a><button id="image-reuse-brief" type="button" class="quiet-button" hidden>Reuse the brief and settings</button><button id="image-use-reference" type="button" class="reference-button" hidden>Attach this image to edit it</button></div>
-      <p id="image-improve-help" class="image-help" hidden>Review the details and your constraints. Attach this image to prepare an edit, or add exact text with the editor.</p>
-      <button id="image-text-open" type="button" class="quiet-button">Reopen a JSON text project</button>
+      <p id="image-improve-help" class="image-help" hidden>Attach the image to redraw it, or place logos and text on the original below.</p>
+      <button id="image-text-open" type="button" class="quiet-button">Use a photo or reopen a project</button>
       <%- include('image-text-editor') %>
       <%- include('image-compare') %>
       <%- include('image-protected-composition') %>
@@ -120,6 +147,7 @@
       </details>
     </section>
   </div>
+  <%- include('image-visual-library') %>
   <%- include('image-expert') %>
   <section class="image-history" aria-labelledby="image-library-title">
     <div class="library-heading"><div class="ax-head ax-head--section"><h2 class="ax-head__title" id="image-library-title">Kept creations</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">Library</p><p class="ax-head__sub">Clicking opens a preview. To prepare another request, then choose “Reuse the brief” or “Attach this image”.</p></div></div><label class="library-search" for="image-search">Filter creations<input id="image-search" type="search" placeholder="Model, date, dimensions…"></label></div>

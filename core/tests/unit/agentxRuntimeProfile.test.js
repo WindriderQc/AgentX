@@ -71,6 +71,8 @@ describe('Agent X runtime profile', () => {
     '/api/printer-vision/status/example',
     '/api/data-toolbox/status',
     '/data-toolbox',
+    '/network-genius',
+    '/api/network-genius/chat',
     '/diskx',
     '/api/diskx/diskx.js',
     '/graphysx',

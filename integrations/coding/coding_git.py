@@ -76,22 +76,45 @@ def checkpoint(git, workspace, author, artifact):
         git(workspace, *author, 'commit', '--quiet', '-m', 'Preserve coding source checkpoint')
     return git(workspace, 'rev-parse', 'HEAD')
 
-def reconcile(git, workspace, branch, base, author, artifact):
+def review_head(manifest, repository, branch, base):
+    correction = manifest.get('correction') or {}
+    if correction.get('kind') != 'codex_review':
+        return None
+    pr = manifest.get('pr') or {}
+    head, text = correction.get('head'), correction.get('text')
+    if (not isinstance(head, str) or not re.fullmatch(r'[0-9a-f]{40}', head)
+            or correction.get('by') != 'codex' or not isinstance(text, str) or not text.strip() or len(text) > 4000
+            or manifest.get('continuationCheckpoint') or pr.get('head') != head
+            or pr.get('repository') != repository or pr.get('branch') != branch or pr.get('base') != base
+            or type(pr.get('number')) is not int or pr['number'] <= 0):
+        raise GitRefusal('Codex correction requires the original reviewed pull request and findings')
+    return head
+
+
+def reconcile(git, workspace, branch, base, author, artifact, *, reviewed=None):
     if not re.fullmatch(r'agentx/coding-task-\d{4}', branch) or branch.endswith('-0909') or base != 'main':
         raise GitRefusal('Unapproved task branch or base')
     if git(workspace, 'branch', '--show-current') != branch:
         raise GitRefusal('The task workspace is on another branch')
+    if reviewed and (git(workspace, 'rev-parse', 'HEAD') != reviewed
+                     or git(workspace, 'status', '--porcelain', '--untracked-files=normal')):
+        raise GitRefusal('The original reviewed checkout changed')
     # An interrupted merge retains all three versions and local resolution.
     unmerged = git(workspace, 'diff', '--name-only', '--diff-filter=U').splitlines()
     if unmerged:
         return {'conflicts': unmerged, 'base': git(workspace, 'rev-parse', f'origin/{base}'), 'interruptedMerge': True}
-    checkpoint(git, workspace, author, artifact)
+    if not reviewed:
+        checkpoint(git, workspace, author, artifact)
     git(workspace, 'fetch', '--no-tags', 'origin', f'+refs/heads/{base}:refs/remotes/origin/{base}')
     remote = git(workspace, 'ls-remote', '--heads', 'origin', f'refs/heads/{branch}').split()
+    if reviewed and (not remote or remote[0] != reviewed):
+        raise GitRefusal('The reviewed task branch changed or disappeared')
     manual_head = None
     targets = []
     if remote:
         git(workspace, 'fetch', '--no-tags', 'origin', f'+refs/heads/{branch}:refs/remotes/origin/{branch}')
+        if reviewed and git(workspace, 'rev-parse', f'origin/{branch}') != reviewed:
+            raise GitRefusal('The reviewed task branch changed during preparation')
         head = git(workspace, 'rev-parse', 'HEAD')
         try:
             git(workspace, 'merge-base', '--is-ancestor', remote[0], head)

@@ -460,6 +460,28 @@ describe('POST /api/inference/generate — behaviour contract', () => {
       expect(recordInference.mock.calls[0][0].routeDecision.attribution.consumerContract).toBeNull();
     });
 
+    test.each([
+      [true, 'benchmark-warmup', false, 1, 1],
+      [false, 'benchmark-warmup', false, 1, undefined],
+      [true, 'benchmark-batch-example', false, 1, undefined],
+      [true, 'benchmark-warmup', true, 1, undefined],
+      [true, 'benchmark-warmup', false, 64, 64],
+    ])('only eligible Benchmark requests mark a warm-up (%s %s %s %s)', async (trusted, callerDetail, think, limit, expected) => {
+      mockOllamaOk();
+      let req = request(app).post('/api/inference/generate');
+      if (trusted) req = req.set('X-AgentX-Caller', 'benchmark-service');
+      await req.send({
+        model: 'test-model', prompt: 'hello', callerDetail, think,
+        options: { num_predict: limit }, consumerContract: 'benchmark-service-v1',
+        ...(trusted ? {
+          workItemId: 'benchmark-workload/abc123',
+          workloadAdmissionId: 'workload-admission-abc123',
+          workloadGeneration: 'workload-generation-abc123'
+        } : {})
+      }).expect(200);
+      expect(recordInference.mock.calls[0][0].observability.warmupOutputTokens).toBe(expected);
+    });
+
     test('preserves an internal Nestor consumer contract', async () => {
       mockOllamaOk();
       await request(app).post('/api/inference/generate')
@@ -874,7 +896,7 @@ describe('RouteDecision attribution is populated', () => {
   });
 });
 
-describe('a Benchmark workload on a pinned host it only shares (#901)', () => {
+describe('a Benchmark workload on a shared or reserved pinned host (#901)', () => {
   const app = express();
   app.use(express.json());
   app.use('/api', apiRoutes);
@@ -918,6 +940,30 @@ describe('a Benchmark workload on a pinned host it only shares (#901)', () => {
     await judge('pinned-model').expect(200);
     expect(JSON.parse(capture.opts.body).options).toMatchObject({ num_ctx: 196608 });
   });
+
+  test.each(['benchmark-judge', 'benchmark-decomposed-judge',
+    'benchmark-ref-keypoint', 'benchmark-ref-contradictions', 'benchmark-ref-overall'])(
+    'a reserved %s keeps the exact pinned runner without changing its scoring controls', async callerDetail => {
+      const capture = {};
+      mockOllamaOk(capture);
+      workloadSharesHost.mockResolvedValueOnce(false);
+      const lookup = jest.spyOn(require('../../src/services/pinThreadLookup'), 'pinRunnerOptions')
+        .mockResolvedValueOnce({ draftNumPredict: 3, keepAlive: -1 });
+      const options = { num_ctx: 196608, num_predict: 800, seed: 7, temperature: 0.1 };
+      try {
+        await request(app).post('/api/inference/generate').set('X-AgentX-Caller', 'benchmark-service')
+          .send({ model: 'pinned-model', prompt: 'score this', callerDetail, options, think: true,
+            workloadAdmissionId: 'workload-admission-judge', workloadGeneration: 'workload-generation-judge' })
+          .expect(200);
+        expect(lookup).toHaveBeenCalledWith(pin.hostUrl, 'pinned-model', { judgeContext: options.num_ctx });
+        expect(JSON.parse(capture.opts.body)).toMatchObject({
+          model: 'pinned-model', keep_alive: -1, options: { ...options, draft_num_predict: 3 }
+        });
+      } finally {
+        lookup.mockRestore();
+      }
+    }
+  );
 
   test('a host the workload reserves remains owned by the workload', async () => {
     mockOllamaOk();

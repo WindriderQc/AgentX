@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 
 from . import handlers
-from .store import JobError, Store, TERMINAL, exact_request, lock, load, now, save
+from .store import JobError, LOCAL_JOBS, Store, TERMINAL, exact_request, lock, load, now, save
 
 
 def public_record(record):
@@ -44,6 +44,13 @@ class Worker:
                 prior = self.store.record(active["requestId"])
                 if not prior or prior["state"] not in TERMINAL:
                     raise JobError("NATIVE_OUTCOME_UNKNOWN", "A prior native execution is unresolved.")
+            if job["kind"] == "scheduled-report":
+                from .reports import run_report
+                return public_record(run_report(self.store, job, request_id, active_path))
+            local_job = job["kind"] in LOCAL_JOBS
+            if local_job:
+                from .local_jobs import authorize, confirmed_triage_failure, confirmed_deferral
+                authorize(self.store, job, request_id, source_at)
             command, cwd, environment, receipt = handlers.prepare(job, request_id, source_at)
             # No action has started before configuration is validated.
             record = {"requestId": request_id, "jobId": identifier, "state": "running", "phase": "dispatching",
@@ -70,17 +77,33 @@ class Worker:
                         self.store.write_record(record)
                         return public_record(record)
                 record.update(state="completed" if exit_code == 0 else "failed", exitCode=exit_code, finishedAt=now(), phase="terminal")
-                if exit_code == 3 and job["kind"] in {"recovery-capture", "recovery-replica"}:
+                # A local wrapper may use exit 2 only for a proven refusal
+                # before any effect. Signals, ambiguous errors and timeouts
+                # leave the worker fence in place until reconciliation.
+                if (local_job and job["kind"] == "gmail-triage" and exit_code == 3
+                        and confirmed_triage_failure(output, request_id)):
+                    record["code"] = "TRIAGE_CONFIRMED_FAILURE"
+                elif job["kind"] == "local-wrapper" and exit_code == 3 and confirmed_deferral(output, request_id):
+                    record["code"] = "LOCAL_DEFERRED"
+                elif (local_job and exit_code not in {0, 2}) or (
+                        exit_code == 3 and job["kind"] in {"recovery-capture", "recovery-replica"}):
                     record.update(state="unknown", code="NATIVE_OUTCOME_UNKNOWN", phase="executing")
-                record["metrics"] = handlers.metrics(job, receipt, output.read_text(encoding="utf-8-sig", errors="replace")) if exit_code == 0 else {}
-                if exit_code and record["state"] != "unknown":
+                elif exit_code:
                     record["code"] = "HANDLER_FAILED"
+                if local_job and exit_code == 0 and output.stat().st_size > 1024:
+                    raise JobError("INVALID_LOCAL_RECEIPT", "Oversized completion receipt.")
+                record["metrics"] = handlers.metrics(job, receipt, output.read_text(encoding="utf-8-sig", errors="replace"), request_id) if exit_code == 0 else {}
             except OSError:
-                record.update(state="failed", code="EXECUTABLE_UNAVAILABLE", finishedAt=now(), phase="terminal", exitCode=127)
+                if local_job and "childPid" in record:
+                    record.update(state="unknown", code="RESULT_UNRESOLVED", phase="executing")
+                else:
+                    record.update(state="failed", code="EXECUTABLE_UNAVAILABLE", finishedAt=now(), phase="terminal", exitCode=127)
             except Exception:
                 # The child may have completed; if its result cannot be captured,
                 # the outcome remains unknown rather than becoming a retry.
                 record.update(state="unknown", code="RESULT_UNRESOLVED")
+                if local_job:
+                    record["phase"] = "executing"
             self.store.write_record(record)
             return public_record(record)
 

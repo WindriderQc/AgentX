@@ -36,8 +36,15 @@ function counts(map, { prefix = '', joiner = ' · ' } = {}) {
     return entries.map(([value, count]) => `${prefix}${value} ×${count}`).join(joiner);
 }
 
-export function formatScorerVersions(scorerVersions) {
-    return counts(scorerVersions);
+export function numericRevisionText(revisions) {
+    return Object.entries(revisions || {})
+        .filter(([, n]) => Number.isSafeInteger(n) && n > 0)
+        .map(([version, n]) => `${n} numeric grade${n === 1 ? '' : 's'} revised with v${version}`)
+        .join(' · ');
+}
+
+export function formatScorerVersions(scorerVersions, revisions) {
+    return [counts(scorerVersions), numericRevisionText(revisions)].filter(Boolean).join(' · ');
 }
 
 export function formatContexts(contextCounts) {
@@ -62,7 +69,7 @@ export function provenanceHtml(entry) {
     const judge = entry.judgeModel || (entry.judgeModels || [])[0] || null;
     const items = [
         ['Judge', judge ? esc(judge) : 'unknown', 'Judge model that scored these rows'],
-        ['Scorer', esc(formatScorerVersions(entry.scorerVersions)), 'Scorer version behind the score, with row counts'],
+        ['Scorer', esc(formatScorerVersions(entry.scorerVersions, entry.numericScoreRevisions)), 'Scorer versions and any numeric revisions within these rows'],
         ['Contexts', esc(formatContexts(entry.contextCounts)), 'num_ctx of the rows, with row counts'],
         ['Results', esc(String(entry.resultCount ?? entry.testCount ?? 0)), 'Rows behind this score'],
         ['Dates', esc(formatDateRange(entry.earliestTimestamp, entry.latestTimestamp)), 'First and last result behind this score'],
@@ -155,7 +162,7 @@ function historyRowHtml(row) {
     return `<tr data-cohort="${esc(row.qualityCohortFingerprint || '')}">
       ${cell('Dates', esc(formatDateRange(row.earliestTimestamp, row.latestTimestamp)))}
       ${cell('Judge', esc(row.judgeModel || 'unknown'))}
-      ${cell('Scorer', esc(formatScorerVersions(row.scorerVersions)))}
+      ${cell('Scorer', esc(formatScorerVersions(row.scorerVersions, row.numericScoreRevisions)))}
       ${cell('Contexts', esc(formatContexts(row.contextCounts)))}
       ${cell('Score', esc(historyScore(row)))}
       ${cell('Coverage', esc(historyCoverage(row)))}

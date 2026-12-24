@@ -180,6 +180,17 @@ leaderboard shows it as the voice badge with the per-size cold and warm times.
 The cold time is the first turn after the standing prompt changes. Skip the
 probe with `PROFILER_VOICE_PROBE_ENABLED=false`.
 
+The probe excludes the live checks that precede generation in Core. On a
+turn that needs exact tool evidence, Core reads the host and model profiles
+from Benchmark, then verifies the installed artifact. Its second request to
+`GET /api/profiler/evidence/inference/:modelName` passes `toolOnly=1` with
+the host URL, host ID, digest and runtime fingerprint. Benchmark resolves
+the same tool qualification without rebuilding the readiness projection.
+An incomplete identity yields an unknown qualification. Older clients still
+receive the full response and Core accepts either response for this second
+read. Measure the time to first reply text separately from model latency
+and the time to speaker output.
+
 ## Prompt cache
 
 Ollama serves a repeated identical prompt from its prompt cache: it still

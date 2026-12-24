@@ -11,6 +11,7 @@ import uuid
 
 from ..common import digest, now, save, verify
 from ..drill import restore_baselines
+from ..hermes_profiles import scope
 from .settings import DB_NAME, PORTS
 
 HERE = Path(__file__).resolve().parent
@@ -156,7 +157,6 @@ def prepare(config, g, info, work):
     repos = ('agentx', 'agentx-home', 'hermes-source')
     required = {'recovery-config.private.json', 'restore-validation.private.json',
                 'native-receipts.private.tar.gz', 'instance-private.tar.gz',
-                'openclaw-portable.tar.gz', 'openclaw-runtime.tar.gz', 'openclaw-version.txt',
                 'hermes-nestor.zip', 'hermes-default.zip', 'mongo.archive.gz',
                 'qdrant-full-storage.snapshot'}
     require((required | {k + suffix for k in repos for suffix in
@@ -165,6 +165,11 @@ def prepare(config, g, info, work):
     validation = read(g / 'restore-validation.private.json')
     require(validation['state'] == 'passed' and validation['nativeStoresRestored'] is True
             and saved['mongo']['database'] == DB_NAME, 'Incompatible source')
+    if saved.get('openclaw'):
+        require({'openclaw-portable.tar.gz', 'openclaw-runtime.tar.gz', 'openclaw-version.txt'} <= files,
+                'Missing sealed legacy input')
+    else:
+        require_independent(saved, files, validation['counts'])
     restore_baselines(g / 'native-receipts.private.tar.gz', work)
     for key in repos:
         dest = work / key
@@ -176,6 +181,25 @@ def prepare(config, g, info, work):
         if patch.stat().st_size:
             run(['git', '-C', dest, 'apply', patch], work)
     kit_files(g / 'instance-private.tar.gz', config['hermesKit'], work / 'kit')
+    extra = legacy_adapter(g, saved, work) if saved.get('openclaw') else []
+    run(['python3', '-IB', HERE / 'adapters.py', 'prepare', '--work', work / 'homes',
+         '--source', work / 'hermes-source', '--generation', g,
+         '--profile', work / 'kit/profile.json', '--install', work / 'deps', *extra], work, timeout=530)
+    return validation['counts']
+
+
+def require_independent(saved, files, counts):
+    profiles = scope(saved)
+    require(profiles and {'hermes-nestor', 'hermes-default'} <= set(profiles)
+            and {'hermes-coverage.private.json', 'hermes-links.private.json'} <= files
+            and all(name + '.zip' in files for name in profiles)
+            and counts['hermesHomes'] == len(profiles)
+            and counts['hermesProfiles'] == sum(1 + len(nested) for _, nested in profiles.values())
+            and not counts['openclawDurableFiles'] and not any(n.startswith('openclaw-') for n in files),
+            'Incomplete independent recovery coverage')
+
+
+def legacy_adapter(g, saved, work):
     extract(g / 'openclaw-runtime.tar.gz', work / 'runtime', work)
     claw = work / 'runtime' / saved['openclaw']['packageRoot'].lstrip('/')
     target = work / 'oc' / INDEX
@@ -187,8 +211,4 @@ def prepare(config, g, info, work):
                     shutil.copyfileobj(ar.extractfile(member), out)
                 break
     require(target.is_file(), 'OpenClaw session index absent')
-    run(['python3', '-IB', HERE / 'adapters.py', 'prepare', '--work', work / 'homes',
-         '--source', work / 'hermes-source', '--generation', g, '--claw', claw,
-         '--profile', work / 'kit/profile.json', '--install', work / 'deps',
-         '--openclaw-home', work / 'oc'], work, timeout=530)
-    return validation['counts']
+    return ['--claw', claw, '--openclaw-home', work / 'oc']

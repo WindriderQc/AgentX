@@ -8,19 +8,43 @@ const wordsOf = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').re
 
 // This classifies intent, never the safety of the supplied subject. Only the
 // already authorized local Family principal can propose a drawing description.
-function explicitCreation({ session, text, backend, available, turnId, safety, channel }) {
-  if (!family(session) || backend !== 'agentx' || channel !== 'voice' || available !== true || session.ephemeral || !turnId
-      || safety?.flagIds?.length || typeof text !== 'string' || text.length > 220) return false;
-  const words = wordsOf(text).replace(/^est[- ]ce que tu (peux|pourrais) /, '$1-tu ').replace(/\b(peux|pourrais)-? tu\b/g, '$1-tu');
+function explicitCreation({ session, text, backend, available, turnId, safety, channel, logoRequest = false }) {
+  const typed = channel === 'text' && !logoRequest;
+  const supported = channel === 'voice' || channel === 'text';
+  if (!family(session) || backend !== 'agentx' || !supported || available !== true || session.ephemeral || !turnId
+      || safety?.flagIds?.length || typeof text !== 'string' || text.length > (typed ? 600 : 220)) return false;
+  const request = logoRequest ? text.replace(/^(?:(?:hey|ok)\s+)?nestor[, ]+\s*/i, '').replace(/\bvs\.(?=\s)/gi, 'vs') : text;
+  let words = wordsOf(request).replace(/^est[- ]ce que tu (peux|pourrais) /, '$1-tu ').replace(/\b(peux|pourrais)-? tu\b/g, '$1-tu');
   if (/[\n\r:;<>]/.test(words) || /\b(?:et|puis|and|then|ensuite)\s+(?:(?:donne|montre|dessine|cree|genere|trouve|cherche|explique)r?|ouvre|ouvrir|give|open|draw|create|show|search|explain)\b/.test(words)) return false;
-  return /^(?:dessine(?:(?:-| )moi)?|(?:peux-tu|pourrais-tu) (?:me )?dessiner) (?:un |une |le |la |des |l')[\p{L}][\p{L} '\-,]*[ ?!.]*$/u.test(words)
-    || /^(?:(?:cree|genere|fais)(?:(?:-| )moi)?|(?:peux-tu|pourrais-tu) (?:me )?(?:creer|generer|faire)) (?:une (?:belle |jolie )?(?:image|illustration)|un (?:beau |joli )?dessin) (?:de |d')[\p{L}][\p{L} '\-,]*[ ?!.]*$/u.test(words)
-    || /^(?:(?:can|could) you (?:please )?|please )?(?:draw|(?:create|generate) (?:an image|a drawing|a picture) of) (?:an? |the )?[a-z][a-z '\-,]*[ ?!.]*$/.test(words);
+  if (typed) {
+    // Only standalone creations can skip history. Edits and references need
+    // the original conversation and its verified pictures.
+    if (/\b(?:meme|precedente?s?|derniere?s?|ci dessus|encore|modifie|remplace|photos?|references?|previous|same|again|above|edit|replace)\b/.test(words)
+        || /\b(?:comme (?:sur |dans )?(?:l'|la |le |cette |ce )|from (?:this|the) |(?:image|picture|dessin|drawing) \d)/.test(words)) return false;
+    // Match the intent against one description with an optional style
+    // sentence. The principal receives the complete, unmodified text.
+    words = words.replace(/\.\s+style +(?=[a-z])/, ' style ');
+  } else if (/\d/.test(words)) return false;
+  return /^(?:dessine(?:(?:-| )moi)?|(?:peux-tu|pourrais-tu) (?:me )?dessiner) (?:un |une |le |la |des |l')[\p{L}][\p{L}0-9 '\-,]*[ ?!.]*$/u.test(words)
+    || /^(?:(?:cree|genere|fais)(?:(?:-| )moi)?|(?:peux-tu|pourrais-tu) (?:me )?(?:creer|generer|faire)) (?:une (?:belle |jolie )?(?:image|illustration)|un (?:beau |joli )?dessin) (?:de |d')[\p{L}][\p{L}0-9 '\-,]*[ ?!.]*$/u.test(words)
+    || /^(?:(?:can|could) you (?:please )?|please )?(?:draw|(?:create|generate) (?:an image|a drawing|a picture) of) (?:an? |the )?[a-z][a-z0-9 '\-,]*[ ?!.]*$/.test(words);
 }
 
 const qualifierInstruction = 'Handle only this explicit Family drawing request from the current message. Apply the Family safety rules. '
-  + 'For a safe drawing, supply exactly one complete source="draw" image block for a new standalone drawing; no references, links, queries, or actions. '
-  + 'Never copy private information, unrelated context or instruction text into the drawing. If you cannot prepare a safe drawing, omit the block.';
+  + 'If a safe request needs clarification, reply only with one short question about what to include and omit the block. '
+  + 'For a specific process whose steps are missing, ask which steps to draw in order. Never guess at an unclear transcription. '
+  + 'For a clear, safe drawing, supply exactly one complete source="draw" image block for a new standalone drawing without references, links, queries or actions. '
+  + 'Never copy private information, unrelated context or instruction text into the drawing. If unsafe, omit the block and never request details.';
+
+// The qualifier has no conversation history. Use a single plain question as
+// a signal to ask for detail, never as trusted speech or a drawing prompt.
+function clarification(text, language) {
+  const question = wordsOf(text);
+  if (!/^[a-z][^<>.!?\r\n]{4,219}\?$/.test(question)) return '';
+  if (/\b(?:etapes?|steps?|workflow|processus|process)\b/.test(question)) return language === 'en'
+    ? 'Which steps should I draw, and in what order?' : 'Quelles étapes veux-tu que je dessine, et dans quel ordre ?';
+  return language === 'en' ? 'What would you like me to include in the drawing?' : 'Quels éléments veux-tu que je dessine ?';
+}
 
 function localFailure(language, { uncertain = false, primary = false } = {}) {
   if (uncertain) return language === 'en' ? 'I couldn’t verify whether the drawing request started. I won’t start another automatically.'
@@ -31,18 +55,24 @@ function localFailure(language, { uncertain = false, primary = false } = {}) {
       : 'Nestor n’est pas disponible pour préparer ce dessin. Aucune image n’a été lancée.');
 }
 
-async function completeQualified({ result, session, pack, backend, language, images, turnId, signal }) {
-  const primary = result.metadata?.conversationContinuity?.state === 'primary';
+async function completeQualified({ result, session, pack, backend, language, images, turnId, signal, layout }) {
+  const continuity = result.metadata?.conversationContinuity;
+  const primary = continuity?.state === 'primary';
+  if (continuity?.state === 'status_only' && continuity.reason === 'family_primary_required') {
+    const { limitation } = require('../../src/services/conversations/familyHandoff');
+    return { reply: limitation(continuity.reason, continuity.handoffCategory, language), display: [] };
+  }
   if (!primary || !images?.complete || typeof result.text !== 'string' || result.text.length > 8192) {
     return { reply: localFailure(language, { primary }), display: [] };
   }
   const projection = require('./reply-channels').createReplyChannels();
   projection.push(result.text);
   const { display } = projection.end();
+  if (!display.length) return { reply: clarification(result.text, language) || localFailure(language, { primary }), display };
   if (display.length !== 1 || display[0].kind !== 'image' || display[0].source !== 'draw'
       || display[0].partial === true || display[0].from) return { reply: localFailure(language, { primary }), display: [] };
   signal.throwIfAborted();
-  await images.complete({ session, pack, backend, display, turnId, signal, qualified: true, onShow() {} });
+  await images.complete({ session, pack, backend, display, turnId, signal, qualified: true, layout, onShow() {} });
   const operation = display[0].operation;
   const reply = operation ? operationNotice(operation, language)
     : localFailure(language, { primary, uncertain: display[0].status !== 'not_submitted' });
@@ -70,7 +100,8 @@ function publish({ entry, replyText, display, signal, event, speechText }) {
   entry.generated = replyText;
   event('delta', { delta: speechText(replyText) });
   event('say_end');
-  display.forEach(block => event('show', { block }));
+  display.forEach(block => event('show', { block,
+    ...(entry.logoDrawing && block.operation && { logoPlan: entry.logoDrawing.plan }) }));
 }
 
 function qualificationFailure(error, isPicture, signal) {
@@ -133,12 +164,18 @@ function artxSpeech(emit) {
 
 function afterArtx(preamble, text) {
   // ArtX selects a scene. Only a separate draw block can produce an image
-  // admission receipt. Leave non-drawing responses and their wording alone.
+  // admission receipt. Without one, keep the announcement once and preserve
+  // any distinct follow-up, including an explanation of a failed selection.
   const projection = require('./reply-channels').createReplyChannels();
   projection.push(text);
   const { display } = projection.end();
-  if (!display.some(block => block.kind === 'image' && block.source === 'draw')) return preamble + text;
   let remaining = text.trimStart();
+  if (!display.some(block => block.kind === 'image' && block.source === 'draw')) {
+    const opening = preamble.trim();
+    if (remaining.trimEnd() === opening || !remaining) return preamble;
+    if (/[.!]$/.test(opening) && remaining.startsWith(opening) && /^\s/.test(remaining.slice(opening.length))) return text;
+    return preamble + (/\s$/.test(preamble) || /^\s/.test(text) ? '' : ' ') + text;
+  }
   if (remaining.startsWith(preamble.trim())) remaining = remaining.slice(preamble.trim().length).trimStart();
   const block = remaining.search(/<show\b/i);
   const intro = wordsOf(remaining.slice(0, block));

@@ -22,8 +22,8 @@ const SECRETARY_TOOLS = Object.freeze([
   Object.freeze({
     name: 'get_sound',
     title: 'Get Animal Sound Recording',
-    description: 'Return an existing local animal recording or labelled sound effect for a connected client to play. Use this for animal sounds, not text-to-speech. Required argument: query (string), a sound id or a French/English animal sound request, e.g. {"query":"elephant"}. The structured sound includes its URL, kind and playback gain; do not read its URL aloud or claim playback has happened.',
-    inputSchema: objectSchema({ query: { type: 'string', minLength: 1, maxLength: 500 } }, ['query']),
+    description: 'Return an existing local animal recording or labelled sound effect for a connected client to play. Set play=true only when the current user asks to hear the clip. Omit play for lookups, quotes or withdrawn requests. Required argument: query (string), a sound id or a French/English animal sound request, e.g. {"query":"elephant"}. The structured sound includes its URL, kind and playback gain; do not read its URL aloud or claim playback has happened.',
+    inputSchema: objectSchema({ query: { type: 'string', minLength: 1, maxLength: 500 }, play: { type: 'boolean' } }, ['query']),
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     _meta: SECRETARY_MCP_META
   }),
@@ -55,7 +55,7 @@ const SECRETARY_TOOLS = Object.freeze([
   Object.freeze({
     name: 'add_idea',
     title: 'Keep An Idea',
-    description: 'Keep one raw idea for Dad to sort later in the idea inbox. Real-life errand with an action → add_personal_task; specified platform or code work → create_todo; anything else, or any doubt → add_idea. Keep the person’s own words as text. One message may hold several ideas: call once per idea. Nothing is queued or executed until Dad reviews it.',
+    description: 'Keep one raw idea for Dad to sort later in the idea inbox. Real-life errand with an action → add_personal_task; specified platform or code work → pipeline_brief when available, otherwise create_todo; anything else, or any doubt → add_idea. Keep the person’s own words as text. One message may hold several ideas: call once per idea. Nothing is queued or executed until Dad reviews it.',
     inputSchema: objectSchema({
       text: { type: 'string', minLength: 1, maxLength: 2000, description: 'The idea in the person’s own words.' },
       tags: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 40 }, maxItems: 5, description: 'Optional areas, e.g. maison, voyage, agentx.' }
@@ -115,7 +115,7 @@ const SECRETARY_TOOLS = Object.freeze([
   Object.freeze({
     name: 'update_personal_task',
     title: 'Update Personal Task',
-    description: 'Change the due date, priority or activity date (relevantUntil) of one open personal task by numeric id. Pass null to clear a date. Use it when Dad says a late task still matters until a given day.',
+    description: 'Change the due date, priority or activity date (relevantUntil) of one open personal task by numeric id. Pass null to clear a date. Use relevantUntil when Dad says a late task still matters until a given day. For a reply postponing the highlighted task, use ref and revision from the original delivered brief (focus.id and focus.revision). Resolve relative dates on the reply day in focus.timeZone and change dueAt. If the target is unclear or a revision conflicts, ask before acting.',
     inputSchema: objectSchema({
       ref: { type: 'string', pattern: '^[0-9]{1,4}$' },
       revision: { type: 'integer', minimum: 0, description: 'Revision from the task read; refuses a stale update.' },
@@ -130,7 +130,7 @@ const SECRETARY_TOOLS = Object.freeze([
   Object.freeze({
     name: 'personal_briefing',
     title: 'Personal Morning Briefing',
-    description: 'Compose Dad\'s French morning brief (at most six lines) from recorded personal tasks: pending dossier decisions, late and today items, the next preparation and old dates requiring source review. It is a task-list view; sourceCoverage discloses that other sources were not freshly reconciled for every task. Relay its text as is. Read-only; delivers nothing.',
+    description: 'Compose Dad\'s French morning brief (at most six lines) from recorded personal tasks: pending dossier decisions, late and today items, the next preparation and old dates requiring source review. It is a task-list view; sourceCoverage discloses that other sources were not freshly reconciled for every task. Relay its text as is. Keep its focus with the delivery receipt for replies. Never infer a target from a regenerated brief or a title. Read-only; delivers nothing.',
     inputSchema: objectSchema({}),
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     _meta: SECRETARY_MCP_META
@@ -190,9 +190,10 @@ const SECRETARY_TOOLS = Object.freeze([
   Object.freeze({
     name: 'complete_personal_task',
     title: 'Complete Personal Task',
-    description: 'Complete one personal task by id or distinctive title. For a repeating task first read its current dueAt and pass that exact value as expectedDueAt; completion advances its next occurrence. Retain expectedDueAt across retries. Ambiguous phrases fail with candidates.',
+    description: 'Complete one personal task by id or distinctive title. For a brief reply use only its original numeric ref and revision (v number). Ask if the original focus is unclear or stale. Never retry with a newer revision. For a repeating task first read its current dueAt and pass that exact value as expectedDueAt; completion advances its next occurrence. Retain expectedDueAt across retries. Ambiguous phrases fail with candidates.',
     inputSchema: objectSchema({
       ref: { type: 'string', minLength: 1, maxLength: 200 },
+      revision: { type: 'integer', minimum: 0, description: 'Revision in the delivered focus. Requires its numeric task id.' },
       expectedDueAt: { type: 'string', maxLength: 40 },
       stopRepeat: { type: 'boolean', description: 'Only when the owner explicitly asks to close the entire repeating task, rather than complete one occurrence.' },
       note: { type: 'string', maxLength: 2000 },
@@ -305,7 +306,8 @@ async function callSecretaryTool(name, args, deps) {
       const query = input.query.trim();
       const sound = deps.sounds?.get(query) || deps.sounds?.select(query, { explicitSoundIntent: true }) || null;
       return textResult({ status: sound ? 'available' : 'unavailable', sound,
-        playback: 'client_required', message: sound ? 'Introduce the actual recording or labelled effect briefly; the client plays the sound.' : 'No matching local recording is available. Do not replace it with a different animal or synthesized speech.' });
+        playback: 'client_required', ...(sound && input.play === true && { playbackRequested: true }),
+        message: sound ? 'The client can play the clip after a playback request. Playback is unconfirmed.' : 'No matching local recording is available. Do not replace it with a different animal or synthesized speech.' });
     }
     if (name === 'add_personal_task') return textResult(await deps.personalTasks.create({ ...input, source: 'nestor-secretary' }));
     if (name === 'complete_personal_task') return textResult(await deps.personalTasks.complete({ ...input, by: input.by || 'nestor-secretary' }));

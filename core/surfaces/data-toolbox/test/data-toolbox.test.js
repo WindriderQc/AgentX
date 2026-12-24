@@ -592,3 +592,29 @@ test('device acknowledgement relays a bounded PATCH to Data and rejects anything
   await request(app).patch('/api/data-toolbox/network/devices/AA:BB:CC:00:00:01').send({ alias: 'x', hostname: 'y' }).expect(400);
   assert.equal(calls.length, 1);
 });
+
+test('network history is a bounded read by device id and does not forward arbitrary query fields', async t => {
+  const express = require('express');
+  const request = require('supertest');
+  const original = global.fetch;
+  const calls = [];
+  t.after(() => { global.fetch = original; });
+  global.fetch = async url => {
+    calls.push(new URL(url));
+    return { ok: true, status: 200, text: async () => JSON.stringify({ data: { events: [] } }) };
+  };
+  const app = express();
+  toolbox.register({ contractVersion: 2, app, express });
+  const id = '0123456789abcdef01234567';
+  const path = '/api/data-toolbox/network/devices/';
+  await request(app).get(path + 'invalid/history').expect(400);
+  await request(app).get(path + id + '/history?limit=5000&extra=unsafe&before=' + id).expect(200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].pathname, '/api/v1/network/devices/' + id + '/history');
+  assert.equal(calls[0].searchParams.get('limit'), '200');
+  assert.equal(calls[0].searchParams.get('before'), id);
+  assert.equal(calls[0].searchParams.has('extra'), false);
+  await request(app).get('/api/data-toolbox/network/changes?since=0&before=cursor&limit=50&secret=ignored').expect(200);
+  assert.equal(calls.at(-1).pathname, '/api/v1/network/changes');
+  assert.deepEqual(Object.fromEntries(calls.at(-1).searchParams), { since:'0', before:'cursor', limit:'20' });
+});

@@ -87,13 +87,23 @@ const svg = shape => { const [w,h]=sizes[shape]; return `<svg xmlns="http://www.
       if(space==='family'){
         await page.locator('.avatar-dock-stage').click();await page.waitForFunction(()=>window.speechReady);
       }else await page.evaluate(()=>AvatarDock.current.setMode('cache'));
+      await page.evaluate(() => {
+        window.fixtureReplies = 0;
+        window.addEventListener('persona-activity', event => {
+          if (event.detail.kind === 'done') window.fixtureReplies++;
+        });
+      });
       const ask=async text=>{
         const before=submissions.length;
+        const completed=await page.evaluate(() => window.fixtureReplies);
         const messageCount=await page.locator('.conversation-message').count();
         const reply=page.waitForResponse(response=>response.request().method()==='POST'&&response.url().endsWith('/turns/text'));
         if(space==='family'){heard='Hey Nestor, '+text;await page.evaluate(()=>window.say());}
         else {await page.locator('#conversationMessage').fill(text);await page.locator('#conversationText').getByRole('button',{name:'Send',exact:true}).click();}
-        await (await reply).finished();
+        // The application cancels the streamed reader after its terminal event.
+        // Wait for that event with a timeout instead of an unbounded network EOF.
+        assert.equal((await reply).status(),200);
+        await page.waitForFunction(n => window.fixtureReplies === n + 1, completed);
         await page.waitForFunction(n=>document.querySelectorAll('.conversation-message').length>=n,messageCount+2);
         if(space==='family')await page.waitForFunction(()=>window.speechReady);
         assert.equal(submissions.length,before+1);

@@ -350,6 +350,63 @@ host: when that host is busy the task waits. Every task routed to a CPU host
 stays there. The light tasks of the fallback ladder may still step down when
 their host is unavailable.
 
+## Council deliberation
+
+On `/council`, **Blind** keeps the first answers independent. **Conversation**
+includes earlier speakers in that round. Both modes call participants in order.
+Later rounds replay the participant’s own answers and completed peer responses
+in chronological order. Failed turns and answers cut short by a token limit
+contribute no position. The chair’s synthesis is advisory.
+
+The optional judge rates each final answer. Its synthesis assessment uses the
+question, applied chair comments, panel transcript and synthesis. **Compare
+participants** shows the judge’s estimate for each pair of final conclusions.
+Two strong answers can disagree. Agreement alone says nothing about correctness.
+
+In version 2 of `qualityScores`, `agreementIndex` is the fraction of all pairs
+that agree. It stays null if a final answer is missing, a relation is unclear,
+the judge returns incomplete comparisons, or the panel falls outside 2–12
+participants. `agreement.status` explains the result. A missing rating appears
+as a dash. Older records used grade dispersion and a synthesis-only prompt.
+The interface labels these records and the API withholds their old index.
+Opening history performs no new inference.
+
+## Benchmark collaboration
+
+Open **Measure collaboration** at `/benchmark/#benchmark-collaboration`.
+Choose the task set, team size, base token budget, repetitions and first
+seed. The planner shows the split across drafts, revisions and synthesis,
+starting seeds, distinct calls, maximum output and an offline reference
+check. Planning never starts inference.
+
+**Recent comparisons** shows one recorded experiment at a time. Read the
+paired differences against **Independent** to estimate what sharing changed.
+The three teams share blind drafts from v2 onward. The campaign total counts those
+calls once. Each strategy shows its full cost if run alone. Compare scores
+by seed and check how many patches applied before tests. From v4 onward,
+the board also reports how many shared drafts included both a `CHECK:` line
+and an applicable patch. From v3 onward, Benchmark builds diffs from
+numbered line replacements. For v6 repairs, Benchmark takes the first
+applicable revision passing the public test in seat order. **Revision priority**
+shows how often a team skips synthesis and how often its selected revision
+passes all tests. The team requests synthesis only when no revision qualifies.
+The plan shows a ceiling and the report counts actual and skipped calls.
+Earlier reports use **Revision fallback**, which
+shows original passes, replacements, recovered passes and the final count.
+A chair patch that cannot apply gives way to the first applicable revision
+in seat order. In v5, an applicable chair patch that fails the
+public test gives way to the first revision that passes it. **Fallback by
+cause** separates these two choices. At most one replacement is made.
+Withheld and regression tests only affect the score. Expand individual trials
+to inspect the selected seat and compare raw chair verdicts on identical inputs.
+An incomplete experiment has no accuracy report. For an active collaboration
+runner, copy the owner stop command to the Benchmark shell. Refresh to
+distinguish a requested stop from a confirmed release. The stopped view
+shows how to check the checkpoint and resume under a new queue ID.
+These results stay separate from model ranks and qualifications. See the
+[collaboration protocol](../benchmark/docs/collaboration.md) for budgets,
+scoring and operator steps.
+
 ## Benchmark leaderboard
 
 Open `/benchmark/leaderboard`. **All tested models** lists every model and
@@ -647,6 +704,31 @@ index totals: files, size, extensions (Data lists the 25 largest, shown as
   measure is shown as not measured.
 
 Duplicates and Cleanup take an optional folder to limit them.
+
+## Network Genius
+
+Open **System → Network Genius** (`/network-genius`) on a full-profile
+owner device. This page reuses Data Toolbox's network inventory, coverage,
+per-device history and dated change feed. Refresh only reads Data. Click a
+point to inspect the last source for a device or choose another collector in
+the coverage section. A line represents observation, not physical wiring.
+The map shows up to 96 records from that source. Search and state filters
+cover the inventory across all sources. Archived sources keep their evidence.
+
+The activity tab pages records and transitions independently of alert
+retention. A first record can be a reassignment. The alerts tab lists up to
+50 open or acknowledged network incidents plus identity conflicts.
+
+Configure `AGENTX_NETWORK_READER` with the member id of an installed
+read-only Hermes reader in `AGENTX_TEAM_HERMES_JSON`, and configure the
+dedicated `AGENTX_NETWORK_READ_TOKEN`. Keep both credentials outside Git.
+No fallback agent receives questions. Selecting a device starts a fresh
+conversation with the record id and the owner's explicit question. No
+device labels or notes are automatically copied into the question. Each
+follow-up retains the thread and device until the user starts a new chat
+or reloads. An uncertain response can be checked by its original request
+id without requesting a second run. Family-pinned clients cannot open
+the page or its APIs while locked.
 
 ## Data Toolbox: Network
 

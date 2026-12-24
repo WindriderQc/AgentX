@@ -165,9 +165,7 @@ function deriveTerminalJudgeStatus(batch, counts, terminalStatus) {
     }
 
     if (terminalStatus === 'stopped') {
-        if (batch.judge_status === 'running' || batch.status === 'judging' || counts.judge_completed > 0) {
-            return counts.judge_total > 0 ? 'stopped' : 'none';
-        }
+        if (counts.judge_total > 0) return 'stopped';
         return batch.judge_status === 'completed' ? 'completed' : 'none';
     }
 

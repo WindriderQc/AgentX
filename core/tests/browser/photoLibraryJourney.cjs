@@ -39,14 +39,23 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
         reviewed: rows.filter(r => r.review.approved).length, privacy: 1 },
       results: structuredClone(visible.slice(input.offset || 0, (input.offset || 0)+(input.limit || 60))) };
   }
+  let inventoryState = 'complete';
   const processing = {
-    mediaInventory:async()=>({state:'indexed',total:24962}),
+    mediaInventory:async()=>{
+      if (inventoryState === 'offline') return {state:'unavailable'};
+      if (inventoryState === 'legacy') return {state:'indexed',total:24962};
+      if (inventoryState === 'unknown') return {state:'indexed',total:35,
+        coverage:{distinct:0, analyzed:0, pending:0, duplicates:0, unconfirmed:35, excluded:0}};
+      return {state:'indexed',total:24962,coverage:{distinct:2000,analyzed:450,pending:1550,duplicates:710,
+        unconfirmed:22000,excluded:252}};
+    },
     mediaPreview:async token=>{ assert.equal(token,'fixture'); mediaPreviews++; return null; },
     mediaBrowse:async input=>{
       calls.push(input);
       return {state:'indexed',page:input.page,limit:36,total:100,
         results:[{name:input.page===1?'avant-analyse.jpg':'page-suivante.jpg',directory:'Démo',
-          state:'pending',preview:'/api/phone-media/processing/media-preview?token=fixture'}]};
+          state:'pending',preview:'/api/phone-media/processing/media-preview?token=fixture'},
+          {name:'deja-analysee.jpg',directory:'Démo',state:'analyzed',description:'<img> Plage de démonstration'}]};
     },
     folders:async()=>folderHidden?[folder]:[],
     folderPreview:async input=>{assert.equal(input.sha256,rows[0].sha256);return folder;},
@@ -86,12 +95,19 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
     assert.equal(await page.locator('.global-photo').count(),60);
     assert.equal(await page.locator('#total-count').textContent(),'82');
     await page.locator('#media-inventory').filter({hasText:/24[\s\u00a0]962 fichiers image indexés/}).waitFor();
-    assert.match(await page.locator('#analysis-control').textContent(),/Analyses en pause/);
+    const pending = page.locator('#media-pending-count');
+    assert.match(await pending.textContent(),/^1\s550$/);
+    assert.equal(await page.locator('#review-count').textContent(),'82');
+    assert.match(await page.locator('#media-inventory').textContent(),/22\s000 fichiers à identifier/);
+    assert.match(await page.locator('#analysis-control').textContent(),/Analyses en pause pour les imports USB/);
     await page.screenshot({path:path.join(report,'photo-library-desktop.png'),fullPage:false});
     assert(!calls.some(c=>c.op==='mediaBrowse'));
     await page.getByRole('link',{name:'Images sur Media',exact:true}).click();
     await page.getByText('avant-analyse.jpg',{exact:true}).waitFor();
     await page.getByText('À analyser dans AgentX',{exact:true}).waitFor();
+    await page.locator('#media-cards summary',{hasText:'Description proposée'}).click();
+    await page.getByText('<img> Plage de démonstration',{exact:true}).waitFor();
+    assert.equal(await page.locator('#media-cards details img').count(),0);
     assert.equal(mediaPreviews,0);
     await page.getByRole('button',{name:'Voir la photo',exact:true}).click();
     await page.locator('#media-viewer-body').filter({hasText:'Aperçu indisponible'}).waitFor();
@@ -150,6 +166,8 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
     page.once('dialog',d=>d.dismiss()); await page.keyboard.press('Escape'); assert.equal(await page.locator('#photo-detail').evaluate(d=>d.open),true);
     await page.getByRole('button',{name:'Enregistrer ma relecture',exact:true}).click();
     await page.locator('.detail-feedback').filter({hasText:'Relecture enregistrée'}).waitFor();
+    assert.equal(await page.locator('#review-count').textContent(),'81');
+    assert.match(await pending.textContent(),/^1\s550$/);
     lose = true;
     const dialog = page.locator('#photo-detail');
     await dialog.getByRole('button',{name:'Retirer du Cadre Photo',exact:true}).click();
@@ -198,6 +216,19 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
     await page.locator('#excluded-folders summary').click();
     await page.getByRole('button',{name:'Rétablir Exemple/Cache',exact:true}).click();
     await page.locator('.global-photo[data-sha256="'+rows[0].sha256+'"]').waitFor();
+    for (const [mode, text] of [['offline','Index Media indisponible'],['legacy','à analyser est indisponible'],['unknown','35 fichiers à identifier']]) {
+      inventoryState = mode;
+      await page.locator('#refresh-library').click();
+      await page.locator('#media-inventory').filter({hasText:text}).waitFor();
+      assert.equal(await pending.textContent(),'—');
+      assert.equal(await page.locator('#review-count').textContent(),'81');
+    }
+    inventoryState = 'complete';
+    await page.locator('#review-imports').click();
+    await page.locator('[data-filter="review"][aria-pressed="true"]').waitFor();
+    await pending.filter({hasText:/1\s550/}).waitFor();
+    assert.equal(await page.locator('#global-search').inputValue(),'');
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     assert.deepEqual(errors,[]); assert(calls.every(x=>['library','frame','review','mediaBrowse'].includes(x.op)));
     console.log(JSON.stringify({passed:true,globalPagination:true,crossPageComparison:true,gridFrameChoice:true,reversibleSimilarGroups:true,lostDecisionReconciled:true,desktopMobile:true,pausePreserved:true,modelOrPhoneCalls:0}));
   } finally { await browser.close(); await new Promise(resolve=>server.close(resolve)); }

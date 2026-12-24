@@ -26,7 +26,9 @@ function conversationGrant(grant) {
 function conversationSelection(value, processingConfig, provider) {
   let selection;
   if (value.conversationLookupEnabled === true && value.conversationLookup === undefined) {
-    selection = { prefix: value.prefix, source: value.source || 'directory-and-album', albumId: value.albumId };
+    // The frame scope keeps its frame-only mode, part of the grant: a change of mode revokes previews.
+    selection = { prefix: value.prefix, source: value.source || 'directory-and-album', albumId: value.albumId,
+      ...(value.conversationLookupMode === 'frame-only' && { conversationLookupMode: 'frame-only' }) };
   } else if (value.conversationLookupEnabled === undefined) {
     const grant = conversationGrant(value.conversationLookup);
     if (grant?.source === 'owner-library') selection = { source: 'owner-library', ownerId: grant.ownerId };

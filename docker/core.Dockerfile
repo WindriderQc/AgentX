@@ -17,10 +17,14 @@ COPY --from=mongo-tools /usr/bin/mongorestore /usr/local/bin/mongorestore
 COPY core/package*.json ./
 RUN npm ci --omit=dev
 
+COPY core/openui/package*.json ./openui/
+RUN npm ci --prefix openui --omit=dev --ignore-scripts --no-audit --no-fund
+
 COPY core/ ./
 COPY shared/ /shared/
 COPY integrations/coding/schedule_ui_profile.json /integrations/coding/schedule_ui_profile.json
 RUN mkdir -p /app/product-config/config
+RUN --mount=type=bind,source=.,target=/build-source node src/services/pipelineBriefPaths.js /build-source
 COPY docker-compose.yml docker-compose.ollama.yml /app/product-config/
 COPY skills/agentx/ /app/product-config/skills/agentx/
 COPY config/agentx.env config/rag-ingestion-policy.json config/product-surfaces.json config/adapter-consumer-contracts.json config/container-image-pins.json /app/product-config/config/

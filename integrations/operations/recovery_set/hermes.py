@@ -5,6 +5,7 @@ import re
 import zipfile
 
 from .common import run
+from .hermes_profiles import sandbox
 
 
 def _lost_heartbeat(log, home):
@@ -19,12 +20,15 @@ def _lost_heartbeat(log, home):
                 and reason == f"[Errno 2] No such file or directory: '{Path(home) / name}'")
 
 
-def create_backup(runtime, work, artifacts):
+def create_backup(runtime, work, artifacts, pinned=None):
     """Retry only a confirmed local failure, within the original admitted capture."""
     label = runtime['id']
     output = artifacts / (label + '.zip')
-    command = runtime['command'] + ['backup', '--output', str(output), '--keep', '0']
-    env = dict(os.environ, HERMES_HOME=runtime['home'])
+    if pinned:
+        command, env = sandbox(pinned, 'backup', runtime['home'], output), {}
+    else:
+        command = runtime['command'] + ['backup', '--output', str(output), '--keep', '0']
+        env = dict(os.environ, HERMES_HOME=runtime['home'])
     log = work / (label + '.log')
     try:
         run(command, log, env=env)

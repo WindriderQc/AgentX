@@ -203,6 +203,21 @@ describe('benchmark preflight', () => {
         });
     });
 
+    it.each([null, undefined, { host: 'http://judge-host:11434', num_ctx: 8192 }])(
+        'blocks an incompatible explicit or default judge before probes (%j)', async judgeConfig => {
+            const saved = process.env;
+            process.env = { ...saved, AGENTX_BENCHMARK_PROTECTED_HOSTS: 'http://judge-host:11434' };
+            try {
+                require('../../../src/clients/coreApiClient').getDedicationStatuses.mockResolvedValueOnce([{
+                    host: 'http://judge-host:11434', pinnedModels: [{ model: 'judge-model:latest', contextSize: 32768 }]
+                }]);
+                await expect(runPreflight({ targets: [{ host: 'http://exec-host:11434', model: 'candidate' }], judgeConfig }))
+                    .resolves.toMatchObject({ ready: false, checks: { dedication: { code: 'BENCHMARK_HOST_PROTECTED' } } });
+                expect(benchmarkFetch).not.toHaveBeenCalled();
+                expect(probeJudgeCapability).not.toHaveBeenCalled();
+            } finally { process.env = saved; }
+        });
+
     it('rejects a metadata execution target before inventory fetch', async () => {
         benchmarkFetch.mockClear();
 

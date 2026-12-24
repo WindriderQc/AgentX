@@ -8,14 +8,25 @@ import subprocess
 import sys
 import uuid
 
-from . import patch_hosts, schedule, transport
-from .store import JobError, Store, TERMINAL, exact_id, exact_request, now, save
+from . import health, patch_hosts, schedule, transport
+from .store import JobError, LOCAL_JOBS, LOCAL_WRAPPERS, Store, TERMINAL, exact_id, exact_request, now, save
 
 PUBLIC_RUN_KEYS = ("requestId", "jobId", "state", "trigger", "createdAt", "startedAt", "finishedAt", "dueAt", "nextAttemptAt", "code", "exitCode", "metrics", "sourceAt")
+FENCED_SCHEDULES = LOCAL_JOBS | {"scheduled-report"}
 
 
 def public_run(record):
     return {key: record.get(key) for key in PUBLIC_RUN_KEYS if key in record}
+
+
+def public_declarations(rows):
+    """External schedules are labels only. Never register them as runnable jobs."""
+    limits = {"hostLabel": 100, "nativeId": 180, "cadence": 120}
+    if not isinstance(rows, list):
+        return []
+    return [{key: row[key][:limit] for key, limit in limits.items()}
+            for row in rows[:100] if isinstance(row, dict)
+            and all(isinstance(row.get(key), str) and row[key].strip() for key in limits)]
 
 
 class Supervisor:
@@ -50,6 +61,12 @@ class Supervisor:
                     current.update(state="unknown" if error.code == "SUPERVISOR_OUTCOME_UNKNOWN" else "failed", code=error.code)
                     if current["state"] == "failed":
                         current["finishedAt"] = now()
+                        if current["job"]["kind"] == "secretary-health" or (
+                                current["job"]["kind"] == "scheduled-report" and current["trigger"] == "scheduled"):
+                            state = self.store.state()
+                            own = state["jobs"][current["jobId"]]
+                            own["consecutiveFailures"] = own.get("consecutiveFailures", 0) + 1
+                            save(self.store.state_path, state)
                     self.store.write_record(current)
             raise
 
@@ -66,6 +83,12 @@ class Supervisor:
             if revision is not None and revision != config.get("revision", 1):
                 raise JobError("REVISION_CONFLICT", "The configuration changed. Refresh before editing.")
             job = self.store.job(config, identifier)
+            if job["kind"] in LOCAL_JOBS:
+                host = config["hosts"][job["hostId"]]
+                if host.get("transport") != "local" or not host.get("stateRoot"):
+                    raise JobError("LOCAL_WORKER_REQUIRED", "This job requires its installed local worker.")
+                if trigger != "scheduled" and (job["kind"] in LOCAL_WRAPPERS or trigger != "manual" or due_at):
+                    raise JobError("SCHEDULED_ONLY", "This job only accepts an installed scheduled occurrence.")
             if trigger == "scheduled" and not job.get("enabled"):
                 raise JobError("JOB_PAUSED", "Automatic starts are paused for this job.")
             state = self.store.state()
@@ -73,11 +96,22 @@ class Supervisor:
             active = self.store.record(own["activeRequest"]) if own.get("activeRequest") else None
             if active and active["state"] not in TERMINAL:
                 raise JobError("JOB_ACTIVE", "This job already has an accepted or unresolved execution.")
+            # Two overlapping ticks can both read an old window, even if the
+            # first process finishes before the second one calls start().
+            created_at = now()
+            if job["kind"] in FENCED_SCHEDULES and trigger == "scheduled":
+                at = schedule.instant(created_at)
+                due, _ = schedule.window(job["schedule"], at, kind=job["kind"])
+                if (not schedule.dispatch_allowed(job["schedule"], due, at)
+                        or not due_at or schedule.instant(due_at) != due or not own.get("lastDueAt")
+                        or schedule.instant(own["lastDueAt"]) >= due):
+                    raise JobError("OCCURRENCE_NOT_DUE", "No new report or operation occurrence is due.")
+                own["lastScheduledRequest"] = request_id
             resolved_gate = gate or schedule.source_marker(job, own.get("source"))
             if not resolved_gate.get("ready"):
                 raise JobError(resolved_gate.get("code", "SOURCE_UNAVAILABLE"), resolved_gate.get("label", "The source is unavailable."))
             record = {"requestId": request_id, "jobId": identifier, "state": "accepted", "phase": "prepared", "trigger": trigger,
-                      "createdAt": now(), "dueAt": due_at, "source": resolved_gate, "sourceAt": resolved_gate.get("sourceAt"),
+                      "createdAt": created_at, "dueAt": due_at, "source": resolved_gate, "sourceAt": resolved_gate.get("sourceAt"),
                       "job": job, "host": config["hosts"][job["hostId"]], "revision": config.get("revision", 1)}
             self.store.write_record(record)
             own.update(activeRequest=request_id, lastRequest=request_id, source=resolved_gate)
@@ -140,9 +174,10 @@ class Supervisor:
                 state = self.store.state()
                 own = state["jobs"].setdefault(record["jobId"], {})
                 own["lastRequest"] = record["requestId"]
-                if native_state == "completed":
+                preview = current["job"]["kind"] == "scheduled-report" and current["trigger"] == "manual"
+                if native_state == "completed" and not preview:
                     own.update(lastSuccessAt=native["finishedAt"], lastMarker=record["source"].get("marker"), consecutiveFailures=0)
-                elif native_state == "failed":
+                elif native_state == "failed" and not preview:
                     own["consecutiveFailures"] = own.get("consecutiveFailures", 0) + 1
                 save(self.store.state_path, state)
             self.store.write_record(current)
@@ -165,13 +200,22 @@ class Supervisor:
             return public_run(record)
 
     def patch(self, identifier, revision, changes):
-        if not isinstance(changes, dict) or not changes or set(changes) - {"enabled", "schedule"}:
-            raise JobError("INVALID_CHANGE", "Only enabled state and cadence can be edited.", 400)
+        if not isinstance(changes, dict) or not changes or set(changes) - {"enabled", "schedule", "deliveryMuted"}:
+            raise JobError("INVALID_CHANGE", "Unsupported job setting.", 400)
         with self.store.locked():
             config = self.store.config()
             if revision != config.get("revision", 1):
                 raise JobError("REVISION_CONFLICT", "The configuration changed. Refresh before editing.")
             job = self.store.job(config, identifier)
+            if "deliveryMuted" in changes:
+                if job["kind"] != "scheduled-report" or len(changes) != 1 or type(changes["deliveryMuted"]) is not bool:
+                    raise JobError("INVALID_CHANGE", "Change report delivery separately using a boolean.", 400)
+                job["deliveryMuted"] = changes["deliveryMuted"]
+            if job["kind"] == "scheduled-report" and "schedule" in changes:
+                raise JobError("INVALID_SCHEDULE", "Report delivery follows its installed schedule.", 400)
+            if job["kind"] in LOCAL_WRAPPERS and "schedule" in changes:
+                raise JobError("INVALID_SCHEDULE", "This job follows its installed schedule.", 400)
+            resume = job["kind"] in FENCED_SCHEDULES and not job.get("enabled") and changes.get("enabled") is True
             if "enabled" in changes:
                 if not isinstance(changes["enabled"], bool):
                     raise JobError("INVALID_CHANGE", "Enabled must be a boolean.", 400)
@@ -185,8 +229,15 @@ class Supervisor:
                     raise JobError("INVALID_SCHEDULE", "The cadence contains unsupported fields.", 400)
                 job["schedule"] = schedule.validate(incoming)
             config["revision"] = config.get("revision", 1) + 1
+            if resume:
+                # Advance before enabling. Never replay an occurrence missed
+                # while paused or one already owned by the previous scheduler.
+                state = self.store.state()
+                due, _ = schedule.window(job["schedule"], kind=job["kind"])
+                state["jobs"].setdefault(identifier, {})["lastDueAt"] = due.isoformat()
+                save(self.store.state_path, state)
             save(self.store.config_path, config)
-            if changes.get("enabled") is True:
+            if changes.get("enabled") is True and job["kind"] != "scheduled-report":
                 state = self.store.state()
                 state["jobs"].setdefault(identifier, {})["consecutiveFailures"] = 0
                 save(self.store.state_path, state)
@@ -206,9 +257,11 @@ class Supervisor:
                 else:
                     self.reconcile(active["requestId"])
                 continue
-            if not job.get("enabled") or own.get("consecutiveFailures", 0) >= 3:
+            if not job.get("enabled") or health.held(job, own, active):
                 continue
-            due, following = schedule.window(job["schedule"], at)
+            if job.get("failureAlert") and own.get("consecutiveFailures", 0) >= 2:
+                health.notify_if_due(self.store, job, at)
+            due, _ = schedule.window(job["schedule"], at, kind=job["kind"])
             if not own.get("lastDueAt"):
                 # Installation anchors the next occurrence; it never immediately
                 # launches all imported jobs or replays an old daily run.
@@ -217,7 +270,7 @@ class Supervisor:
                     state["jobs"].setdefault(job["id"], {})["lastDueAt"] = due.isoformat()
                     save(self.store.state_path, state)
                 continue
-            if schedule.instant(own["lastDueAt"]) >= due:
+            if schedule.instant(own["lastDueAt"]) >= due or not schedule.dispatch_allowed(job["schedule"], due, at):
                 continue
             source = schedule.source_marker(job, own.get("source"))
             with self.store.locked():
@@ -273,22 +326,26 @@ class Supervisor:
         for job in config["jobs"]:
             own = state["jobs"].get(job["id"], {})
             record = self.store.record(own["lastRequest"]) if own.get("lastRequest") else None
+            scheduled = self.store.record(own["lastScheduledRequest"]) if own.get("lastScheduledRequest") else None
             patch_hosts.add_receipt(patches, config["hosts"][job["hostId"]], job, record)
-            _, following = schedule.window(job["schedule"])
+            _, following = schedule.window(job["schedule"], kind=job["kind"])
             source = own.get("source", {})
             status = record.get("state") if record else "never"
-            if record and status in TERMINAL and own.get("consecutiveFailures", 0) >= 3:
+            if record and status in TERMINAL and health.held(job, own, record):
                 status = "attention"
             jobs.append({"id": job["id"], "name": job["name"], "description": job.get("description", ""), "kind": job["kind"],
+                         **({"deliveryMuted": job.get("deliveryMuted", False) is not False} if job["kind"] == "scheduled-report" else {}),
                          "enabled": job.get("enabled", False), "schedule": job["schedule"], "state": status,
                          "hostLabel": config["hosts"][job["hostId"]]["label"], "supervisorLabel": config.get("label", "Operations server"),
                          "nextRunAt": record.get("nextAttemptAt") if record and status == "waiting-host" else (following.isoformat() if job.get("enabled") and status not in {"unknown", "attention"} else None),
                          "source": {key: source.get(key) for key in ("ready", "label", "code", "sourceAt", "cached") if key in source},
                          "gateType": (job.get("gate") or {}).get("type"), "lastRun": public_run(record) if record else None,
+                         "lastScheduledRun": public_run(scheduled) if scheduled else None,
                          "lastSuccessAt": own.get("lastSuccessAt"), "failureCount": own.get("consecutiveFailures", 0), "legacyTask": job.get("legacyTask")})
         history, total = self.store.history(limit, offset)
         inventory = state.get("inventory") or {}
         return {"contract": "agentx.operations/v1", "available": True, "revision": config.get("revision", 1), "observedAt": now(),
                 "supervisor": {"label": config.get("label", "Operations server"), "lastTickAt": state.get("lastTickAt"), "pollSeconds": 60},
                 "jobs": jobs, "history": [public_run(record) for record in history], "historyTotal": total,
+                "declarations": public_declarations(config.get("declarations", [])),
                 "inventory": inventory, "patchHosts": list(patches.values()), "legacy": config.get("legacy", [])}

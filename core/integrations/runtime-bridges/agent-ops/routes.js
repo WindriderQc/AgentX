@@ -3,7 +3,7 @@
 const { buildAgentOpsProjection } = require('./projection');
 const { buildServiceHealth } = require('./health');
 const { getOpenClawRuntimeEvidence } = require('../openclaw/runtimeEvidence');
-const { teamView } = require('./team');
+const { teamView, teamRouting } = require('./team');
 
 // The roster is still served when the persona catalog cannot be read: the page
 // then says the presentation is unavailable instead of losing the agents.
@@ -17,7 +17,8 @@ async function withTeam(projection, personaProvider, logger) {
   }
 }
 
-function registerAgentOps({ express, logger, personaProvider, projectionProvider = () => buildAgentOpsProjection({ getOpenClawRuntimeEvidence }) }) {
+function registerAgentOps({ express, logger, personaProvider, env = process.env,
+  projectionProvider = () => buildAgentOpsProjection({ getOpenClawRuntimeEvidence }) }) {
   const router = express.Router();
   router.get('/service-health', async (_req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -28,10 +29,11 @@ function registerAgentOps({ express, logger, personaProvider, projectionProvider
       return res.status(500).json({ status: 'error', message: 'Service health projection failed.' });
     }
   });
-  router.get('/', async (_req, res) => {
+  router.get('/', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     try {
       const data = await withTeam(await projectionProvider(), personaProvider, logger);
+      data.team.routing = teamRouting(env, req.app?.locals?.agentxConversationEnv || env);
       return res.json({ status: 'success', data });
     } catch (error) {
       logger?.error?.('[agent-ops] projection failed', { error: error.message });

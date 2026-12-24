@@ -429,6 +429,45 @@ test('wake requires an interjection and stays active until explicitly paused or 
   assert.equal(wake.active(), false);
 });
 
+test('French Et for Hé requires the exact name and a direct request in the same sentence', () => {
+  const wake = new WakeWindow();
+  for (const text of ['est-ce que tu peux me montrer une photo de vacances à la plage ?',
+    'Est ce que tu pourrais ouvrir le Cadre ?', 'Peux-tu me dire la météo ?', 'Tu peux avancer ?']) {
+    wake.arm();
+    assert.deepEqual(wake.accept('Et Nestor, ' + text), { activated: true, text });
+  }
+  for (const mention of ['Et Nestor', 'Et, Nestor !', 'Et Nestor est parti.', 'Et Nestor. Tu peux y aller ?',
+    'Et Nestor, est-ce que tu peux ?', 'Elle a dit Et Nestor, tu peux le faire ?', 'Et Nesta, tu peux venir ?',
+    'Et Nestor, tu peux-être là ?', 'Et Nestor, il pourrait nous aider.', 'Et Nestor, est-ce que tu veux du café ?']) {
+    wake.arm();
+    assert.equal(WakeWindow.standalone(mention), false);
+    assert.deepEqual(wake.accept(mention), { activated: false, text: '' }, mention);
+  }
+});
+
+test('short hesitations and repeated calls keep only the addressed request', () => {
+  const wake = new WakeWindow();
+  const request = 'Où est l’école de Zoé ?';
+  for (const prefix of ['Euh… Hey, Nestor !', 'Heu, hum, Hé Nestor.', 'Hey, hey, Nestor', 'Hey… euh… Nestor',
+    'Hmmm. Eille Nestor ? Hé, Nester !', 'HeyNestor… Hey Nestor.', 'He\u0301 Nestor, oh Nesta']) {
+    wake.arm();
+    assert.ok(WakeWindow.standalone(prefix), prefix);
+    assert.deepEqual(wake.accept(prefix + ' ' + request), { activated: true, text: request }, prefix);
+  }
+  assert.equal(wake.accept('Hey Nestor, euh… Répète « Hey Nestor ».').text, 'euh… Répète « Hey Nestor ».');
+});
+
+test('a hesitant mention, quoted call or ambient question cannot start a conversation', () => {
+  const wake = new WakeWindow();
+  for (const words of ['Euh Nestor', 'Hum, on dit Hey Nestor.', 'Pourquoi il dit Hey Nestor ?',
+    'Tu peux dire « Hey Nestor » ?', 'Euh… « Hey Nestor »', 'La radio. Hey Nestor, hey Nestor.',
+    'Euh, hey le voisin, Nestor.', 'Hey Nestorville', 'Hé Nestorial', 'Hey, euh, mon ami Nestor',
+    'Quelle heure est-il ? Hey Nestor', 'Euh, euh, euh, Hey Nestor']) {
+    assert.deepEqual(wake.accept(words), { activated: false, text: '' }, words);
+    assert.equal(wake.active(), false);
+  }
+});
+
 const sleepPhrases = ['Dors Nestor', 'Bonne nuit Nestor', 'Bye-bye Nestor', 'Ciao Nestor', 'Au revoir Nestor'];
 
 test('the voice help lists the canonical standby controls', () => {
@@ -438,7 +477,7 @@ test('the voice help lists the canonical standby controls', () => {
 });
 
 for (const sleep of [...sleepPhrases, 'Dors, Nestor !', '« Bonne nuit, Nestor. »', 'Dornestor', 'DorsNestor.', 'Dor-Nestor !',
-  'BonneNuitNestor.', 'BYE  BYE, Nestor !', 'Bye‑bye Nestor', 'ByebyeNestor', 'Ciao, Nestor.', 'Tchao Nestor !', 'CiaoNestor',
+  'BonneNuitNestor.', 'BYE  BYE, Nestor !', 'Bye‑bye Nestor', 'ByebyeNestor', 'Ciao, Nestor.', 'Tchao Nestor !', 'Chao Nestor.', 'CiaoNestor',
   // The name as recognition writes it after « Hey », the farewell after the name, and a short word around.
   'Bonne nuit, Nesta.', 'Bonne nuit Nester', 'Dornesto', 'Ciao Nesta', 'Bye bye Nestar.', 'Nestor, bonne nuit.',
   'Hey Nestor, bonne nuit.', 'Oh Nesta, dors.', 'OK, bonne nuit Nestor.', 'Bon, bye-bye Nestor.', 'Bonne nuit Nestor, merci.',
@@ -464,6 +503,50 @@ for (const sleep of [...sleepPhrases, 'Dors, Nestor !', '« Bonne nuit, Nestor. 
     h.conversation.stop();
   });
 }
+
+test('French sleep homophones stay local even when the decoder guesses English', async () => {
+  for (const [language, defaultLanguage, wakeWord, phrase] of [
+    ['fr', 'en', false, 'DAW-Nestor !'], ['auto', 'fr', true, 'DOG NESTOR.'],
+    ['fr-en', 'fr', false, 'DawNestor!'], ['fr', 'fr', true, 'Dog… Nestor'],
+    ['fr', 'en', false, 'Dao Nestor !'], ['auto', 'fr', true, 'DAO, NESTOR.']
+  ]) {
+    const events = [];
+    const h = harness({
+      createSession: async () => ({ sessionId: 'voice', defaultLanguage }),
+      transcribe: async () => ({ text: phrase, detectedLanguage: 'en' }),
+      localControl: () => events.push('screen'),
+      enteredStandby: () => events.push('standby')
+    });
+    try {
+      await h.conversation.start({ wakeWord, language });
+      h.conversation.wake.extend(); h.beginSpeech();
+      await h.say();
+      assert.deepEqual(events, ['standby'], phrase);
+      assert.equal(h.conversation.selection.wakeWord, true);
+      assert.equal(h.conversation.wake.active(), false);
+      assert.deepEqual(h.messages, []);
+    } finally { h.conversation.stop(); }
+  }
+});
+
+test('English content and longer speech with a French sleep homophone remain requests', async () => {
+  for (const [language, defaultLanguage, phrase] of [
+    ['en', 'fr', 'Dog Nestor'], ['auto', 'en', 'Daw Nestor'], ['auto', undefined, 'Dog Nestor'],
+    ['fr', 'fr', 'Mon dog, Nestor.'], ['fr', 'fr', 'Dog Nestor, merci.'], ['fr', 'fr', 'Nestor, dog !'],
+    ['en', 'fr', 'Dao Nestor'], ['auto', 'en', 'Dao Nestor'], ['fr', 'fr', 'Dao Nester'],
+    ['fr', 'fr', 'Dao Nestor, une question.'], ['fr', 'fr', 'Qui est Dao Nestor ?'],
+    ['fr', 'fr', 'Daw Nester'], ['fr', 'fr', 'DawNestor demain'], ['fr', 'fr', 'Dog'], ['fr', 'fr', 'Do it all.']
+  ]) {
+    const h = harness({ createSession: async () => ({ sessionId: 'voice', defaultLanguage }), transcribe: async () => phrase });
+    try {
+      await h.conversation.start({ wakeWord: true, language });
+      h.conversation.wake.extend(); h.beginSpeech();
+      await h.say();
+      assert.equal(h.messages[0]?.text, phrase);
+      assert.equal(h.conversation.wake.active(), true);
+    } finally { h.conversation.stop(); }
+  }
+});
 
 test('standby takes precedence over screen and handoff aliases even with an open mic', async () => {
   for (const phrase of sleepPhrases) {
@@ -1820,6 +1903,31 @@ test('a failure keeps the conversation so starting again continues it', async ()
   assert.equal(h.conversation.session.sessionId, 'private-1');
 });
 
+test('an explicit consultation plays once outside the principal answer and yields to the first reply', async () => {
+  const { create } = require('../public/reader-presence');
+  const view = create({});
+  const pending = deferred(), spoken = [];
+  const h = harness({ transcribe: async () => 'Nestor, demande à Observer de vérifier.',
+    turn: (session, text, signal, delta, { onReaction }) => {
+      const event = { type: 'status', phase: 'consultation_requested', name: 'Observer' };
+      view.handle(event, 'fr', onReaction);
+      view.handle(event, 'fr', onReaction);
+      return pending.promise;
+    },
+    async synthesize(reply) { spoken.push(reply.text); return new ArrayBuffer(4); } });
+  await h.conversation.start({ language: 'fr' });
+  const exchange = h.say();
+  await tick();
+  assert.deepEqual(spoken, ['Je vais consulter Observer.']);
+  assert.equal(h.calls.filter(call => call === 'play').length, 1);
+  assert.equal(view.visual(), null);
+  pending.resolve({ text: 'Voici sa réponse.' });
+  await exchange;
+  assert.deepEqual(spoken, ['Je vais consulter Observer.', 'Voici sa réponse.']);
+  assert.deepEqual(h.messages.filter(m => m.role === 'assistant').map(m => m.text), ['Voici sa réponse.']);
+  h.conversation.stop();
+});
+
 test('a silent wait speaks one holding phrase in the turn language; a quick reply speaks none', async () => {
   const slow = deferred(), spoken = [];
   const h = harness({ holdingDelayMs: 5, transcribe: async () => 'Bonjour Nestor',
@@ -2480,6 +2588,8 @@ test('private device playback selects local voices and applies French clock pron
     globalThis.speechSynthesis.speak = utterance => { frenchUtterance = utterance; utterance.onend(); };
     await speakWithBrowser({ text: 'Il est 23 h.', language: 'fr', localOnly: true }, new AbortController().signal);
     assert.equal(frenchUtterance.text, 'Il est vingt-trois heures.');
+    await speakWithBrowser({ text: 'Il fait −1,5 °C.', language: 'fr', localOnly: true }, new AbortController().signal);
+    assert.equal(frenchUtterance.text, 'Il fait moins un virgule cinq degré Celsius.');
   } finally { globalThis.speechSynthesis = previous.synth; globalThis.SpeechSynthesisUtterance = previous.utterance; }
 });
 
@@ -2501,13 +2611,16 @@ test('subtitle artifacts match only complete normalized credits, including repea
   for (const text of ['Sous-titrage ST-501', 'SOUS TITRAGE S.T. 501 !',
     'Sous-titres ST501', 'Sous titre Radio-Canada...', 'Sous-titrage Société Radio-Canada.',
     'Sous-titrage Société Radio—Canada', 'Sous-titrage ST 501. Sous-titrage ST 501.',
-    'Sous-titrage ST 501 / Sous-titres Radio Canada']) {
+    'Sous-titrage ST 501 / Sous-titres Radio Canada', 'Sous-titres par Élise Martin',
+    ' SOUS TITRES PAR Élise-Marie O’Neil. ', 'Sous‑titres par Léon Dumas.']) {
     assert.equal(isSubtitleArtifact(text), true, text);
   }
   for (const text of ['', 'oui', 'non', 'stop', '7', '501', 'ST-501', 'Radio-Canada',
     'merci', 'Thank you.', 'Bye', 'Mets Radio-Canada', 'Explique le sous-titrage ST-501',
     'Pourquoi il dit sous-titrage Société Radio-Canada ?', 'Sous-titrage ST-501 puis bonjour',
-    'Hey Nestor, sous-titrage ST-501', 'Sous-titrage ST-502']) {
+    'Hey Nestor, sous-titrage ST-501', 'Sous-titrage ST-502', 'Sous-titres par défaut activés',
+    'Sous-titres par Élise Martin ?', 'Sous-titres par Élise Martin puis le générique',
+    'Stop, pourquoi ces sous-titres par Élise Martin ?', 'Élise Martin']) {
     assert.equal(isSubtitleArtifact(text), false, text);
   }
 });
@@ -2539,6 +2652,32 @@ for (const early of [false, true]) for (const wakeWord of [false, true]) {
     h.conversation.stop();
   });
 }
+
+test('a named credit cannot detach a working turn, but a correction about the credit is submitted', async () => {
+  const answer = deferred(), submitted = [], recorded = [];
+  const credit = 'Sous-titres par Élise Martin';
+  const correction = 'Stop, pourquoi ces sous-titres par Élise Martin ?';
+  const heard = ['Explique les saisons.', credit, credit, correction];
+  const h = harness({
+    transcribe: async () => heard.shift(),
+    turn: async (_session, input) => { submitted.push(input); return answer.promise; },
+    interrupt: () => assert.fail('a credit must not detach the original request')
+  });
+  h.audio.canInterrupt = true;
+  h.audio.recordTranscription = (...args) => recorded.push(args);
+  try {
+    await h.conversation.start({ language: 'fr' });
+    const first = h.say(); await tick();
+    h.beginSpeech(); await h.probe(); await h.say();
+    assert.equal(h.conversation.state, 'thinking');
+    assert.ok(!h.calls.includes('holdPlayback'));
+    assert.ok(recorded.some(row => row[1] === 'transcribed' && row[2] === credit));
+    answer.resolve({ text: 'La Terre est inclinée.' }); await first;
+    assert.equal(h.messages.at(-1).text, 'La Terre est inclinée.');
+    h.beginSpeech(); await h.say();
+    assert.deepEqual(submitted, ['Explique les saisons.', correction]);
+  } finally { h.conversation.stop(); }
+});
 
 test('subtitle noise during playback neither holds nor cancels the current reply', async () => {
   const playing = deferred(); let transcriptions = 0;

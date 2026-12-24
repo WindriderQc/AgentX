@@ -257,9 +257,9 @@ if (!isDemoProfile(agentxProfile)) {
     extensionRoot: path.join(__dirname, '../surfaces/household')
   });
   require('../surfaces/data-toolbox').register({ contractVersion: 2, app, express });
+  require('../surfaces/data-toolbox/network-genius').register({ app, express });
   require('../surfaces/diskx').register({ app, express });
-  // GraphysX proposals: a sentence from the AgentX Center becomes validated world commands,
-  // composed through the admitted router from GraphysX's published vocabulary. Nothing applies.
+  // GraphysX proposals use the admitted router and published vocabulary. Nothing applies.
   require('../surfaces/graphysx').register({ app, express });
   // Optional host integrations use the same admitted Core runtime and models.
   // Instance configuration and native harness processes remain external.
@@ -277,11 +277,11 @@ const trustedExtensions = loadTrustedExtensions({
   mongoose,
   logger,
   profile: agentxProfile,
-  standardJsonParser,
-  conversationLifecycle,
-  runtimeServices
+  standardJsonParser, conversationLifecycle, runtimeServices
 });
 app.locals.trustedExtensions = trustedExtensions;
+// An uninstalled private source has an empty catalogue. Registered private routes run first.
+app.get('/api/playground/hermes/profiles', (_req, res) => res.set('Cache-Control', 'private, no-store').json({ profiles: [] }));
 
 // Full-profile operators may install private runtimes outside Product. Trusted
 // extensions contribute only same-origin launcher routes; Product validates the
@@ -334,8 +334,8 @@ const modelRegistryRoutes = require('../routes/model-registry');
 app.use('/api/models/registry', modelRegistryRoutes);
 
 // Nerve Center (intelligence summary, routing, failover, host preferences, health feed)
-const nerveCenterRoutes = require('../routes/nerve-center');
-app.use('/api/nerve-center', nerveCenterRoutes);
+app.use('/api/nerve-center', require('../routes/nerve-center'));
+app.use('/api/station', require('../routes/station-clouds')());
 
 // Minimal machine-scoped coordination membrane for separately deployed
 // runtime sidecars. It exposes no inference, host, workload, maintenance, or

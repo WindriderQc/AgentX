@@ -51,11 +51,15 @@ describe('plant identification and care drafting (#867)', () => {
 
   test('a model without vision, malformed output and a running step are reported, never guessed', async () => {
     const vision = Object.assign(new Error('needs vision'), { statusCode: 400, code: 'INFERENCE_VISION_REQUIRED' });
-    let release;
+    const started = Promise.withResolvers();
+    const pending = Promise.withResolvers();
     const execute = jest.fn()
       .mockRejectedValueOnce(vision)
       .mockResolvedValueOnce({ ok: true, body: { message: { content: 'It looks like a pothos!' } }, metadata: {} })
-      .mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(reply({ candidates: [] })); }));
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return pending.promise;
+      });
     const assistant = createPlantAssistant({ inference: { execute }, consumerContract: 'household-runtime-v1' });
     const plant = await plantWithPhoto();
     expect((await assistant.identify({ id: plant.id, wait: true })).plant.assistant.identify)
@@ -65,10 +69,16 @@ describe('plant identification and care drafting (#867)', () => {
     const running = await assistant.identify({ id: plant.id });
     expect(running.plant.assistant.identify.state).toBe('running');
     await expect(assistant.identify({ id: plant.id })).rejects.toMatchObject({ status: 409, code: 'PLANT_ASSIST_RUNNING' });
-    await new Promise(resolve => setImmediate(resolve));
-    release();
-    await new Promise(resolve => setTimeout(resolve, 50));
-    expect((await plants.get({ id: plant.id, view: 'manage' })).plant.assistant.identify).toMatchObject({ state: 'completed', candidates: [] });
+    // Loading the photo and recording the answer are separate database operations.
+    await started.promise;
+    pending.resolve(reply({ candidates: [] }));
+    let step;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      step = (await plants.get({ id: plant.id, view: 'manage' })).plant.assistant.identify;
+      if (step.state !== 'running') break;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    expect(step).toMatchObject({ state: 'completed', candidates: [] });
     const { plant: empty } = await plants.create({ nickname: 'No photo' });
     expect((await assistant.identify({ id: empty.id, wait: true })).plant.assistant.identify)
       .toMatchObject({ state: 'failed', error: expect.stringContaining('PLANT_PHOTO_REQUIRED') });

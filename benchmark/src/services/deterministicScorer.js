@@ -188,6 +188,34 @@ function parseNumericLiteral(token) {
 
 const NUMERIC_TOKEN = '[$]?-?\\d[\\d,]*(?:\\.\\d+)?(?:\\s*\\/\\s*-?\\d[\\d,]*(?:\\.\\d+)?)?%?';
 
+// A whole line must be one literal, with valid thousands groups if present.
+// The looser token matcher also accepts punctuation inside running text.
+const DECIMAL = '-?(?:\\d+|\\d{1,3}(?:,\\d{3})+)(?:\\.\\d+)?';
+const NUMBER_LINE = new RegExp(`^[$]?${DECIMAL}(?:%|[ \\t]*/[ \\t]*${DECIMAL})?[$]?$`);
+
+function unwrapNumberLine(line) {
+    return line.trim().replace(/^(\*\*|`)(.+)\1$/, '$2');
+}
+
+function terminalNumericAnswer(text) {
+    const trimmed = text.trimEnd();
+    const split = trimmed.lastIndexOf('\n');
+    if (split === -1) return undefined;
+    const last = unwrapNumberLine(trimmed.slice(split + 1));
+    if (!NUMBER_LINE.test(last)) return undefined;
+
+    // A line break can also split a rejection, range or choice. In that
+    // case abstain (null) instead of falling back to an intermediate value.
+    const working = trimmed.slice(0, split).trimEnd();
+    const previous = unwrapNumberLine(working.slice(working.lastIndexOf('\n') + 1));
+    const value = parseNumericLiteral(last);
+    if ((NUMBER_LINE.test(previous) && parseNumericLiteral(previous) !== value)
+        || /(?:\b(?:or|and|to|not|isn't|isnt|incorrect|wrong|rejected|less than|greater than|at most|at least)\b|[–-])\s*:?$/i.test(previous)) {
+        return null;
+    }
+    return value;
+}
+
 function collectNumericCandidates(text, regex, priority, candidates) {
     regex.lastIndex = 0;
     let match;
@@ -296,6 +324,12 @@ function parseNumericValue(text, { answerOnly = false, referenceAnswer = false }
     const selected = chooseBestNumericCandidate(candidates);
     if (!selected) return null;
     if (answerOnly) {
+        // A standalone result outranks working such as "total is 100 - 25".
+        // Explicit final answers and boxed values retain precedence.
+        if (selected.priority < 100) {
+            const terminal = terminalNumericAnswer(text);
+            if (terminal !== undefined) return terminal;
+        }
         // Presentation wrappers must not hide a rejection of the chosen value.
         const before = sanitized.slice(0, selected.index).split(/[.!?\n]/).pop()
             .replace(/\\boxed\{\s*$/, '');

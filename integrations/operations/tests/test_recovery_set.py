@@ -20,7 +20,7 @@ from recovery_set.common import digest, save, seal, verify
 from recovery_set.openclaw import AUDIT_LEASE_TIMEOUT, create_backup, stage_home
 from recovery_set.queue import Queue, Uncertain
 from recovery_set.replica import REMOTE, local_retention, replicate
-from recovery_set.validate import validate_hermes
+from recovery_set.validate import isolated, validate_hermes
 import importlib
 capture_module = importlib.import_module('recovery_set.capture')
 from host_jobs import handlers, transport
@@ -35,6 +35,34 @@ class RecoveryTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_database_release_waits_for_the_owned_container(self):
+        (self.root / 'artifacts').mkdir()
+        (self.root / 'artifacts/dump').touch()
+        cid = 'a' * 64
+        inspect = subprocess.CompletedProcess([], 1)
+        create = subprocess.CompletedProcess([], 0, stdout=cid)
+        with patch('recovery_set.validate.subprocess.run', side_effect=[inspect, create]) as docker, \
+                patch('recovery_set.validate.run') as run:
+            with isolated(self.root, 'test-db', 'fixture', ['db'], 'dump') as identity:
+                self.assertEqual(identity, cid)
+            self.assertIn('--init', docker.call_args.args[0])
+            self.assertEqual([c.args[0] for c in run.call_args_list], [
+                ['docker', 'start', cid], ['docker', 'stop', '--time', '120', cid],
+                ['docker', 'rm', '-v', cid]])
+            self.assertEqual(json.loads((self.root / 'test-db.release.private.json').read_bytes()),
+                             {'id': cid, 'stoppedAndRemoved': True})
+
+    def test_unacknowledged_database_shutdown_remains_unknown(self):
+        (self.root / 'artifacts').mkdir()
+        (self.root / 'artifacts/dump').touch()
+        states = [subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0, stdout='b' * 64)]
+        with patch('recovery_set.validate.subprocess.run', side_effect=states), \
+                patch('recovery_set.validate.run', side_effect=[None, RuntimeError('stop')]) as run:
+            with self.assertRaises(Uncertain), isolated(self.root, 'test-db', 'fixture', ['db'], 'dump'):
+                pass
+            self.assertEqual(run.call_count, 2)
+            self.assertFalse((self.root / 'test-db.release.private.json').exists())
 
     def test_openclaw_retries_only_the_original_staged_lease_timeout(self):
         stage = self.root / 'portable-source'

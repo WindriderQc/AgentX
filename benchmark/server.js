@@ -171,7 +171,7 @@ app.get('/', (req, res) => {
       '<link rel="stylesheet" href="/benchmark/css/benchmark-v2-live.css">',
       '<link rel="stylesheet" href="/benchmark/css/model-evidence-experience.css">'
     ].join('\n'),
-    footerJs: '<script type="module" src="/benchmark/js/benchmark-v2/index.js?v=unbenchmarked-models-20260501"></script>\n<script type="module" src="/benchmark/js/benchmark-v2/experience.js"></script>'
+    footerJs: '<script type="module" src="/benchmark/js/benchmark-v2/index.js?v=unbenchmarked-models-20260501"></script>\n<script type="module" src="/benchmark/js/benchmark-v2/experience.js"></script>\n<script type="module" src="/benchmark/js/benchmark-v2/collaboration.js"></script>'
   });
 });
 
@@ -267,7 +267,7 @@ app.get('/results-explorer', (req, res) => {
       '<script src="/benchmark/js/results-explorer-charts.js"></script>',
       '<script src="/benchmark/js/results-explorer-comparison.js"></script>',
       '<script src="/benchmark/js/results-qualification-card.js"></script>',
-      '<script src="/benchmark/js/results-explorer-inspector.js"></script>'
+      '<script type="module" src="/benchmark/js/results-explorer-inspector.js"></script>'
     ].join('\n')
   });
 });

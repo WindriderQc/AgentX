@@ -36,6 +36,8 @@ function loadFrameConfig(env = process.env) {
   const grant = raw.conversationLookupEnabled === undefined && conversationGrant(raw.conversationLookup);
   return { prefix, ...(raw.conversationLookupEnabled === true && raw.conversationLookup === undefined && { conversationLookupEnabled: true }),
     ...(grant && { conversationLookup: grant }),
+    ...(raw.conversationLookupScreens === true && { conversationLookupScreens: true }),
+    ...(raw.conversationLookupMode === 'frame-only' && { conversationLookupMode: 'frame-only' }),
     ...(raw.albumId ? { albumId: raw.albumId } : {}),
     ...(raw.source ? { source: raw.source } : {}),
     idleSeconds: seconds(raw.idleSeconds, 120, 30), intervalSeconds: seconds(raw.intervalSeconds, 30, 5) };
@@ -132,31 +134,50 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
       }
       return asset ? { id: asset.id, src: '/api/photos/frame/' + asset.id + '/image' } : null;
     },
-    async lookup(fileName, signal) {
+    async lookup(query, signal, language = 'fr', exclude) {
       const value = conversationSettings();
-      if (typeof fileName !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N} '\-]{0,79}$/u.test(fileName)) {
+      if (exclude !== undefined && (value.conversationLookupMode !== 'frame-only'
+        || typeof exclude !== 'string' || !UUID.test(exclude))) throw fail();
+      const scope = settings => ({ ...frameFilter(settings), ...(exclude && { id: { ne: exclude } }) });
+      if (typeof query !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N} '\-]{0,79}$/u.test(query)) {
         throw photoError(400, 'PHOTOS_BAD_REQUEST', 'Invalid photo search');
       }
       signal?.throwIfAborted();
       if (value.source === 'owner-library') {
-        const found = await lookupOwnerPhoto(client, value.ownerId, fileName, signal);
+        const found = await lookupOwnerPhoto(client, value.ownerId, query, signal);
         requireGrant(value.grantKey);
         return found && { id: found.id, grantKey: value.grantKey };
       }
-      const filter = { ...frameFilter(value), originalFileName: { like: fileName } };
+      const filter = { ...scope(value), originalFileName: { like: query } };
       const result = await client.json('/search/metadata', { method: 'POST', body: { size: 1, filter } });
-      const rows = result?.assets?.items;
+      let rows = result?.assets?.items;
+      // Only a clean filename miss can start a similarity search. Never
+      // search the whole library and then filter its best result locally.
+      const ranked = value.conversationLookupMode === 'frame-only' && Array.isArray(rows) && rows.length === 0;
+      if (ranked) {
+        signal?.throwIfAborted();
+        const active = conversationSettings();
+        if (active.conversationLookupMode !== 'frame-only') throw fail();
+        const answer = await client.json('/search/smart', { method: 'POST', body: {
+          size: 1, filter: scope(active), query, language: language === 'en' ? 'en' : 'fr'
+        } });
+        rows = answer?.assets?.items;
+      }
       if (!Array.isArray(rows) || rows.length > 1) {
         throw photoError(502, 'PHOTO_FRAME_INVALID_RESULT', 'Photo frame received an invalid result');
       }
-      if (!rows.length || !eligibleInScope(rows[0], value)) return null;
+      if (!rows.length || !eligibleInScope(rows[0], value) || rows[0].id.toLowerCase() === exclude?.toLowerCase()) return null;
       signal?.throwIfAborted();
       const current = await client.json('/assets/' + rows[0].id);
-      if (current?.id !== rows[0].id || typeof current.originalFileName !== 'string'
-        || !current.originalFileName.toLowerCase().includes(fileName.toLowerCase())
-        || !await allowed(current, value)) return null;
+      signal?.throwIfAborted();
+      const active = conversationSettings();
+      if (current?.id !== rows[0].id || active.grantKey !== value.grantKey
+        || ((ranked || exclude) && active.conversationLookupMode !== 'frame-only')
+        || (!ranked && (typeof current.originalFileName !== 'string'
+          || !current.originalFileName.toLowerCase().includes(query.toLowerCase())))
+        || !await allowed(current, active)) return null;
       requireGrant(value.grantKey);
-      return { id: current.id, grantKey: value.grantKey };
+      return { id: current.id, grantKey: value.grantKey, ...(ranked && { ranked: true }) };
     },
     async image(id) {
       await reference(id, settings());
@@ -170,7 +191,10 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
       requireGrant(grantKey);
       const preview = await client.image('/assets/' + id + '/thumbnail?size=preview');
       const clean = await require('./conversationPreview').encode(preview);
-      requireGrant(grantKey);
+      // The image may have left its source, or its grant changed, during download or conversion.
+      const after = requireGrant(grantKey);
+      if (after.source === 'owner-library') await verifyOwnerPhoto(client, after.ownerId, id);
+      else await reference(id, after);
       return clean;
     },
   };

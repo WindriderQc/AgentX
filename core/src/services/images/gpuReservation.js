@@ -7,12 +7,41 @@ const { placementRestored } = require('../benchmarkRuntimeRestore');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const PRINCIPAL = 'core-local-images';
 
+// The snapshot's artifactSize comes from /api/ps, which reports the running
+// allocation. A text reload can change that allocation while the model digest
+// and context stay identical. Accept a change only with full VRAM on both reads.
+function footprintMatches(target, actual) {
+  const before = target.artifactSize, after = actual.size;
+  const priorVram = target.sizeVram, currentVram = actual.size_vram ?? actual.sizeVram;
+  if (![before, after, priorVram, currentVram].every(Number.isSafeInteger)
+      || before <= 0 || after <= 0 || priorVram < 0 || currentVram < 0
+      || priorVram > before || currentVram > after) return false;
+  return before === after || (!isEmbeddingModelName(target.model) && priorVram === before && currentVram === after);
+}
+
+function inventoryMatches(residents, running) {
+  if (running.length !== residents.length || new Set(residents.map(r => r.model)).size !== residents.length) return false;
+  return residents.every(target => {
+    if (typeof target.model !== 'string' || !target.model.trim()
+        || !Number.isSafeInteger(target.contextLength) || target.contextLength <= 0) return false;
+    const actual = running.find(x => (x.name || x.model) === target.model);
+    return actual && typeof target.digest === 'string' && target.digest.trim() && actual.digest === target.digest
+      && footprintMatches(target, actual) && placementRestored(target, actual)
+      && actual.context_length === target.contextLength && benchmarkResidentExpiryMatches(target, actual);
+  });
+}
+
 async function restoreSnapshots(snapshots, assertOwned) {
   for (const [host, snap] of Object.entries(snapshots)) {
     if (!snap?.exact || !Array.isArray(snap.residents) || snap.identityDigest !== benchmarkRuntimeSnapshotIdentity(snap)) throw new Error('Exact GPU snapshot is required');
     const residents = desiredBenchmarkResidents(snap);
     residents.sort((a, b) => Number(isEmbeddingModelName(a.model)) - Number(isEmbeddingModelName(b.model)));
+    await assertOwned();
     const runningBefore = await fetchRunningModelInfosStrict(host);
+    // Recovery may observe a prior successful reload. Verify the whole host
+    // under the same fence before deciding that no mutation is necessary.
+    await assertOwned();
+    if (inventoryMatches(residents, runningBefore)) continue;
     if (runningBefore.some(x => !residents.some(r => r.model === (x.name || x.model)))) throw new Error('Unexpected GPU resident prevents restoration');
     for (const resident of residents) {
       await assertOwned();
@@ -44,12 +73,7 @@ async function restoreSnapshots(snapshots, assertOwned) {
     }
     await assertOwned();
     const running = await fetchRunningModelInfosStrict(host);
-    if (running.length !== residents.length || !residents.every(target => {
-      const actual = running.find(x => (x.name || x.model) === target.model);
-      return actual && actual.digest === target.digest && Number(actual.size) === target.artifactSize
-        && actual.context_length === target.contextLength && placementRestored(target, actual)
-        && benchmarkResidentExpiryMatches(target, actual);
-    })) throw new Error('GPU resident restoration is unverified');
+    if (!inventoryMatches(residents, running)) throw new Error('GPU resident restoration is unverified');
   }
 }
 

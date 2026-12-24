@@ -185,6 +185,22 @@ function keyingBand(results) {
     return band;
 }
 
+// scoreCalibrationCases records errors in tenths. Sum them as integers so
+// the exact boundary is inclusive even when the binary sum drifts upward.
+function errorTenths(rows) {
+    let total = 0;
+    for (const { abs_diff } of rows) {
+        if (!Number.isFinite(abs_diff) || abs_diff < 0 || !Number.isSafeInteger(abs_diff * 10)) return null;
+        total += abs_diff * 10;
+    }
+    return total;
+}
+
+function exceedsMaeLimit(tenths, count) {
+    return !Number.isSafeInteger(tenths) || tenths < 0 || !Number.isSafeInteger(count) || count <= 0
+        || tenths > QUALIFICATION_CRITERIA.mae_max * 10 * count;
+}
+
 /**
  * Statistics for one accuracy-calibration run. `results` are the per-case rows
  * returned by the route; `total` is the size of the calibration set.
@@ -296,6 +312,11 @@ function summarizeAccuracyCalibration(results, total) {
         agreement_rate: agreementRate,
         correlation,
         ordering,
+        qualification_counts: {
+            absolute_error_tenths: errorTenths(successful),
+            comparable_pairs: comparablePairs,
+            ordered_half_pairs: 2 * orderedPairs + tiedPairs
+        },
         tier_breakdown: tierBreakdown,
         scoring_methods: scoringMethods,
         identity,
@@ -312,7 +333,7 @@ function summarizeAccuracyCalibration(results, total) {
 const QUALIFICATION_CRITERIA = Object.freeze({
     ordering_ties_half_min: 85,
     mae_max: 1.5,
-    identity: 'every reference answer earns full marks',
+    identity: 'every identical reference answer earns full marks within the case tolerance (default 1 point)',
     attention: 'no failed known-answer probe'
 });
 
@@ -323,8 +344,19 @@ function qualificationFailures(summary) {
     const failures = [];
     if (!(summary.total > 0) || summary.scored !== summary.total) failures.push('incomplete');
     const ordering = summary.ordering?.accuracy_ties_half;
-    if (!Number.isFinite(ordering) || ordering < QUALIFICATION_CRITERIA.ordering_ties_half_min) failures.push('ordering');
-    if (!Number.isFinite(summary.mae) || summary.mae > QUALIFICATION_CRITERIA.mae_max) failures.push('mae');
+    const counts = summary.qualification_counts;
+    // Rounded metrics are still published for display. Summaries made before
+    // these counts existed keep their original decision when reconciled.
+    const minimum = QUALIFICATION_CRITERIA.ordering_ties_half_min;
+    const ordered = counts
+        ? Number.isSafeInteger(counts.comparable_pairs) && counts.comparable_pairs > 0
+            && Number.isSafeInteger(counts.ordered_half_pairs)
+            && 100 * counts.ordered_half_pairs >= minimum * 2 * counts.comparable_pairs
+        : ordering >= minimum;
+    if (!Number.isFinite(ordering) || !ordered) failures.push('ordering');
+    const highError = counts ? exceedsMaeLimit(counts.absolute_error_tenths, summary.scored)
+        : summary.mae > QUALIFICATION_CRITERIA.mae_max;
+    if (!Number.isFinite(summary.mae) || highError) failures.push('mae');
     // A pipeline that marks down the reference answer itself is not qualified,
     // whatever its averages; summaries without identity cases pass this test.
     if (summary.identity && summary.identity.full_marks !== summary.identity.total) failures.push('identity');
@@ -340,6 +372,8 @@ module.exports = {
     QUALIFICATION_CRITERIA,
     SCALE_MAXIMUM,
     isAccuracyCalibrationValid,
+    errorTenths,
+    exceedsMaeLimit,
     qualificationFailures,
     calibrationPrompt,
     isIdentityCase,

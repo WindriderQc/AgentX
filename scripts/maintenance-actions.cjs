@@ -4,13 +4,15 @@
 // Bounded maintenance actions for a running AgentX instance (#8).
 //
 // A closed list of named actions, never a free shell. Each mutating action
-// takes the instance's LEAD.md lease, refuses while it is held or while work
+// claims its full LEAD.md scope, refuses while a conflict or protected work
 // is active, does one well-defined thing through the existing launcher and
 // Core contracts, releases the lease with a note and prints a JSON receipt.
 //
 //   ./agentx action status
 //   ./agentx action reload-openclaw-status --request-id <original-id> [--wait-minutes 0]
-//   ./agentx action lease --actor <who> --claim <purpose> | --release <summary>
+//   ./agentx action lease --dry-run [--resources <list>]
+//   ./agentx action lease --actor <who> --claim <purpose> [--resources <list>] [--queue-minutes 5]
+//   ./agentx action lease --actor <who> --release <summary> [--lease-id <uuid>]
 //   ./agentx action deploy --actor <who> --services core,benchmark [--revision origin/main] [--wait-minutes 10] [--queue-minutes 0]
 //   ./agentx action recover-quarantine --actor <who> --host http://127.0.0.1:11434
 //   ./agentx action reconcile-quarantine --actor <who> --host <ollama url>
@@ -46,13 +48,8 @@ const READ_ONLY = Object.freeze(['status', 'benchmark-batch-status', 'reload-ope
 const OWN_LEASE = Object.freeze(['deploy', 'lease', 'reconcile-quarantine', 'benchmark-batch-prepare', 'benchmark-batch-start']);
 const RESTART_CONFIRMATION = 'OLLAMA_RUNTIME_RESTARTED_AND_PRIOR_REQUESTS_TERMINATED';
 
-class ActionError extends Error {
-  constructor(message, { exitCode = 1, outcome = 'failed', details = {} } = {}) {
-    super(message);
-    Object.assign(this, { exitCode, outcome, details });
-  }
-}
-const refuse = (message, details) => new ActionError(message, { exitCode: 4, outcome: 'refused', details });
+const { ActionError, refuse, usage, readLead, acquireLead, releaseLead, lease, summary, leadRefusal,
+  deployResources, preview, waitForChange, queueMinutes } = require('./maintenance-leases.cjs');
 
 function parseArgs(argv) {
   const [action, ...rest] = argv;
@@ -60,6 +57,15 @@ function parseArgs(argv) {
   for (let i = 0; i < rest.length; i += 1) {
     const key = rest[i];
     if (!/^--[a-z][a-z-]*$/.test(key)) throw new ActionError(`Unexpected argument: ${key}`, { exitCode: 2 });
+    if (Object.hasOwn(options, key.slice(2))) throw usage('Duplicate option: ' + key);
+    if (key === '--dry-run') {
+      if (!['lease', 'deploy'].includes(action)) throw usage('Only lease and deploy support --dry-run');
+      options['dry-run'] = true;
+      continue;
+    }
+    if (action !== 'lease' && ['--resources', '--lease-id', '--estimate-minutes'].includes(key)) {
+      throw usage('Only explicit lease claims choose their scope and duration');
+    }
     const value = rest[i + 1];
     if (value === undefined || value.startsWith('--')) throw new ActionError(`${key} needs a value`, { exitCode: 2 });
     options[key.slice(2)] = value;
@@ -75,86 +81,6 @@ function parseServices(value) {
   const unknown = services.filter(s => !DEPLOYABLE.includes(s));
   if (unknown.length) throw new ActionError(`Not deployable: ${unknown.join(', ')} (allowed: ${DEPLOYABLE.join(', ')})`, { exitCode: 2 });
   return [...new Set(services)];
-}
-
-// --- LEAD.md: line 2 holder, line 3 since, line 4 notes (newest first) ---------------
-
-function readLead(file) {
-  const lines = fs.readFileSync(file, 'utf8').split('\n');
-  const field = (index, name) => {
-    const match = new RegExp(`^${name}:\\s?(.*)$`).exec(lines[index] || '');
-    if (!match) throw new ActionError(`${file} line ${index + 1} is not "${name}:"`);
-    return match[1];
-  };
-  return { lines, heldBy: field(1, 'held_by').trim(), since: field(2, 'since').trim(), notes: field(3, 'notes') };
-}
-
-function writeLead(file, lead, { heldBy, since, note }) {
-  const lines = [...lead.lines];
-  lines[1] = `held_by: ${heldBy}`;
-  lines[2] = `since: ${since}`;
-  lines[3] = `notes: ${note}${lead.notes ? ` || ${lead.notes}` : ''}`;
-  const temporary = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, lines.join('\n'), { mode: fs.statSync(file).mode & 0o777 });
-  fs.renameSync(temporary, file);
-}
-
-const minute = (now = new Date()) => now.toISOString().slice(0, 16) + 'Z';
-
-const leadRefusal = lead => (lead.heldBy === 'none' ? null : refuse(`LEAD.md is held by ${lead.heldBy} since ${lead.since}`, { heldBy: lead.heldBy }));
-
-function acquireLead(file, actor, purpose, now = new Date()) {
-  return withLeadWriter(file, () => {
-    const lead = readLead(file);
-    const held = leadRefusal(lead);
-    if (held) throw held;
-    const holder = `agentx-action (${actor})`;
-    writeLead(file, lead, { heldBy: holder, since: minute(now), note: `${minute(now)} ${holder}: ${purpose}` });
-    return holder;
-  });
-}
-
-function releaseLead(file, holder, summary, now = new Date()) {
-  return withLeadWriter(file, () => {
-    const lead = readLead(file);
-    if (lead.heldBy !== holder) return false;
-    writeLead(file, lead, { heldBy: 'none', since: '', note: `${minute(now)} ${holder}: ${summary} Released.` });
-    return true;
-  });
-}
-
-// Serialize the read/rename pair between independent action processes. A dead
-// writer's sidecar remains visible; age never authorizes removing it.
-function withLeadWriter(file, action) {
-  const lock = `${file}.writer-lock`;
-  let fd;
-  try { fd = fs.openSync(lock, 'wx', 0o600); }
-  catch (error) {
-    if (error.code === 'EEXIST') throw refuse('The LEAD.md writer is busy or requires operator recovery.');
-    throw error;
-  }
-  try {
-    fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }) + '\n');
-    return action();
-  }
-  finally { fs.closeSync(fd); fs.unlinkSync(lock); }
-}
-
-function lease(config, options) {
-  const usage = message => new ActionError(message, { exitCode: 2 });
-  if (Object.keys(options).some(key => !['actor', 'claim', 'release'].includes(key))) throw usage('lease accepts only --actor and exactly one of --claim or --release');
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.:@/-]{0,99}$/.test(options.actor || '')) throw usage('--actor needs a stable identifier of 1 to 100 characters');
-  if (Object.hasOwn(options, 'claim') === Object.hasOwn(options, 'release')) throw usage('Choose exactly one of --claim or --release');
-  const note = options.claim ?? options.release;
-  if (!note?.trim() || note.length > 2000 || /[\u0000-\u001f\u007f]/.test(note)) throw usage('The lease note needs one nonempty line of at most 2000 characters');
-  let holder = `agentx-action (${options.actor})`;
-  if (options.claim != null) holder = acquireLead(config.leadFile, options.actor, note.trim());
-  else if (!releaseLead(config.leadFile, holder, note.trim())) {
-    const lead = readLead(config.leadFile);
-    throw refuse('Only the current LEAD.md holder can release this lease.', { heldBy: lead.heldBy });
-  }
-  return { operation: options.claim != null ? 'claim' : 'release', holder,
-    lease: (({ heldBy, since }) => ({ heldBy, since }))(readLead(config.leadFile)) };
 }
 
 // --- Instance, processes and HTTP -----------------------------------------------------
@@ -239,7 +165,7 @@ async function status(config) {
   return {
     checkout: { head, dirty }, services,
     coordination: core ? await activeWork(core).catch(e => ({ error: e.message })) : { error: 'Core not published' },
-    lease: config.leadFile ? (({ heldBy, since }) => ({ heldBy, since }))(readLead(config.leadFile)) : null,
+    lease: config.leadFile ? summary(readLead(config.leadFile)) : null,
     deploysRunning: deployProcesses()
   };
 }
@@ -280,12 +206,6 @@ async function recreateWhenIdle({ recreate, waitIdle, services = [], deadline, n
 function waitMinutes(value) {
   const minutes = Number(value ?? 10);
   if (!Number.isFinite(minutes) || minutes <= 0) throw new ActionError('--wait-minutes needs a positive number', { exitCode: 2 });
-  return minutes;
-}
-
-function queueMinutes(value) {
-  const minutes = Number(value ?? 0);
-  if (!Number.isFinite(minutes) || minutes < 0) throw new ActionError('--queue-minutes needs zero or a positive number', { exitCode: 2 });
   return minutes;
 }
 
@@ -366,21 +286,29 @@ const QUEUE_RETRY_MS = 10_000;
 async function deployTurn({ blocker, served, acquire, deadline, now = Date.now, pause = sleep, retryMs = QUEUE_RETRY_MS }) {
   for (;;) {
     const blocked = blocker();
-    const last = now() + retryMs >= deadline;
-    if (blocked && last) throw blocked;
+    if (blocked && (now() >= deadline || blocked.details?.blockers?.some(b => b.sameActor))) throw blocked;
     const live = await served();
     if (live) return { served: live };
     if (!blocked) {
       try { return { holder: acquire() }; } catch (error) {
-        if (error.outcome !== 'refused' || last) throw error;
+        if (error.outcome !== 'refused' || now() >= deadline) throw error;
       }
     }
-    await pause(retryMs);
+    await pause(Math.max(0, Math.min(retryMs, deadline - now())));
   }
 }
 
 async function deploy(config, options, takeLead) {
   const services = parseServices(options.services);
+  const scope = deployResources(services);
+  if (options['dry-run']) {
+    if (Object.keys(options).some(k => !['dry-run', 'actor', 'services', 'revision', 'queue-minutes', 'wait-minutes'].includes(k))) {
+      throw usage('Invalid option for deployment preview');
+    }
+    const result = preview(config.leadFile, scope, options.actor);
+    const running = deployProcesses();
+    return running.length ? { ...result, available: false, unblocked: [], deploysRunning: running } : result;
+  }
   const waitMs = waitMinutes(options['wait-minutes']) * 60_000;
   const queueMs = queueMinutes(options['queue-minutes']) * 60_000;
   const target = options.revision || 'origin/main';
@@ -388,25 +316,34 @@ async function deploy(config, options, takeLead) {
     run('git', ['fetch', '--quiet', 'origin']);
     return run('git', ['rev-parse', '--verify', `${target}^{commit}`]).output.trim();
   };
-  let wanted = null;
+  let wanted = null, observedInode;
   const turn = await deployTurn({
     blocker: () => {
-      const held = leadRefusal(readLead(config.leadFile));
+      observedInode = fs.statSync(config.leadFile).ino;
+      const held = leadRefusal(readLead(config.leadFile), scope, options.actor);
       if (held) return held;
       const processes = deployProcesses();
       return processes.length ? refuse('Another deploy is running', { processes }) : null;
     },
     // Leaving without the lease also needs the checkout on the wanted commit: native jobs run from it.
     served: async () => {
-      wanted ??= resolveTarget();
+      // No git fetch or checkout changes without the product lease. An
+      // immutable SHA or the published main tip can be compared read-only.
+      if (!wanted) {
+        if (/^[0-9a-f]{40}$/.test(target)) wanted = target;
+        else if (target === 'origin/main') wanted = run('git', ['ls-remote', 'origin', 'refs/heads/main'],
+          { stdoutOnly: true }).output.trim().split(/\s+/)[0];
+        if (!/^[0-9a-f]{40}$/.test(wanted || '')) return null;
+      }
       return descends(run('git', ['rev-parse', 'HEAD']).output.trim(), wanted) ? alreadyServed(config, services, wanted) : null;
     },
-    acquire: takeLead,
+    acquire: () => takeLead('deploy ' + services.join(','), scope),
+    pause: ms => waitForChange(config.leadFile, ms, observedInode),
     deadline: Date.now() + queueMs
   });
   if (turn.served) return { revision: wanted, services, served: turn.served, alreadyServed: true };
   if (run('git', ['status', '--porcelain']).output.trim()) throw refuse('The instance checkout has local changes');
-  // Fetched again: this deploy carries what was merged while it queued.
+  // Fetch under the checkout lease: this deploy carries what was merged while it queued.
   const revision = resolveTarget();
   // Only a revision already on the public main branch, reachable by fast-forward.
   if (!descends('origin/main', revision)) throw refuse(`${target} is not on origin/main`);
@@ -520,8 +457,21 @@ function writeReceipt(config, receipt) {
   if (!config?.receiptsDir) return null;
   fs.mkdirSync(config.receiptsDir, { recursive: true });
   const file = path.join(config.receiptsDir, `${receipt.startedAt.replace(/[:.]/g, '-')}-${receipt.action}.json`);
-  fs.writeFileSync(file, `${JSON.stringify(receipt, null, 2)}\n`);
-  return file;
+  const body = JSON.stringify(receipt, null, 2) + '\n';
+  try { fs.writeFileSync(file, body, { flag: 'wx', mode: 0o600 }); return file; }
+  catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    const unique = file.slice(0, -5) + '-' + require('node:crypto').randomUUID() + '.json';
+    fs.writeFileSync(unique, body, { flag: 'wx', mode: 0o600 });
+    return unique;
+  }
+}
+
+function automaticScope(action) {
+  // Runtime admission, model availability and workload ownership remain native.
+  if (['benchmark-batch-start', 'recalibrate-judges'].includes(action)) return ['service:benchmark', 'service:core'];
+  if (action === 'judge-calibration-control') return ['checkout:product', 'service:benchmark', 'service:core'];
+  return undefined; // A host reset or other unclassified action stays global.
 }
 
 async function main(argv = process.argv.slice(2)) {
@@ -533,8 +483,9 @@ async function main(argv = process.argv.slice(2)) {
     actor = parsed.options.actor || null;
     const mutating = !READ_ONLY.includes(action);
     config = instance(process.env, { mutating });
-    if (mutating && !parsed.options.actor) throw new ActionError('--actor names who requested the action', { exitCode: 2 });
-    const takeLead = (purpose = `${action} ${JSON.stringify(parsed.options)}`) => (holder = acquireLead(config.leadFile, parsed.options.actor, purpose));
+    if (mutating && !parsed.options['dry-run'] && !parsed.options.actor) throw new ActionError('--actor names who requested the action', { exitCode: 2 });
+    const takeLead = (purpose = action, scope = automaticScope(action)) =>
+      (holder = acquireLead(config.leadFile, actor, purpose, new Date(), scope));
     // A deploy takes the lease itself, once its turn comes and something is left to deploy.
     if (mutating && !OWN_LEASE.includes(action)) takeLead();
     const handler = { status, lease, deploy, 'reload-openclaw': (cfg, opts) => reloadOpenclaw(cfg, opts, ActionError),
@@ -555,15 +506,18 @@ async function main(argv = process.argv.slice(2)) {
   } finally {
     if (holder) {
       const done = receipt?.result?.revision ? `${action} completed at ${receipt.result.revision.slice(0, 9)}.` : `${action} completed.`;
-      try { releaseLead(config.leadFile, holder, receipt?.outcome === 'completed' ? done : `${action} ${receipt?.outcome}: ${receipt?.reason}`); }
+      if (holder.leaseId) receipt.maintenance = { leaseId: holder.leaseId, resources: holder.resources };
+      try {
+        if (!releaseLead(config.leadFile, holder, receipt?.outcome === 'completed' ? done : `${action} ${receipt?.outcome}: ${receipt?.reason}`)) throw new Error('Lease ownership changed');
+      }
       catch (error) { receipt.leaseReleaseError = error.message; }
     }
   }
-  if (!READ_ONLY.includes(action) && !(action === 'reconcile-quarantine' && !holder)) receipt.file = writeReceipt(config, receipt);
+  if (!argv.includes('--dry-run') && !READ_ONLY.includes(action) && !(action === 'reconcile-quarantine' && !holder)) receipt.file = writeReceipt(config, receipt);
   process.stdout.write(`${JSON.stringify(receipt, null, 2)}\n`);
   return receipt.outcome === 'completed' ? 0 : receipt.exitCode || 1;
 }
 
 if (require.main === module) main().then(code => { process.exitCode = code; });
 
-module.exports = { main, parseArgs, parseServices, waitMinutes, queueMinutes, recreateWhenIdle, awaitServed, deployTurn, alreadyServed, imageSources, readLead, acquireLead, releaseLead, instance, launcherEnv, http, ActionError, DEPLOYABLE, ACTIONS };
+module.exports = { main, parseArgs, parseServices, waitMinutes, queueMinutes, recreateWhenIdle, awaitServed, deployTurn, alreadyServed, imageSources, readLead, acquireLead, releaseLead, instance, launcherEnv, http, ActionError, DEPLOYABLE, ACTIONS, automaticScope };

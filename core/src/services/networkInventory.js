@@ -38,8 +38,27 @@ function projectInventory({ devicesBody, agentsBody, scope = 'online', now = new
   const summary = devicesBody?.summary || {};
   const onlineTtlMs = Number(summary.onlineTtlMs) > 0 ? Number(summary.onlineTtlMs) : 30 * 60000;
   const scanners = Array.isArray(agentsBody?.scanners) ? agentsBody.scanners : [];
-  const lastScanMs = scanners.map((agent) => time(agent.lastScanAt)).filter(Boolean).sort((a, b) => b - a)[0] || null;
+  const expected = scanners.filter(agent => !agent.retiredAt && agent.state !== 'retired');
+  const scans = expected.map(agent => time(agent.lastScanAt)).filter(ms => ms && ms <= nowMs);
+  const lastScanMs = scans.length ? Math.max(...scans) : null;
   const fresh = freshness(lastScanMs, onlineTtlMs, nowMs);
+  // Data owns the observation window. Fall back to the old registry format
+  // during a rolling upgrade, but never count a retired observation.
+  const coverage = agentsBody?.coverage;
+  const staleCollectors = expected.filter(agent => {
+    const last = time(agent.lastScanAt);
+    return !last || last > nowMs || nowMs - last > onlineTtlMs;
+  }).length;
+  if (coverage) {
+    const ratio = coverage.covered + '/' + coverage.expected;
+    if (!coverage.expected) fresh.text += ' Aucun collecteur attendu.';
+    else if (coverage.status === 'complete') fresh.text += ' Couverture complète (' + ratio + ').';
+    else fresh.text += ' Couverture ' + (coverage.covered ? 'partielle' : 'indisponible') + ' (' + ratio + ').';
+    if (coverage.retired) fresh.text += ' Collecteurs archivés : ' + coverage.retired + '.';
+  } else if (!fresh.stale && staleCollectors) {
+    fresh.text += ' Couverture partielle (' + staleCollectors + '/' + expected.length +
+      ' collecteurs sans relevé récent).';
+  }
 
   const rows = devices.map((device) => {
     const known = Boolean(String(device.alias || '').trim() || device.knownAt);
@@ -49,6 +68,7 @@ function projectInventory({ devicesBody, agentsBody, scope = 'online', now = new
       ip: device.ip || null,
       mac: device.mac || null,
       vendor: device.vendor || null,
+      identityConflict: Boolean(device.identityConflict),
       state: device.observation?.state || 'never_confirmed',
       known,
       firstSeen: device.firstSeen || null,
@@ -61,6 +81,8 @@ function projectInventory({ devicesBody, agentsBody, scope = 'online', now = new
   return {
     freshness: fresh.text,
     stale: fresh.stale,
+    staleCollectors,
+    coverage,
     lastScanAt: lastScanMs ? new Date(lastScanMs).toISOString() : null,
     counts: {
       total: rows.length,

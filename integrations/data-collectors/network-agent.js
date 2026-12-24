@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * AIOps native Data network collector.
+ * AgentX native Data network collector.
  *
  * Runs `nmap` on the REAL LAN — where it can actually ARP-discover devices —
  * and feeds results to the data service. The data container cannot see the LAN
@@ -25,7 +25,7 @@ const os = require('os');
 const fs = require('fs');
 const { execFile } = require('child_process');
 
-const VERSION = 'net-1.1.0';
+const VERSION = 'net-1.2.0';
 
 // Resolve the nmap binary. On Windows the Nmap installer often does NOT add
 // itself to PATH, so `execFile('nmap')` would ENOENT even with nmap installed.
@@ -136,7 +136,7 @@ async function runDiscovery(cidr, run = runNmap) {
 }
 
 /** POST results (raw nmap XML preferred; the data service parses) to the ingest endpoint. */
-async function postResults({ requestId, xml, devices, note, pruneMissing }) {
+async function postResults({ requestId, xml, devices, note, sweepStartedAt }) {
   const body = {
     scannerId: SCANNER_ID,
     scanSource: SCANNER_ID,
@@ -146,7 +146,9 @@ async function postResults({ requestId, xml, devices, note, pruneMissing }) {
     agentVersion: VERSION,
     cidr: SCAN_CIDR,
     capabilities: { nmap: true, privileged: isElevated() },
-    pruneMissing: pruneMissing === true ? true : PRUNE
+    // Only a scheduled, complete sweep can supply negative evidence.
+    sweepStartedAt,
+    pruneMissing: Boolean(sweepStartedAt && !requestId && PRUNE)
   };
   if (requestId) body.requestId = requestId;
   if (xml && xml.trim()) {
@@ -244,8 +246,9 @@ async function sweep() {
   return runScan(async () => {
     console.log(`[${ts()}] background sweep ${SCAN_CIDR}`);
     try {
+      const sweepStartedAt = Date.now();
       const xml = await runDiscovery(SCAN_CIDR);
-      const summary = await postResults({ xml, pruneMissing: PRUNE });
+      const summary = await postResults({ xml, sweepStartedAt });
       console.log(`[${ts()}] sweep → discovered=${summary.discovered ?? '?'} updated=${summary.updated ?? '?'}`);
     } catch (err) {
       console.error(`[${ts()}] sweep failed: ${err.message}`);

@@ -16,14 +16,19 @@ const mathExpression = require('../../public/js/math-expression');
 const DISPLAYED_TURNS = 500;
 
 function createBrowserSessionControls({
-  personas, conversations, envelope, cleanText, fail, activePersonaTurns,
-  validClientTurnId, nestorClient, memberWork = null, desktopHistory, reconcileConversation = null
+  personas, conversations, envelope, cleanText, fail, activePersonaTurns, openCodeAvailable = false,
+  validClientTurnId, nestorClient, retired = () => false, archiveWorks, memberWork = null, desktopHistory, reconcileConversation = null
 }) {
+  const localOnly = session => session.backend === 'opencode' && !openCodeAvailable;
+  const browserSession = session => localOnly(session)
+    ? { ...publicSession(session), readOnly: true, openCodeSessionId: null } : publicSession(session);
+
   // modeId narrows a space to the one mode its turn route accepts, so nothing it
   // lists or resumes is refused on the first turn.
   function registerBrowserSessionControls(prefix, packId, scopeId, router = personas, consumer = null, modeId = null) {
     const sessionScope = consumer === 'llmx' ? llmx.sessionScope(scopeId === 'family' ? 'family' : 'personal')
       : { packId, ...(scopeId ? { scopeId } : {}), ...(modeId ? { modeId } : {}) };
+    if (!consumer) require('./retired-history').registerRetiredHistory(router, prefix, { conversations, fail, envelope, retired, archiveWorks });
     router.get(`${prefix}/sessions/recent`, async (req, res) => {
       try {
         const limit = Math.max(1, Math.min(Number(req.query.limit) || 3, 5));
@@ -31,7 +36,7 @@ function createBrowserSessionControls({
         const personaOnly = req.query.personaOnly === 'true';
         const sessions = await conversations.listSessions({
           ...sessionScope,
-          status: 'active',
+          status: 'active', ...(retired() && { backend: { $ne: 'openclaw' } }),
           turnCount: { $gt: 0 }, ...(Date.parse(req.query.before) ? { lastTurnAt: { $lt: new Date(req.query.before) } } : {}), // older page
           ...(personaOnly ? { 'persona.id': { $exists: true, $ne: '' } } : {})
         }, { sort: { lastTurnAt: -1, createdAt: -1 }, limit: limit * 3 });
@@ -39,7 +44,7 @@ function createBrowserSessionControls({
           && (!personaOnly || session.persona?.id)).slice(0, limit);
         return envelope(res, {
           sessions: await Promise.all(resumable.map(async session => {
-            const result = publicSession(session);
+            const result = browserSession(session);
             if (!personaOnly && req.query.preview !== 'true') return result; // previews without narrowing
             // At most five indexed, session-scoped reads of the latest audit row.
             const [last] = await loadSessionAuditRows(conversations, session, { historyTurns: 2 });
@@ -67,6 +72,9 @@ function createBrowserSessionControls({
           status: 'active'
         });
         if (!session) return fail(res, 404, 'Conversation not found in this space', 'VOICE_PERSONA_SESSION_NOT_FOUND');
+        if (session.backend === 'openclaw' && retired() && req.query?.turnId === undefined) {
+          return fail(res, 409, 'This conversation is read-only. Open it in the archive.', 'HOUSEHOLD_ENGINE_UNAVAILABLE');
+        }
         if (session.ephemeral) return fail(res, 404, 'Ephemeral context is not retained history.', 'VOICE_PERSONA_SESSION_NOT_FOUND');
         const pack = packById(packId);
         if (!pack.modes.some((mode) => mode.id === session.modeId)) {
@@ -76,7 +84,7 @@ function createBrowserSessionControls({
         // import a Desktop prompt into personal memory on a background refresh.
         if (req.query?.desktop === '1') {
           res.set?.('Cache-Control', 'private, no-store');
-          if (consumer || packId !== 'personal_operator' || session.backend !== 'opencode' || !desktopHistory) {
+          if (consumer || packId !== 'personal_operator' || session.backend !== 'opencode' || !openCodeAvailable || !desktopHistory) {
             return fail(res, 404, 'Desktop history unavailable.');
           }
           try {
@@ -87,7 +95,8 @@ function createBrowserSessionControls({
             return fail(res, 503, 'Historique OpenCode temporairement indisponible.', 'OPENCODE_HISTORY_UNAVAILABLE');
           }
         }
-        const recoverable = reconcileConversation && !(['opencode', 'hermes'].includes(session.backend) && activePersonaTurns?.has(session.sessionId));
+        // Even a local reconcile can publish a pending turn. Retired histories must be inert.
+        const recoverable = !localOnly(session) && reconcileConversation && !(['opencode', 'hermes'].includes(session.backend) && activePersonaTurns?.has(session.sessionId));
         if (req.query?.turnId !== undefined) {
           const { turnId } = req.query;
           if (prefix !== '/private' || consumer || session.scopeId !== 'personal' || !validClientTurnId(turnId)) {
@@ -120,7 +129,7 @@ function createBrowserSessionControls({
           }
         }
         return envelope(res, {
-          session: { ...publicSession(session), ...(consumer === 'llmx' ? { llmx: { schemaVersion: 1, opening: llmx.publicOpening(session.llmx.opening, activePersonaTurns.has(session.sessionId)) } } : {}) },
+          session: { ...browserSession(session), ...(consumer === 'llmx' ? { llmx: { schemaVersion: 1, opening: llmx.publicOpening(session.llmx.opening, activePersonaTurns.has(session.sessionId)) } } : {}) },
           turns: rows.slice().reverse().map(publicAudit),
           history: sessionHistoryMessages(rows, pack),
           ...(consumer === 'llmx' ? { lastReply } : {}),

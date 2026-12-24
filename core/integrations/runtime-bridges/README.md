@@ -102,22 +102,51 @@ Set `model_context_window` to the principal route's context. Codex warns that
 it has no metadata for `agentx-primary`; the warning is harmless.
 
 Every door sends inline images to a model that reads them. When the routed
-model does not, Core refuses before admission and the gateway asks OpenClaw
-Main (below) to describe the images, then runs the request with that text in
+model does not, Core refuses before admission and the gateway asks AgentX
+to describe the images, then runs the request with that text in
 their place (`X-AgentX-Images-Described: true`). Remote image URLs are refused.
 
 Hermes therefore sends images natively: in its profile, `model.base_url` is
 `/api/llm/v1`, `model.default` is `agentx-primary`, `model.supports_vision` is
 `true`, `agent.image_input_mode` is `native`, and `auxiliary.vision` uses the
 same base URL and model for its vision tool. The description fallback sends
-inline image bytes to OpenClaw Main through Core's existing agent execution
-source and uses only a verified completed answer; Main's local model requests
-retain the OpenClaw-to-Core admission and telemetry path.
+inline bytes to Core's local principal pin through trusted inference.
+Each batch requires terminal output and a matching admission release.
+Unknown outcomes stop the request. Waiting for a later admission never
+replays a previous batch.
 
 Hermes's provider fallback list is owned by Hermes. The runtime export
 (`/api/nerve-center/agent-runtime-config/export`) gives Hermes `agentx-primary`
 unless `HERMES_AUTHORITY_MODEL` names another model, so a principal switch
 never leaves Hermes on the previous model.
+
+### Scheduled work on the principal model
+
+An OpenClaw provider dedicated to time-sensitive tasks such as mail triage
+can send `x-agentx-workload-yield: wait` on `/api/chat` and `/api/generate`
+with `agentx-primary`. Keep its fallback list empty and omit the conversation
+and busy-reply headers. Core checks the model, pin and reservation normally.
+Only a retryable workload reservation before dispatch requests a yield.
+The owner keeps its claims and pauses between requests once all its in-flight
+work has settled. This includes a judge reserved on a separate host.
+
+The principal role and workload share one 45-second wait budget per inference.
+Before dispatch, Core checks a temporarily unresolved principal again every
+five seconds for `none_active`, `transitional` and `topology_switch_in_progress`.
+The principal read joins an ongoing refresh or awaits a new snapshot when the
+held one is five seconds old. A conflict, an invalid declaration, a missing
+pin on a resolved target or a group with no configured mode capable of serving
+the role fails immediately. Every attempt uses the normal role and pin checks.
+Once inference starts the bridge never repeats the resolution loop.
+
+After a successful response the
+same Core process allows 20 seconds for another tool call on that host while
+the workload is yielding. A provider deadline or disconnect can end the wait
+sooner. A long prompt, an owner without a yield point or a manual claim can
+still return 409. The job gets no substitute answer. No tool, partial stream
+or uncertain generation is replayed. Embeddings, benchmark cells, coding and
+report providers and explicit model selections do not opt in through this
+header. The default provider behavior is unchanged.
 
 ### Ollama conversation providers
 
@@ -177,7 +206,36 @@ Set private values through the external `AGENTX_ENV_FILE`; Compose forwards the
 supported integration variables. Mount external inventories read-only through
 `AGENTX_COMPOSE_OVERRIDE` and set `AGENTX_INSTANCE_ROOT` to their container path.
 Its optional `config/agent-registry.yml`, `SCHEDULED.md` and old coordination evidence are read-only projection inputs.
-Its optional `config/agent-ops-new-member.json` gives the agent runtime's entry
+Agent Ops and the full `ecosystem_snapshot` view identify Hermes as the active
+agent runtime and OpenClaw as the retiring runtime. Historical registry labels
+do not determine readiness. Hermes requires fresh evidence of a running gateway
+from `/api/hermes/status`. OpenClaw retains its own observed status until retirement.
+
+Once all legacy jobs are disabled and their receipts reconciled, set
+`AGENTX_OPENCLAW_RETIRED=true` in Core. The default is false. Clear legacy
+gateway, inventory and execution credentials and stop external cron mirror
+and usage collectors. Keep `AGENTX_OPERATIONS_SSH_*`, explicit credential
+hosts `SECRETARY_MAIL_SSH_TARGET` and `GOOGLE_CALENDAR_SSH_TARGET`, and
+their key and known-host mounts. Coding probes use the Operations SSH
+settings with their own configured target.
+
+In this mode Core returns HTTP 410 on `/api/openclaw` and its child routes.
+The local Ollama protocol adapter is independent of the retired control UI.
+Agent Ops skips the historical manifest and schedule, reads the Operations
+observer snapshot and checks its supervisor heartbeat. A heartbeat older
+than three minutes degrades the source. The jobs view retains inert archive
+rows. Each configured Hermes consultation and each Household lane selecting
+Hermes has a bounded unauthenticated GET to `/health` with no redirects and
+a 15-second shared cache. This verifies the listener only. CLI-only agents
+remain registry declarations. No model or native session is started.
+
+Verify `/api/agent-ops` reports `openclawRetired`, `sources.operations`,
+`sources.hermesProfiles` and the independent `sources.hermes` dashboard
+status. Check `/api/automations` for active AgentX jobs and scheduled receipts.
+The [report migration](../../../integrations/operations/README.md#scheduled-reports)
+must be done separately on the worker.
+
+The optional `config/agent-ops-new-member.json` gives the agent runtime's entry
 format to the Agent Ops new-member guide: `{ runtime, entryPath, entry, notes[] }`,
 where `entry` may use `{{id}}`, `{{name}}` and `{{model}}` in keys and strings.
 Without it, the guide prepares no runtime-specific entry.

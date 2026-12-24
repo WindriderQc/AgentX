@@ -7,8 +7,8 @@ const nativeCalls = [];
 const originalFetch = global.fetch;
 global.fetch = jest.fn(async (url, options = {}) => {
   const path = new URL(url).pathname;
-  if (!String(url).startsWith('http://hermes.fixture/')) throw new Error('Unexpected external request in isolated Hermes test');
-  nativeCalls.push({ path, ...options });
+  if (!['hermes.fixture', 'reader.fixture'].includes(new URL(url).host)) throw new Error('Unexpected external request in isolated Hermes test');
+  nativeCalls.push({ path, host: new URL(url).host, ...options });
   if (path === '/v1/runs') return Response.json({ run_id: 'run_fixture' });
   if (path.endsWith('/events')) return new Response('data: {"event":"message.delta","run_id":"run_fixture","delta":"Bonjour, réponse synthétique."}\n\n');
   return Response.json({ run_id: 'run_fixture', status: 'completed', completed: true, partial: false,
@@ -75,4 +75,107 @@ test('Nestor capture tool, consent receipt and ordinary attachment reach Hermes 
   const saved = await Conversation.findOne({ 'surfaceSession.sessionId': session.sessionId }).lean();
   expect(saved.messages.find(message => message.role === 'user').attachments[0].id).toBe(attachment.id);
   expect(saved.surfaceSession.screenCaptures[0].status).toBe('attached');
+});
+
+test('fresh private Hermes chat addresses a reader directly, keeps the principal for delegation and refuses Family', async () => {
+  const env = { HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true', AGENTX_NETWORK_READER: 'observer',
+    HOUSEHOLD_PERSONA_VOICES: JSON.stringify({ observer: 'voxcpm|specialist', '*': 'voxcpm|principal' }),
+    AGENTX_TEAM_HERMES_JSON: JSON.stringify({
+    observer: { names: ['Observer', 'Test Reader'], expertise: 'inventory', profile: 'observer',
+      access: 'read', token: 'reader-only', url: 'http://reader.fixture' }
+  }) };
+  const saved = Object.fromEntries(Object.keys(env).map(k => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  try {
+    const { randomUUID } = require('node:crypto');
+    const start = nativeCalls.length;
+    const session = (await request(app).post(base).send({ packId: 'personal_operator', backend: 'hermes' }).expect(201)).body.data.session;
+    const turn = async (id, text) => {
+      const response = await request(app).post(base + '/' + id + '/turns/text')
+        .send({ text, channel: 'voice', stream: true, turnId: randomUUID() }).expect(200);
+      const events = response.text.trim().split('\n').map(line => JSON.parse(line));
+      expect(events.filter(event => event.type === 'error')).toEqual([]);
+      return { events, reply: events.find(event => event.type === 'done').data.reply };
+    };
+    const catalog = (await request(app).get('/api/voice-personas/private/agents').expect(200)).body.data;
+    expect(catalog.readers[0]).toMatchObject({ id: 'observer', alias: 'Test Reader', network: true });
+    expect(JSON.stringify(catalog)).not.toMatch(/reader-only|reader\.fixture/);
+    expect(catalog.agents.some(agent => agent.id === 'observer')).toBe(false);
+    const text = 'Test Reader, mon imprimante a changé d’IP ?';
+    const direct = await turn(session.sessionId, text);
+    expect(direct.reply.speaker).toMatchObject({ agentId: 'observer', name: 'Observer', personaId: 'observer' });
+    expect(direct.reply.speech).toMatchObject({ provider: 'voxcpm', voice: 'specialist' });
+    expect(direct.events.find(e => e.type === 'speaker').presentation).toMatchObject({ voice: { voices: { fr: 'specialist' } } });
+    expect(direct.events.findIndex(e => e.type === 'speaker')).toBeLessThan(direct.events.findIndex(e => e.type === 'delta'));
+    expect(direct.events.some(e => e.phase === 'consultation_requested')).toBe(false);
+    const posts = () => nativeCalls.slice(start).filter(call => call.path === '/v1/runs');
+    expect(posts()[0].host).toBe('reader.fixture');
+    expect(JSON.parse(posts()[0].body)).toEqual({ input: [{ role: 'user', content: text }], instructions: '' });
+    const fresh = (await request(app).post(base).send({ packId: 'personal_operator', backend: 'hermes' }).expect(201)).body.data.session;
+    const delegated = await turn(fresh.sessionId, 'Nestor, demande à Observer ce qui a changé depuis hier.');
+    expect(delegated.events.filter(e => e.phase === 'consultation_requested').map(e => e.name)).toEqual(['Observer']);
+    expect(delegated.events.findIndex(e => e.phase === 'consultation_requested')).toBeLessThan(delegated.events.findIndex(e => e.type === 'delta'));
+    expect(delegated.events.some(e => e.type === 'speaker')).toBe(false);
+    expect(delegated.reply.speech.voice).toBe('principal');
+    expect(delegated.reply.speaker.agentId).toBe('main');
+    expect(posts()[1].host).toBe('hermes.fixture');
+    expect(posts()[1].body).not.toContain('imprimante');
+    const family = '/api/voice-personas/family/sessions';
+    const child = (await request(app).post(family).send({ packId: 'kidx_nestor', modeId: 'family', scopeId: 'family', backend: 'agentx' }).expect(201)).body.data.session;
+    await request(app).post(family + '/' + child.sessionId + '/turns/text').send({ text }).expect(403);
+    expect(posts()).toHaveLength(2);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+});
+
+test('mounted network profile never inherits general, Household or owner tools', async () => {
+  const previous = process.env.AGENTX_NETWORK_READ_TOKEN;
+  const key = 'z'.repeat(40);
+  process.env.AGENTX_NETWORK_READ_TOKEN = key;
+  try {
+    for (const path of ['/mcp/network', '/api/mcp/network']) {
+      const list = () => request(app).post(path).send({ id: 1, jsonrpc: '2.0', method: 'tools/list' });
+      await list().expect(403);
+      const res = await list().set('Authorization', 'Bearer ' + key).expect(200);
+      expect(res.body.result.tools.map(t => t.name).sort()).toEqual(['network_changes', 'network_collectors', 'network_history']);
+      const blocked = await request(app).post(path).set('Authorization', 'Bearer ' + key)
+        .send({ id: 2, jsonrpc: '2.0', method: 'tools/call', params: { name: 'network_devices', arguments: {} } });
+      expect(blocked.body.error.code).toBe(-32602);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.AGENTX_NETWORK_READ_TOKEN;
+    else process.env.AGENTX_NETWORK_READ_TOKEN = previous;
+  }
+});
+
+test('Network Genius reads only the verified Hermes answer for its own device thread', async () => {
+  const env = { HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true',
+    AGENTX_NETWORK_READER: 'observer', AGENTX_NETWORK_READ_TOKEN: 'separate-fixture',
+    AGENTX_TEAM_HERMES_JSON: JSON.stringify({ observer: { names: ['Observer'], expertise: 'inventory',
+      profile: 'observer', access: 'read', token: 'reader-only', url: 'http://reader.fixture' } }) };
+  const saved = Object.fromEntries(Object.keys(env).map(k => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  try {
+    const { randomUUID } = require('node:crypto');
+    const id = { threadId: randomUUID(), requestId: randomUUID(), deviceId: 'a'.repeat(24) };
+    const call = body => request(app).post('/api/network-genius/chat').send({ ...id, ...body });
+    const start = nativeCalls.length;
+    await call({ action: 'request', text: 'Dernier relevé ?' }).expect(202);
+    let reply;
+    for (let i = 0; i < 30; i++) {
+      reply = await call({ action: 'status' });
+      if (reply.status !== 202) break;
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    expect(reply.body).toEqual({ state: 'completed', answer: 'Bonjour, réponse synthétique.' });
+    await call({ action: 'status', deviceId: 'b'.repeat(24) }).expect(404);
+    await call({ action: 'request', text: 'Dernier relevé ?' }).expect(200);
+    const runs = nativeCalls.slice(start).filter(c => c.path === '/v1/runs');
+    expect(runs).toHaveLength(1);
+    expect(runs[0].host).toBe('reader.fixture');
+    expect(runs[0].body).toContain(id.deviceId);
+  } finally {
+    for (const [k,v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
 });

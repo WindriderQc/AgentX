@@ -70,7 +70,8 @@ function computeMonolithicJudgeScore(scores, weights) {
 /**
  * Score a model response for quality
  */
-async function scoreResponse({ response, prompt, skipLLM = false, judgeConfig = {}, _batchHardwareSnapshot = null }) {
+async function scoreResponse({ response, prompt, skipLLM = false, judgeConfig = {}, _batchHardwareSnapshot = null,
+    numericProof = null }) {
     const startTime = Date.now();
     let mergedJudgeConfig = resolveJudgeConfig(judgeConfig);
 
@@ -183,19 +184,26 @@ async function scoreResponse({ response, prompt, skipLLM = false, judgeConfig = 
     let deterministicMismatch = null;
     let deterministicDetResult = null;
     if (prompt.deterministic_scoring) {
-        const detResult = deterministicScorer.score(response, prompt);
+        // A requested numeric proof has an independent, terminal comparison
+        // of the final answer. Intermediate values are never candidate keys.
+        const verified = prompt.deterministic_scoring.type === 'numeric' && typeof numericProof?.correct === 'boolean';
+        const detResult = verified ? {
+            deterministic_type: 'numeric', matched: numericProof.correct, score: numericProof.correct ? 10 : 0,
+            details: numericProof.correct ? 'Final numeric answer matches' : 'Final numeric answer does not match'
+        } : deterministicScorer.score(response, prompt);
         if (detResult) {
             const forbiddenViolation = Array.isArray(detResult.results)
                 && detResult.results.some((r) => r.forbidden && r.found);
             const strictMode = prompt.deterministic_scoring.strict === true;
 
-            if (!detResult.indeterminate && (detResult.matched || forbiddenViolation || strictMode)) {
+            if (!detResult.indeterminate && (verified || detResult.matched || forbiddenViolation || strictMode)) {
                 logger.info('Deterministic scoring used', {
                     prompt: prompt.name || prompt.prompt_name || 'unknown',
                     type: detResult.deterministic_type || detResult.method,
                     score: detResult.score,
                     matched: detResult.matched,
-                    terminal_reason: detResult.matched ? 'matched' : (forbiddenViolation ? 'forbidden_content' : 'strict')
+                    terminal_reason: verified ? 'numeric_conclusion' : detResult.matched ? 'matched'
+                        : (forbiddenViolation ? 'forbidden_content' : 'strict')
                 });
                 return enrichWithDualScores({
                     quality_score: detResult.score,

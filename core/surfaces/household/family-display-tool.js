@@ -19,9 +19,9 @@ function resolveView(catalog, body, { frameOnly = false } = {}) {
     ? { id: target.page, target: catalog.canonical(target), title: catalog.label(target) } : null;
 }
 
-function forSession({ access, session, catalog, browser, signal, declinedView }) {
+function forSession({ access, session, catalog, browser, requestsForge, signal, declinedView }) {
   const grant = grants.get([access, session.packId, session.scopeId].join('/'));
-  return grant && bind({ catalog, ids: grant.ids, browser: browser && grant.handoff, signal, declinedView });
+  return grant && bind({ catalog, ids: grant.ids, browser: browser && grant.handoff && requestsForge, signal, declinedView });
 }
 
 function bind({ catalog, browser, signal, ids = learning, declinedView }) {
@@ -59,6 +59,14 @@ function bind({ catalog, browser, signal, ids = learning, declinedView }) {
   };
 }
 
+// A tool-driven drawing can have an operation without the explicit
+// familyDrawing flag. Keep the conversation and its live card together.
+function handoff(navigation, evidence, display, picture) {
+  if (evidence?.status !== 'observed' || navigation?.selected?.id !== HANDOFF || picture) return null;
+  if (display.some(block => block.kind === 'image' && (block.source === 'draw' || block.operation?.id))) return null;
+  return HANDOFF;
+}
+
 function answer(navigation, name, args, at, source = 'model') {
   const value = name === NAME ? navigation.execute(args) : { error: 'UNKNOWN_TOOL' };
   return { message: { role: 'tool', tool_name: name, content: JSON.stringify(value) },
@@ -82,4 +90,4 @@ async function present({ navigation, policy, evidence, display, visuals, event, 
   return { display: [...display, block], evidence };
 }
 
-module.exports = { NAME, HANDOFF, guidance, resolveView, forSession, bind, answer, present };
+module.exports = { NAME, HANDOFF, guidance, resolveView, forSession, bind, handoff, answer, present };

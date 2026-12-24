@@ -6,7 +6,7 @@ ENV AGENTX_BUILD_REVISION=${AGENTX_BUILD_REVISION}
 WORKDIR /app
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates git \
+  && apt-get install -y --no-install-recommends ca-certificates git bubblewrap \
   && rm -rf /var/lib/apt/lists/*
 
 COPY benchmark/package*.json ./
@@ -42,9 +42,12 @@ RUN mkdir -p /app/config-data \
   && find scripts -type f \
     ! -name 'migrate-*.js' \
     ! -name 'cloud-lane-campaign.js' \
+    ! -name 'collaboration-evaluation.js' \
     ! -name 'repo-coding-qualification.js' \
+    ! -name 'hermes-native-smoke.js' \
     ! -name 'paired-thinking-campaign.js' \
     -delete \
+  && node --check scripts/hermes-native-smoke.js \
   && rm -rf tests coverage test-results .env .env.* .git
 
 EXPOSE 3081

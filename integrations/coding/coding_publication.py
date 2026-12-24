@@ -2,6 +2,8 @@
 from __future__ import annotations
 import base64
 import os
+from pathlib import Path
+import tempfile
 
 class PublicationUnknown(RuntimeError):
     pass
@@ -26,9 +28,48 @@ def original(request, repository, branch, base, expected, token):
         raise RuntimeError('Ambiguous task PR history')
     return validate(matches[0], repository, branch, base) if matches else None
 
+
+# Check the remote tip advertised to this push, even for a deleted or rewound
+# branch where an ordinary fast-forward check alone would allow the update.
+# Git compares that advertised tip again when the server installs the ref.
+_CHECK_REVIEW = """#!/bin/sh
+set -eu
+read -r src new dst old
+test "$new" = "$AX_VERIFIED_HEAD"
+test "$dst" = "$AX_TASK_REF"
+test "$old" = "$AX_REVIEWED_HEAD"
+if read -r extra; then exit 1; fi
+"""
+
+
+def _push(r, workspace, intent, path, env):
+    url = f'https://github.com/{intent["repository"]}.git'
+    target = f'refs/heads/{intent["branch"]}'
+    reviewed = intent.get('reviewedHead')
+    if not reviewed:
+        return r.git(workspace, 'push', url, f'HEAD:{target}', env=env)
+    # The runner creates only this check in private storage. Neither the
+    # repository nor the model supplies a hook or any part of its program.
+    with tempfile.TemporaryDirectory(dir=path.parent) as private:
+        check = Path(private) / 'pre-push'
+        check.write_text(_CHECK_REVIEW)
+        check.chmod(0o700)
+        if not os.access(check, os.X_OK):
+            raise RuntimeError('The runner cannot execute the required pre-push check')
+        env.update(AX_VERIFIED_HEAD=intent['head'], AX_TASK_REF=target, AX_REVIEWED_HEAD=reviewed)
+        r.git(workspace, '-c', f'core.hooksPath={check.parent.resolve()}', 'push', url,
+              f'{intent["head"]}:{target}', env=env)
+
+
 def publish(r, workspace, intent, path, token):
     # Identity validation precedes every external mutation, including push.
     previous = original(r.request, intent['repository'], intent['branch'], intent['base'], intent.get('expectedPR'), token)
+    reviewed = intent.get('reviewedHead')
+    if reviewed:
+        if (not previous or (intent.get('expectedPR') or {}).get('head') != reviewed
+                or previous['head'].get('sha') != reviewed or reviewed == intent['head']):
+            raise RuntimeError('The Codex review no longer identifies the original pull request')
+        r.git(workspace, 'merge-base', '--is-ancestor', reviewed, intent['head'])
     if previous:
         intent['number'] = previous['number']
     r.coding_dispatch_control.atomic_json(path, intent)
@@ -38,11 +79,15 @@ def publish(r, workspace, intent, path, token):
         env = {**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_CONFIG_COUNT': '1',
                'GIT_CONFIG_KEY_0': 'http.https://github.com/.extraheader',
                'GIT_CONFIG_VALUE_0': 'Authorization: Basic ' + base64.b64encode(f'x-access-token:{token}'.encode()).decode()}
-        r.git(workspace, 'push', f'https://github.com/{intent["repository"]}.git', f'HEAD:refs/heads/{intent["branch"]}', env=env)
+        _push(r, workspace, intent, path, env)
         root = f'https://api.github.com/repos/{intent["repository"]}/pulls'
         intent['stage'] = 'updating_pr' if previous else 'creating_pr'
         r.coding_dispatch_control.atomic_json(path, intent)
         if previous:
+            if reviewed:
+                current = original(r.request, intent['repository'], intent['branch'], intent['base'], intent['expectedPR'], token)
+                if current['head'].get('sha') != intent['head']:
+                    raise PublicationUnknown('The corrected head is not confirmed for the PR update')
             r.request(f'{root}/{previous["number"]}', {'body': intent['body']}, token=token, method='PATCH')
         else:
             created = r.request(root, {'title': intent['title'], 'head': intent['branch'], 'base': intent['base'],

@@ -87,6 +87,9 @@ function entryMessage(entry) {
 
     // Friendly messages for known pipeline events
     switch (event) {
+        case 'stop_requested':
+            return `Batch stop requested by ${entry.details?.caller || 'an unknown caller'}`
+                + (entry.details?.reason ? ` (${entry.details.reason.replaceAll('_', ' ')})` : '');
         case 'test_start':
             return `Executing ${model}${shortPrompt ? ` on ${shortPrompt}` : ''}`;
         case 'test_complete':

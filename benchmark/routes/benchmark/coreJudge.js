@@ -18,12 +18,12 @@ const {
     getQuickJudgeCalibrationProtocol,
     evaluateQuickJudgeCalibrationCase
 } = require('../../src/services/benchmark/quickJudgeCalibration');
-const { calibrationPrompt, evaluateCalibrationCase, summarizeAccuracyCalibration } = require('../../src/services/benchmark/judgeCalibration');
+const { summarizeAccuracyCalibration } = require('../../src/services/benchmark/judgeCalibration');
 const { buildAccuracyCalibrationReport, recordAccuracyCalibration } = require('../../src/services/benchmark/judgeQualification');
 const { freezeJudgeConfig } = require('../../src/services/benchmark/judgeExecutionContract');
 const { buildJudgeQualificationContract } = require('../../src/services/benchmark/judgeQualificationContract');
 const { diagnosticInput, reportedJudgeConfig } = require('../../src/services/benchmark/judgeCalibrationDiagnostic');
-const { rethrowIfJudgeCancelled } = require('../../src/services/scoring/judgeCall');
+const { scoreCalibrationCases } = require('../../src/services/benchmark/scoreCalibrationCases');
 const {
     judgeWorkloadOptions,
     judgeValidationAdmissionFailure
@@ -201,65 +201,11 @@ router.post('/judge/calibrate-accuracy', withManagedWorkloadRoute('judge-accurac
     const judgeModel = readiness.target.model;
 
     try {
-        const { scoreResponse } = require('../../src/services/qualityScorer');
-        const results = [];
         const judgeConfig = await freezeJudgeConfig({ host: judgeHost, model: judgeModel, ...input.options },
             { signal: req.workloadAdmissionSignal });
         judgeConfig.cancelSignal = req.workloadAdmissionSignal;
 
-        for (const item of input.cases) {
-            const start = Date.now();
-            try {
-                const scores = await scoreResponse({
-                    response: item.response,
-                    prompt: calibrationPrompt(item),
-                    judgeConfig
-                });
-
-                const grade = evaluateCalibrationCase({ ...item, expert_scores: { overall: item.gold_score } }, scores);
-                results.push({
-                    id: item.id,
-                    category: item.category,
-                    tier: item.tier,
-                    gold_score: item.gold_score,
-                    judge_score: grade.judge_score,
-                    diff: grade.absolute_error === null ? null : Math.round((grade.judge_score - item.gold_score) * 10) / 10,
-                    abs_diff: grade.absolute_error === null ? null : Math.round(grade.absolute_error * 10) / 10,
-                    latency_ms: Date.now() - start,
-                    success: grade.judge_score !== null,
-                    scoring_method: scores.scoring_method || null,
-                    explanation: scores.explanation || null,
-                    breakdown: scores.breakdown || null,
-                    decomposed_breakdown: scores.decomposed_breakdown || null,
-                    secondary_bounds: scores.secondary_bounds || null,
-                    gates: scores.gates || null,
-                    judge_prompt: scores.judge_prompt || null,
-                    judge_raw_response: scores.judge_raw_response || null,
-                    needs_review: scores.needs_review === true,
-                    identity_case: grade.identity_case,
-                    attention_check: scores.attention_check || null,
-                    primary_cap: scores.primary_cap || null,
-                    identity_full_marks: grade.identity_full_marks,
-                    keying: grade.keying,
-                    error: grade.judge_score === null ? (scores.error || 'Scoring returned no valid grade') : null
-                });
-            } catch (err) {
-                rethrowIfJudgeCancelled(err, judgeConfig);
-                results.push({
-                    id: item.id,
-                    category: item.category,
-                    tier: item.tier,
-                    gold_score: item.gold_score,
-                    judge_score: null,
-                    diff: null,
-                    abs_diff: null,
-                    latency_ms: Date.now() - start,
-                    success: false,
-                    error: err.message
-                });
-            }
-        }
-
+        const results = await scoreCalibrationCases(input.cases, judgeConfig);
         const summary = summarizeAccuracyCalibration(results, input.cases.length);
         const report = buildAccuracyCalibrationReport({ host: judgeHost, model: judgeModel, numCtx: num_ctx, summary, results, calibrationSet });
         report.judge_config = reportedJudgeConfig(judgeConfig);

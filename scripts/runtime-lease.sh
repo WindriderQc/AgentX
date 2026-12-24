@@ -7,9 +7,9 @@
 # the clean cancel route. The launcher takes the lease around the recreate and
 # prints what Core returns.
 #
-# Only curl is required. Every call is bounded. The one retry is the drain
-# wait (#253): when only background inference holds the runtime, the launcher
-# asks it to pause and tries again for a bounded time.
+# The optional instance guard additionally needs timeout. Calls are bounded.
+# The drain wait (#253) asks background inference to pause and retries
+# for a bounded time when only background inference holds the runtime.
 
 RUNTIME_LEASE_REFUSAL=""
 RUNTIME_LEASE_DRAIN_SECONDS="${AGENTX_RUNTIME_LEASE_DRAIN_SECONDS:-120}"
@@ -153,6 +153,16 @@ runtime_lease_try() {
   RUNTIME_LEASE_CORE="$1"
   RUNTIME_LEASE_REFUSAL=""
   local scope="$2" response status body
+  # Trusted instance opt-in. Run the executable directly after any build or
+  # drain wait. Never include private operator output in the launcher receipt.
+  if [[ -n "${AGENTX_RUNTIME_DEPLOY_GUARD+x}" ]]; then
+    local guard="$AGENTX_RUNTIME_DEPLOY_GUARD"
+    if [[ "$guard" != /* || ! -f "$guard" || ! -x "$guard" ]] ||
+      ! timeout -k 2s 15s "$guard" "$scope" "$RUNTIME_LEASE_CORE" </dev/null >/dev/null 2>&1; then
+      RUNTIME_LEASE_REFUSAL='{"blockers":[{"type":"deployment","kind":"instance","drainable":false,"summary":"Instance deployment guard did not confirm a quiet window. Check the guard and retry when idle."}]}'
+      return 10
+    fi
+  fi
   response="$(runtime_lease_request POST /api/nerve-center/maintenance-leases \
     "{\"requestId\":\"launcher-$(date +%s)-$$\",\"scope\":\"$scope\",\"ttlMs\":$RUNTIME_LEASE_TTL_MS}" 2>/dev/null)" || return 11
   status="${response##*$'\n'}"

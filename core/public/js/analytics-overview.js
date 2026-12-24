@@ -417,6 +417,7 @@
         filters: state === 'ready' ? data?.presentation?.filters || { window: windowKey } : { window: windowKey }, selection: { groupBy }, read: state === 'ready' ? data?.presentation || null : null };
         if (state === 'ready') renderSummary(data);
       else clearSummary(state);
+      window.dispatchEvent(new Event('agentx-screen-read'));
     });
     document.querySelectorAll('[data-ao-group]').forEach(button => button.addEventListener('click', () => {
       groupBy = button.dataset.aoGroup;

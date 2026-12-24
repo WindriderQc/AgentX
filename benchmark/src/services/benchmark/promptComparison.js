@@ -27,21 +27,34 @@
 const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
 const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
 const BenchmarkResult = require('../../../models/BenchmarkResult');
+const ranking = require('./currentGrades');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
 const { entryGroupId } = require('./leaderboardPerformance');
 const { buildPromptFingerprint } = require('../../../../shared/benchmarkTargetContract');
+const { jsonReference } = require('../scoring/jsonDiagnostics');
+
+const { rankingLevelFor } = require('./rankingLevels');
+const { promptSuites } = require('./promptSuites');
 
 const MISSING_PROMPTS_LISTED = 25;
 
-/** fingerprint -> { id, name, category, level } for every general benchmark prompt as it is today. */
+// Never change the execution level or the fingerprint to classify a prompt.
 async function loadCatalogPrompts() {
     const catalog = new Map();
-    for (const prompt of await BenchmarkPrompt.find(generalPromptFilter()).lean()) {
+    const prompts = await BenchmarkPrompt.find(generalPromptFilter()).lean();
+    // Suite digests use hydrated documents (including schema defaults).
+    // Prompt identities below keep their original lean representation.
+    const quick = promptSuites(prompts.map(p => BenchmarkPrompt.hydrate(p))).find(s => s.id === 'ranking-v2' && s.available);
+    const coreIds = new Set(quick?.prompt_ids);
+    for (const prompt of prompts) {
         catalog.set(buildPromptFingerprint(prompt), {
             id: String(prompt._id),
             name: prompt.name,
             category: prompt.category,
-            level: prompt.level
+            level: prompt.level,
+            rankingLevel: rankingLevelFor(prompt),
+            inCore: coreIds.has(String(prompt._id)),
+            ...(jsonReference(prompt) && { jsonReference: true })
         });
     }
     return catalog;
@@ -55,7 +68,7 @@ async function loadCatalogPrompts() {
  */
 async function promptScopeFor(cohort) {
     if (!cohort) return { pinned: false, catalog: null, fingerprints: [] };
-    const pinned = Boolean(await BenchmarkResult.exists({
+    const pinned = ranking.replayCohorts().has(cohort) || Boolean(await BenchmarkResult.exists({
         ...generalPromptFilter('prompt_name'),
         quality_cohort_fingerprint: cohort,
         prompt_fingerprint: { $type: 'string' }
@@ -86,7 +99,7 @@ function stalePromptExpression(cohort, scope) {
 
 /** Each model/host has a set of covered prompts. Series mode partitions these maps by cohort. */
 async function promptSetsByEntry(match, { groupByCohort = false } = {}) {
-    const rows = await BenchmarkResult.aggregate([
+    const rows = await ranking.aggregate([
         { $match: match },
         { $group: { _id: entryGroupId(groupByCohort), prompts: { $addToSet: '$prompt_fingerprint' } } }
     ], GENERALIST_AGGREGATION_OPTIONS);

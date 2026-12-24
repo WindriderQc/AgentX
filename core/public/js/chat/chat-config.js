@@ -4,7 +4,7 @@
 import { fetchGenerationControls, samplingOptions } from './chat-generation-controls.js';
 import { STORAGE_KEYS, DEFAULTS } from './chat-constants.js';
 import { fetchWithDeadline } from './chat-network.js';
-import { appendOpenClawSource, openClawChatState, openClawOptions, syncSourceControls } from './chat-execution-sources.js';
+import { appendHermesSource, appendOpenClawSource, openClawChatState, openClawOptions, syncSourceControls } from './chat-execution-sources.js';
 
 function readOptionalNumberInput(value) {
   if (value == null) return '';
@@ -39,7 +39,7 @@ export function routingModeLabel(mode) {
 }
 
 export function routingMode(elements, state) {
-  if (elements?.hostInput?.value === 'openclaw') return 'manual';
+  if (['hermes', 'openclaw'].includes(elements?.hostInput?.value)) return 'manual';
   const raw = elements?.routingModeSelect?.value || state?.settings?.routingMode || DEFAULTS.routingMode || 'standard';
   return ROUTING_MODES.includes(raw) ? raw : 'standard';
 }
@@ -101,6 +101,11 @@ export function getHostPinnedModels(pref) {
 }
 
 export function getHostChatState(elements, state, defaults) {
+  if (elements?.hostInput?.value === 'hermes') {
+    const ready = state.hermesProfiles?.some(p => 'hermes:agent:' + p.agentId === elements.modelSelect?.value);
+    return { available: Boolean(state.hermesProfiles?.length), requiresModel: !ready, mode: 'manual', host: 'hermes',
+      reason: ready ? 'Authorized native Hermes profile.' : 'Choose an authorized Hermes profile.' };
+  }
   if (elements?.hostInput?.value === 'openclaw') return openClawChatState(elements, state);
   if (isRouterMode(elements, state)) {
     if (!state.ollamaHostsLoaded) {
@@ -236,6 +241,7 @@ export function getHostChatState(elements, state, defaults) {
 }
 
 export function describePendingRuntimeChange(elements, state, defaults) {
+  if (elements?.hostInput?.value === 'hermes') return { pending: false };
   if (elements?.hostInput?.value === 'openclaw') return { pending: false, key: elements.modelSelect?.value, message: 'OpenClaw executes the selected model or agent.' };
   if (isRouterMode(elements, state)) {
     return {
@@ -426,7 +432,7 @@ export function persistSettings(elements, state, defaults, refreshMessages, setF
     settingsVersion: defaults.settingsVersion || DEFAULTS.settingsVersion,
     routingMode: routingMode(elements, state),
     hostUrl: elements.hostInput.value || '',
-    model: elements.modelSelect.value,
+    model: elements.hostInput.value === 'hermes' ? '' : elements.modelSelect.value,
     stream: elements.streamToggle.checked,
     tts: elements.ttsToggle?.checked || false,
     ttsProvider: document.getElementById('ttsProviderSelect')?.value || defaults.ttsProvider || DEFAULTS.ttsProvider || 'browser',
@@ -719,7 +725,7 @@ export async function loadOllamaHosts(elements, state) {
     hostSelect.appendChild(opt);
   } finally {
     publishPlaygroundRouting(state);
-    await appendOpenClawSource(elements, state);
+    await Promise.all([appendOpenClawSource(elements, state), appendHermesSource(elements, state)]);
   }
 }
 
@@ -760,7 +766,7 @@ export function updateRoutingModeUi(elements, state, defaults) {
     globalThis.AgentXPlaygroundBench?.expectedRoute(routingMode(elements, state), {
       taskModels: status?.taskModels, taskTypes: status?.classification?.taskTypes
     });
-  const local = elements.hostInput?.value !== 'openclaw';
+  const local = !['openclaw', 'hermes'].includes(elements.hostInput?.value);
   const model = routerMode ? route?.model : elements.modelSelect?.value;
   const host = routerMode ? state.routingStatus?.hosts?.[route?.host]?.url : elements.hostInput?.value;
   fetchGenerationControls(elements, local && model, local && host, () => updateConfigSummary(elements));
@@ -793,7 +799,7 @@ export function updateRoutingModeUi(elements, state, defaults) {
 
   const hostHint = document.getElementById('hostInputHint');
   if (hostHint) {
-    hostHint.textContent = elements.hostInput.value === 'openclaw' ? 'Choose an OpenClaw model or configured agent.' : routerMode
+    hostHint.textContent = elements.hostInput.value === 'hermes' ? 'Choose an authorized Hermes profile.' : elements.hostInput.value === 'openclaw' ? 'Choose an OpenClaw model or configured agent.' : routerMode
       ? `Ignored in ${modeLabel} mode. Switch to Manual to pin a host.`
       : hostUnavailable || hostState.requiresModel
         ? hostState.reason

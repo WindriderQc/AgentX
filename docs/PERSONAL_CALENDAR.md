@@ -33,9 +33,10 @@ through its existing SSH transport. `GOOGLE_CALENDAR_SSH_TARGET` and
 `GOOGLE_CALENDAR_REMOTE_ROOT` optionally select it; the defaults are the existing
 `OPENCLAW_INVENTORY_SSH_TARGET` and `SECRETARY_MAIL_REMOTE_ROOT` or
 `CODING_DISPATCHER_REMOTE_ROOT`. The helper uses the installed gog CLI's native
-account/keyring, with a closed Calendar method policy. Install all four helper
-modules from `integrations/google/` together. Reads and creation use gog's
-Discovery CLI. Conditional edits use a fixed Google HTTPS endpoint because that
+account/keyring, with a closed Calendar method policy. Install the helper
+modules from `integrations/google/` together, including `agentx_google.py`.
+Reads and creation use gog's Discovery CLI. Conditional edits use a fixed
+Google HTTPS endpoint because that
 CLI does not expose `If-Match`. The helper exports gog's cached token into an
 anonymous Linux memory descriptor, uses it on the credential host and closes
 the descriptor; no second credential store is created. Refresh remains native
@@ -44,9 +45,30 @@ accounts and unsupported memory-descriptor hosts refuse before PATCH. Select
 an exact native account email when more than one is authorized. Native keyring
 contention can also refuse before PATCH; it never bypasses conditional writes.
 The helper accepts no caller endpoint, executable or OAuth token. No Google credential enters Core or the
-browser. Standalone hosts can configure `GOOGLE_GOG_PATH`, `GOOGLE_ACCOUNT` and
-`GOOGLE_KEYRING_PASSWORD_FILE`; otherwise the helper reads the existing
-gmail-secretary connection settings. Calendar write scope must be authorized.
+browser. Calendar write scope must be authorized.
+
+### Shared Google connection
+
+Calendar and the [Secretary mail desk](../integrations/secretary/README.md#dad-desk-mail-actions)
+read the credential host's optional `~/.config/agentx/google.json`. Use a regular
+file owned by the account running the helpers, with permissions `0600` or
+`0400`. Supply exactly five string fields in a single JSON object.
+
+| Field | Value |
+| --- | --- |
+| `account` | Native account email or the explicit selector `auto` |
+| `gogPath` | Absolute path to the gog executable |
+| `keyringPasswordFile` | Absolute path to the existing private keyring password file |
+| `timezone` | IANA time zone for mail listings |
+| `evidenceRoot` | Absolute path to the Secretary's existing evidence archive |
+
+Keep the connection file outside Git. Leave passwords and OAuth tokens in
+the native credential store. Preserve the exact account selector when
+migrating because the mailbox evidence scope fingerprints that string.
+`GOOGLE_GOG_PATH`, `GOOGLE_ACCOUNT` and `GOOGLE_KEYRING_PASSWORD_FILE`
+override the corresponding Calendar settings. Only an absent connection
+file permits the legacy `gmail-secretary` plugin settings or standalone
+defaults. An invalid installed file stops both helpers before provider access.
 
 Expose `personal_calendar` in the personal runtime's Core MCP filter and tool
 policy, and install the reviewed `skills/agentx` skill (its assistant chapter). Runtime copies

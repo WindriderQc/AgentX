@@ -134,6 +134,78 @@ describe('household priority wait (#62)', () => {
   });
 });
 
+describe('priority for an opted-in service provider', () => {
+  const priority = require('../../src/services/interactivePriorityService');
+  const reserved = () => Object.assign(new Error('reserved'), { code: 'BENCHMARK_CLAIM_ACTIVE' });
+  const options = () => ({ ...clock(), host: 'http://service.test:11434', waitForWorkload: true, interactiveWaitMs: 45000 });
+  beforeEach(() => {
+    Object.assign(priority._state, { activeTurns: 0, lastTurnEndedAt: 0, lastBusyAt: 0 });
+    jest.spyOn(priority, 'requestYield').mockResolvedValue({ requested: true });
+    jest.spyOn(priority, 'noteWaiting');
+    jest.spyOn(priority, 'serviceTurnEnded');
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  test('a sustained reservation fails within the limit without reporting a household turn or busy reply', async () => {
+    const run = jest.fn().mockRejectedValue(reserved());
+    const timing = options();
+    await expect(withInferenceRetry(run, timing)).rejects.toMatchObject({ code: 'BENCHMARK_CLAIM_ACTIVE' });
+    expect(timing.now()).toBe(44000);
+    expect(priority.requestYield).toHaveBeenCalledWith(timing.host);
+    expect(priority.noteWaiting).not.toHaveBeenCalled();
+    expect(priority.serviceTurnEnded).not.toHaveBeenCalled();
+    expect(priority._state).toMatchObject({ activeTurns: 0, lastTurnEndedAt: 0, lastBusyAt: 0 });
+  });
+
+  test.each([
+    Object.assign(reserved(), { claimSource: 'manual' }),
+    Object.assign(reserved(), { failure: { cause: 'workload_reserved', safeToRetry: false } }),
+    Object.assign(reserved(), { failure: { cause: 'workload_reserved', safeToRetry: true, retryable: false } }),
+    Object.assign(reserved(), { inferenceQuarantineError: true }),
+    Object.assign(new Error('lost'), { code: 'INFERENCE_TIMEOUT' }),
+    Object.assign(new Error('offline'), { ollamaRequestNotSent: true }),
+    busy()
+  ])('refusals outside a safe reservation have no service retry (case %#)', async error => {
+    const run = jest.fn().mockRejectedValue(error);
+    await expect(withInferenceRetry(run, options())).rejects.toBe(error);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(priority.requestYield).not.toHaveBeenCalled();
+  });
+
+  test('a shared admission conflict waits once, and stream completion starts the service grace period', async () => {
+    const timing = options();
+    let settle;
+    const completion = new Promise(resolve => { settle = resolve; });
+    const run = jest.fn().mockRejectedValueOnce(Object.assign(new Error('reserved'), {
+      code: 'RUNTIME_INFERENCE_ADMISSION_DENIED', failure: { cause: 'workload_reserved', safeToRetry: true, retryable: true }
+    })).mockResolvedValue({ ok: true, stream: {}, completion });
+    await withInferenceRetry(run, timing);
+    expect(timing.wait).toHaveBeenCalledTimes(1);
+    expect(priority.serviceTurnEnded).not.toHaveBeenCalled();
+    settle();
+    await completion;
+    expect(priority.serviceTurnEnded).toHaveBeenCalledWith(timing.host);
+    expect(priority.householdTurnActive()).toBe(false);
+  });
+
+  test('a delayed poll cannot restart inference beyond the deadline shared with the role wait', async () => {
+    const run = jest.fn().mockRejectedValueOnce(reserved()).mockResolvedValue({ ok: true });
+    const timing = options();
+    const wait = () => timing.wait(5001);
+    await expect(withInferenceRetry(run, { ...timing, workloadWaitUntil: 5000, wait }))
+      .rejects.toMatchObject({ code: 'BENCHMARK_CLAIM_ACTIVE' });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  test('a disconnected caller cancels before another attempt', async () => {
+    const controller = new AbortController();
+    const run = jest.fn().mockRejectedValue(reserved());
+    await expect(withInferenceRetry(run, { ...options(), signal: controller.signal,
+      wait: async () => controller.abort(new Error('disconnected')) })).rejects.toThrow('disconnected');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('conversational provider priority (#62, Telegram)', () => {
   const priority = require('../../src/services/interactivePriorityService');
   const reserved = () => Object.assign(new Error('reserved'), { code: 'BENCHMARK_CLAIM_ACTIVE' });

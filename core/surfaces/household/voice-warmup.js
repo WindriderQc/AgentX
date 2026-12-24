@@ -97,7 +97,7 @@ function createVoiceWarmup({ conversations, executeConversation, conversationBac
     });
   }
 
-  return { start, settled, noteTurn, register };
+  return { start, settled, noteTurn, register, enabled };
 }
 
 module.exports = { createVoiceWarmup, openingEvent, openingDirective, LIMITS };

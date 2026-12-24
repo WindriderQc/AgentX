@@ -1,0 +1,60 @@
+<section id="image-family-panel" aria-labelledby="image-family-title" hidden>
+  <div class="family-copy-heading">
+    <h4 id="image-family-title">Family access</h4>
+    <span id="image-family-status" role="status"></span>
+  </div>
+  <p id="image-family-details" class="image-help"></p>
+  <div class="visual-actions" id="image-family-actions" hidden>
+    <button class="quiet-button" id="image-family-edit" type="button">Share with Family</button>
+    <button class="quiet-button" id="image-family-withdraw" type="button" hidden>Withdraw from Family</button>
+  </div>
+  <fieldset id="image-family-fields" hidden>
+    <legend>What Family will see</legend>
+    <p class="image-help">Choose a name everyone can use. Only the picture and the details below will be shared. Check for private information in the picture itself.</p>
+    <label for="image-family-name">Name shown in Family
+      <input id="image-family-name" type="text" required maxlength="64" autocomplete="off" placeholder="Club badge">
+    </label>
+    <label for="image-family-aliases">Family aliases · optional, separated by commas
+      <input id="image-family-aliases" type="text" maxlength="526" autocomplete="off" placeholder="Club logo, team badge">
+    </label>
+    <fieldset class="family-permissions">
+      <legend>Allow Family to use it as</legend>
+      <label><input type="checkbox" id="image-family-sticker">
+        <span><strong>Sticker</strong><small>Place it on a drawing.</small></span>
+      </label>
+      <label><input type="checkbox" id="image-family-background">
+        <span><strong>Background</strong><small>Start with this picture.</small></span>
+      </label>
+    </fieldset>
+    <p class="image-help">Both uses keep the picture out of the image model.</p>
+  </fieldset>
+  <div id="image-family-review" tabindex="-1" role="group" aria-label="Review the Family copy" hidden>
+    <div class="family-comparison" id="image-family-comparison">
+      <figure id="image-family-before" hidden>
+        <figcaption>In Family now</figcaption>
+        <img id="image-family-old" alt="Current Family copy">
+        <p id="image-family-old-info"></p>
+      </figure>
+      <figure>
+        <figcaption>Proposed copy</figcaption>
+        <img id="image-family-new" alt="Proposed Family copy">
+        <p id="image-family-new-info"></p>
+      </figure>
+    </div>
+    <div class="family-mats" role="group" aria-label="Preview background">
+      <button type="button" id="image-family-grid" aria-pressed="true">Grid</button>
+      <button type="button" id="image-family-light" aria-pressed="false">Light</button>
+      <button type="button" id="image-family-dark" aria-pressed="false">Dark</button>
+    </div>
+    <p class="image-help" id="image-family-example" role="status"></p>
+  </div>
+  <p id="image-family-warning" tabindex="-1" hidden>Family will lose access to this copy for new drawings. Finished images and your Workshop original stay intact.</p>
+  <p id="image-family-error" role="alert" hidden></p>
+  <div class="visual-actions" id="image-family-controls" hidden>
+    <button class="quiet-button visual-primary" id="image-family-preview" type="button">Preview Family copy</button>
+    <button class="quiet-button visual-primary" id="image-family-confirm" type="button" hidden>Confirm sharing</button>
+    <button class="quiet-button" id="image-family-back" type="button" hidden>Edit details</button>
+    <button class="quiet-button" id="image-family-cancel" type="button">Cancel</button>
+    <button class="quiet-button" id="image-family-retry" type="button" hidden>Try again</button>
+  </div>
+</section>

@@ -191,6 +191,22 @@ test('unspecified, structured, protected and tool-result requests stay strict', 
   assert.throws(() => parseGatewayClients(JSON.stringify({ bad: { token, continuity: true } })), /continuity/);
 });
 
+test('extraction schemas survive both gateway protocols without conversational fallback', async t => {
+  const w = await setup(t, { dedicated: true });
+  const schema = { type: 'object', required: ['answer'], properties: { answer: { type: 'string' } },
+    additionalProperties: false };
+  const format = { name: 'extraction', strict: true, schema };
+  const response_format = { type: 'json_schema', json_schema: format };
+  await w.post({ ...chat, response_format });
+  await w.post({ model: chat.model, input: 'classify', text: { format: { type: 'json_schema', ...format } } },
+    headers, 'responses');
+  assert.equal(w.calls.length, 2);
+  for (const call of w.calls) {
+    assert.ok(call.strict);
+    assert.deepEqual(call.request.response_format, response_format);
+  }
+});
+
 test('only an explicit no-policy result permits the strict path. An uncertain call is never replayed', async t => {
   const w = await setup(t, { policy: false });
   assert.equal((await w.post()).json.choices[0].message.content, 'strict');

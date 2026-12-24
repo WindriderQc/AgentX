@@ -8,6 +8,11 @@
   const TEXT_ZOOM = [0.85, 1, 1.25, 1.5, 1.75, 2];
   const NORMAL_ZOOM = 1;
   const SCROLLABLE = '.display-block-text, .display-block-table, .display-block-code, .display-block-links';
+  const VIDEO_REQUESTS = {
+    pause: 'Pause demandée.', resume: 'Reprise demandée.',
+    volumeUp: 'Hausse du volume demandée.', volumeDown: 'Baisse du volume demandée.',
+    mute: 'Mise en sourdine demandée.', unmute: 'Réactivation du son demandée.'
+  };
 
   function create({ region, picker, feedback, cards, selected, select, present, setExpanded }) {
     let feedbackTimer = null, zoom = NORMAL_ZOOM;
@@ -50,7 +55,11 @@
       const view = target === root.document.scrollingElement ? root.innerHeight : target.clientHeight;
       if (direction > 0 && target.scrollTop + target.clientHeight >= target.scrollHeight - 2) return 'Déjà en bas.';
       if (direction < 0 && target.scrollTop <= 0) return 'Déjà en haut.';
-      target.scrollBy({ top: direction * Math.max(80, Math.round(view * 0.8)), behavior: 'smooth' });
+      // At fractional zoom, opposite smooth scrolls can leave a subpixel
+      // remainder. Land on the boundary when it is within one device step.
+      const step = Math.max(80, Math.round(view * 0.8));
+      const top = target.scrollTop + direction * step;
+      target.scrollTo({ top: direction < 0 && top < 1 ? 0 : top, behavior: 'smooth' });
       return null;
     }
     // Browsers open a tab only from a recent click or key press, so a spoken
@@ -68,8 +77,18 @@
     }
 
     const ACTIONS = {
-      expand: () => !is('is-active') ? 'Le contenu est fermé.' : is('is-expanded') ? 'Déjà agrandi.' : void setExpanded(true),
-      shrink: () => !is('is-expanded') ? 'Déjà à la taille normale.' : void setExpanded(false),
+      expand: () => {
+        if (!is('is-active')) return 'Le contenu est fermé.';
+        const video = selected()?._video;
+        if (video?.picking()) return 'Choisis d’abord une vidéo.';
+        if (video) return video.expanded() ? 'Déjà en plein écran.' : void video.enlarge();
+        return is('is-expanded') ? 'Déjà agrandi.' : void setExpanded(true);
+      },
+      shrink: () => {
+        const video = selected()?._video;
+        if (video?.expanded()) return void video.shrink();
+        return !is('is-expanded') ? 'Déjà à la taille normale.' : void setExpanded(false);
+      },
       close: () => !is('is-active') ? 'Le contenu est déjà fermé.' : void present(false),
       show: () => is('is-active') ? 'Le contenu est déjà affiché.' : void present(true),
       previous: () => goTo(cards().indexOf(selected()) - 1, 'Déjà au premier contenu.'),
@@ -91,8 +110,33 @@
     };
 
     // null when the workspace has nothing to act on: the phrase then goes to Nestor.
-    function command(action) {
-      if (!cards().length || region.hidden || !ACTIONS[action]) return null;
+    function command(action, options) {
+      if (!cards().length || region.hidden) return null;
+      if (action === 'videoControl') {
+        if (!is('is-active')) return null;
+        const applied = selected()?._video?.control?.(options.control, options.seconds);
+        if (applied == null) return null;
+        const message = !applied ? 'Commande indisponible. Utilise les boutons du lecteur.'
+          : options.control === 'seek' ? (options.seconds < 0 ? 'Recul' : 'Avance') + ' de ' + Math.abs(options.seconds) + ' s.'
+          : VIDEO_REQUESTS[options.control];
+        say(message);
+        return { action, applied, message };
+      }
+      if (action === 'videoChoice' || action === 'videoList') {
+        const video = selected()?._video;
+        if (!is('is-active') || !video?.choose) return null;
+        const pick = action === 'videoChoice';
+        if (pick && !video.picking()) return null;
+        const applied = !pick || video.choose(options.number, options);
+        if (!pick) video.showList();
+        const message = !applied ? 'Choisis un numéro de 1 à ' + video.count + '.'
+          : !pick ? 'Liste des vidéos.'
+          : options.autoplay ? 'Lecture demandée pour la vidéo ' + options.number + '.'
+          : 'Vidéo ' + options.number + '. Appuie sur Lecture.';
+        say(message);
+        return { action, applied, message };
+      }
+      if (!ACTIONS[action]) return null;
       const refusal = ACTIONS[action]() || null;
       const message = refusal || DONE[action]();
       say(message);

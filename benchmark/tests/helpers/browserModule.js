@@ -44,19 +44,27 @@ function loadBrowserModule(relativeFile, exportNames, stubs = {}) {
     return context.module.exports;
 }
 
-/** The real leaderboard-v2 verdict, cohort-history, CSV and voice-badge modules, merged. */
+/** The real leaderboard-v2 verdict, cohort-history, CSV, voice-badge and showcase modules, merged. */
 function loadLeaderboardTextModules() {
     const verdict = loadBrowserModule('leaderboard-v2/verdict.js',
         'esc, REASON_TEXT, HEADLINE_REASON_TEXT, HISTORY_REASON_TEXT, humanizeReason, reasonLabel, shortCohort, isComparable, verdictReasons, isPartialCoverage, coverageGaps, describeHeadline, describeHistoryRow, collectReasonCodes, reasonLegendHtml, GRADER_CAUSE_TEXT, describeGraderCause, isAuthoritative, authorityReasons, graderSummary');
     const history = loadBrowserModule('leaderboard-v2/cohort-history.js',
-        'formatDate, formatDateRange, formatScorerVersions, formatContexts, successText, SUCCESS_DEFINITION, provenanceHtml, scorePartsText, metricsHtml, historyHtml, promptCoverageText',
+        'formatDate, formatDateRange, formatScorerVersions, numericRevisionText, formatContexts, successText, SUCCESS_DEFINITION, provenanceHtml, scorePartsText, metricsHtml, historyHtml, promptCoverageText',
         verdict);
     const csv = loadBrowserModule('leaderboard-v2/leaderboard-csv.js',
         'CSV_HEADERS, buildCsvFromGroups, csvFilename',
         { ...verdict, ...history });
     const voice = loadBrowserModule('leaderboard-v2/voice-badge.js',
         'formatPromptSize, voiceChip, voiceTimingItem', verdict);
-    return { ...verdict, ...history, ...csv, ...voice };
+    const { scoreColor } = loadBrowserModule('components/score-color.js', 'scoreColor');
+    const { heatCell } = loadBrowserModule('components/heat-scale.js', 'heatCell');
+    const { speedometer } = loadBrowserModule('leaderboard-v2/unified-board.js', 'speedometer', { scoreColor });
+    const podium = loadBrowserModule('leaderboard-v2/podium.js', 'fieldStats, laneChips, laneStrip, scoreGauge',
+        { ...verdict, ...voice, scoreColor });
+    const showcase = loadBrowserModule('leaderboard-v2/showcase.js',
+        'PLACE_COVERAGE, categoryProfile, categoryStrip, runStanding, compareStandings, scoredRuns, topRuns, renderShowcase',
+        { ...verdict, ...podium, scoreColor, heatCell, speedometer });
+    return { ...verdict, ...history, ...csv, ...voice, ...showcase };
 }
 
 module.exports = { loadBrowserModule, loadLeaderboardTextModules, PUBLIC_JS };

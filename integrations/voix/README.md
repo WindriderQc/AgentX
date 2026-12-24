@@ -66,8 +66,17 @@ Recognition responses optionally include `recognition` evidence: requested versu
 decoded language, whether language was requested/detected/constrained, audio and
 post-VAD duration, queue/decode milliseconds, actual device/compute type, segment
 count and available decoder statistics. These statistics are diagnostics, not
-calibrated word confidence; missing values stay absent. No words are rejected
-or rewritten using them. The browser's existing ephemeral audio review keeps
+calibrated word confidence; missing values stay absent. Scores alone never
+rewrite words. For short French player speech, the optional acoustic review
+can check uncertain words against an unprompted reading. On CUDA the
+resident decoder processes the original and any gain-adjusted recording in
+one batch. Each view needs its own speech detection, complete timing and
+matching words. A busy decoder or disagreement preserves the transcript.
+`videoReviewMs` measures this check even if nothing changes.
+`videoAcousticReview` reports an applied correction. CPU recognition keeps
+its independent acoustic check.
+
+The browser's existing ephemeral audio review keeps
 requested and decoded language separate and distinguishes an early recognition
 clip from the complete capture. It clears this evidence with the clip.
 Household can also retain a bounded scalar copy on the same canonical turn;

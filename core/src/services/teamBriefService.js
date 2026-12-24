@@ -60,6 +60,16 @@ function defaultSources() {
   };
 }
 
+function transactionNote(date, source) {
+  if (!date) return source?.status === 'empty'
+    ? 'No personal transactions found. No statement can be cited.'
+    : 'The latest personal transaction date and statement are unverified.';
+  const origin = source?.status === 'reconciled'
+    ? `Cite the reconciled statement for ${source.periodStart} to ${source.periodEnd} for this transaction date. It does not prove a purchase receipt or import time.`
+    : 'The statement for this transaction date is unverified. Do not cite a statement.';
+  return `Say the latest transaction date with any figure. ${origin} Each balance carries its own date. A month after latestTransactionDate has no data yet: say so instead of answering with another month.`;
+}
+
 const BRIEFS = Object.freeze({
   secretary: {
     title: 'Mail journal',
@@ -80,13 +90,12 @@ const BRIEFS = Object.freeze({
     sections: ({ sources, since, now, page }) => ({
       // How far the ledger goes: a balance or a month is only as recent as the statements Core has read.
       freshness: async () => {
-        const { rows = [] } = await sources.financeQuery.transactions({ limit: 1 });
-        const latestTransactionDate = rows[0]?.date || null;
+        const { latestTransactionDate, latestTransactionSource } = await sources.financeQuery.latestPersonalEvidence();
         const currentMonth = now.toISOString().slice(0, 7);
         const publication = sources.financePublication ? await sources.financePublication.read() : { status: 'unknown', lastAppliedAt: null };
-        return { latestTransactionDate, currentMonth, publication,
+        return { latestTransactionDate, latestTransactionSource, currentMonth, publication,
           currentMonthHasData: Boolean(latestTransactionDate && latestTransactionDate.slice(0, 7) === currentMonth),
-          note: 'Say this date with any figure. Each balance carries its own date. A month after latestTransactionDate has no data yet: say so instead of answering with another month.' };
+          note: transactionNote(latestTransactionDate, latestTransactionSource) };
       },
       balances: () => sources.financeQuery.balances({}),
       recentMonths: () => sources.financeQuery.monthly({ from: `${since.toISOString().slice(0, 7)}-01`, excludeCategory: 'Virements internes' }),

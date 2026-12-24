@@ -1,7 +1,7 @@
 'use strict';
 
 // All personal content shares one workspace. It sits where Famille's "Pages and
-// images" zone sits, at the top of the conversation, with every card stacked.
+// images" zone sits. Complete replies can group their own cards on wide screens.
 // The selected card is the one Nestor reads and screen commands act on.
 // Keep frames in place when switching so their scroll position, forms and
 // running interface survive.
@@ -17,6 +17,7 @@
       <h2 class="display-board-heading">Pages and images</h2>
       <label>Contenu <select aria-label="Contenu affiché"></select></label>
       <div class="page-presentation-actions">
+        <button type="button" class="button" data-action="overview" aria-pressed="false" hidden>Vue d’ensemble</button>
         <button type="button" class="button" data-action="pin" aria-pressed="false">Épingler la vue</button>
         <button type="button" class="button" data-action="expand" aria-pressed="false">Agrandir</button>
         <button type="button" class="button" data-action="toggle" aria-expanded="false" aria-controls="conversationPageBoard">Afficher le contenu</button>
@@ -29,9 +30,12 @@
     const toggle = region.querySelector('[data-action="toggle"]');
     const expand = region.querySelector('[data-action="expand"]');
     const pin = region.querySelector('[data-action="pin"]');
-    const manual = () => root.dispatchEvent(new CustomEvent('nestor-presentation-user-change'));
+    const overview = region.querySelector('[data-action="overview"]');
+    let interaction = 0;
+    const manual = () => { interaction++; root.dispatchEvent(new CustomEvent('nestor-presentation-user-change')); };
     const feedback = region.querySelector('.page-presentation-feedback');
     let cards = [], latest = null, selected = null, conversationBusy = false;
+    let stack = [], group = [];
 
     // The read-only task frame discards profile data when hidden or closed.
     // Only visibility crosses this same-origin boundary, never profile content.
@@ -74,16 +78,16 @@
       board.hidden = !active;
       expand.hidden = !active;
       root.dispatchEvent(new CustomEvent('nestor-page-presentation'));
-      if (!active) setExpanded(false);
+      if (!active) { selected?._video?.stop(); setExpanded(false); }
       notifyTaskFrames();
     }
     function setExpanded(expanded) {
       region.classList.toggle('is-expanded', expanded);
       expand.setAttribute('aria-pressed', String(expanded)); expand.textContent = expanded ? 'Réduire' : 'Agrandir';
     }
-    // Every card stays visible, as in Famille. Selecting one marks it and scrolls
-    // the zone's own list to it; the page itself does not move.
+    // Scroll the retained workspace, never the document or a live frame.
     function select(card, { scroll = true } = {}) {
+      if (selected !== card) selected?._video?.stop();
       selected = card;
       cards.forEach(item => {
         item.hidden = false;
@@ -98,11 +102,19 @@
         list.scrollTop += card.getBoundingClientRect().top - list.getBoundingClientRect().top;
       });
     }
-    // Touching a card makes it the one Nestor reads and commands act on.
-    board.addEventListener('pointerdown', event => {
+    // Touch and keyboard navigation must agree on the command target.
+    function targetCard(event) {
       const card = event.target.closest?.('.display-block');
-      if (!card || card === selected || !cards.includes(card)) return;
+      if (!card || !cards.includes(card)) return;
+      if (card === selected) { interaction++; return; }
       manual(); select(card, { scroll: false });
+    }
+    board.addEventListener('pointerdown', targetCard);
+    board.addEventListener('focusin', targetCard);
+    board.addEventListener('click', event => {
+      if (region.classList.contains('is-expanded') || event.target.closest('.image-viewport.is-zoomed') || !event.target.matches('.reply-member .display-block-figure img')) return;
+      targetCard(event);
+      manual(); setExpanded(true); expand.focus();
     });
     toggle.addEventListener('click', () => { manual(); present(!region.classList.contains('is-active')); });
     picker.addEventListener('change', () => { manual(); select(cards[Number(picker.value)]); present(true); });
@@ -111,15 +123,26 @@
       pin.textContent = pinned ? 'Vue épinglée' : 'Épingler la vue'; manual();
     });
     expand.addEventListener('click', () => { manual(); setExpanded(!region.classList.contains('is-expanded')); });
+    overview.addEventListener('click', () => {
+      manual();
+      setExpanded(false);
+      arrange(!region.classList.contains('is-overview'));
+      select(selected);
+      present(true);
+    });
     region.addEventListener('keydown', event => {
       if (event.key === 'Escape' && region.classList.contains('is-active')) {
-        event.preventDefault(); manual(); present(false); toggle.focus();
+        event.preventDefault(); manual();
+        if (selected?._video?.expanded()) selected._video.shrink();
+        else if (region.matches('.is-overview.is-expanded')) { setExpanded(false); expand.focus(); }
+        else { present(false); toggle.focus(); }
       }
     });
 
     // The full-screen avatar can cover a selected task page. Navigation
     // removes the workspace and releases its listeners.
     const observer = new MutationObserver(() => {
+      if (document.body.dataset.avatarView === 'plein') selected?._video?.stop();
       if (region.isConnected) { notifyTaskFrames(); return; }
       observer.disconnect();
       root.removeEventListener('persona-presence', conversation);
@@ -134,8 +157,8 @@
     // Spoken and typed screen commands (#924) act through the same controls.
     const commands = root.NestorPresentationCommands?.create({ region, picker, feedback, cards: () => cards,
       selected: () => selected, select, present, setExpanded });
-    const command = action => {
-      const result = commands?.command(action) ?? null;
+    const command = (action, options) => {
+      const result = commands?.command(action, options) ?? null;
       if (result) manual();
       return result;
     };
@@ -152,9 +175,20 @@
       else image?.addEventListener('load', reveal, { once: true });
     }
 
-    return { board, command, revealImage, selected: () => selected, canFollow: () => pin.getAttribute('aria-pressed') !== 'true', active: () => region.classList.contains('is-active'), update(next) {
-      cards = next;
-      region.hidden = !cards.length;
+    // Use CSS order instead of moving nodes. Reparenting a frame would reload it.
+    function arrange(enabled) {
+      region.classList.toggle('is-overview', enabled);
+      const compact = card => ['text', 'list', 'link', 'image'].includes(card.dataset.kind);
+      region.classList.toggle('three-across', enabled && group.slice(0, 3).filter(compact).length === 3
+        && group.slice(3).every(card => !compact(card)));
+      overview.hidden = !group.length;
+      overview.setAttribute('aria-pressed', String(enabled));
+      cards = enabled ? [...group, ...stack.filter(card => !group.includes(card))] : stack;
+      group.forEach((card, index) => {
+        card.classList.toggle('reply-member', enabled);
+        card.style.order = enabled ? String(index - group.length) : '';
+      });
+      root.NestorContentLayouts?.arrange(region, enabled ? group : []);
       picker.replaceChildren(...cards.map((card, index) => {
         const option = document.createElement('option');
         option.value = String(index);
@@ -163,6 +197,40 @@
           || ({ text: 'Note', list: 'Liste', table: 'Tableau', code: 'Code', image: 'Image', scene: 'Scène', secret: 'Secret', link: 'Lien', math: 'Graphique' }[card.dataset.kind] || 'Contenu');
         return option;
       }));
+    }
+
+    function beginReply() {
+      const shown = new Set(), start = interaction;
+      const pinned = pin.getAttribute('aria-pressed') === 'true' ? selected : null;
+      return {
+        include(block) { shown.add(block); },
+        complete(turn) {
+          const tools = root.NestorReplyOverview;
+          if (!tools || !region.isConnected || !shown.size) return;
+          const ordered = tools.resolve(turn, shown, stack);
+          if (!ordered || !ordered.includes(latest)) return;
+          group = ordered;
+          const automatic = interaction === start && !pinned && !document.hidden
+            && region.matches('.is-active:not(.is-expanded)') && region.clientWidth >= 700;
+          arrange(automatic);
+          const keep = interaction === start && pinned && stack.includes(pinned);
+          select(automatic ? group[0] : keep ? pinned : selected, { scroll: automatic || keep });
+          // Reaching the composer below the transcript may have scrolled the
+          // response out of view. Delayed image loads never own this decision.
+          if (automatic) root.requestAnimationFrame(() => {
+            if (interaction === start && selected === ordered[0] && region.isConnected
+              && region.matches('.is-active.is-overview') && !document.hidden) region.scrollIntoView({ block: 'start' });
+          });
+        }
+      };
+    }
+
+    return { board, command, revealImage, beginReply, selected: () => selected, canFollow: () => pin.getAttribute('aria-pressed') !== 'true', active: () => region.classList.contains('is-active'), update(next) {
+      group.forEach(card => { card.classList.remove('reply-member'); card.style.order = ''; });
+      group = [];
+      stack = next;
+      arrange(false);
+      region.hidden = !cards.length;
       if (!cards.length) {
         latest = selected = null; pin.setAttribute('aria-pressed', 'false'); pin.textContent = 'Épingler la vue';
         present(false); return;

@@ -82,6 +82,17 @@ function inferenceConflict(state, request, now) {
   const resident = inferences.find(item => canonicalHost(item.host) !== request.host
     || (item.residencyKey !== request.residencyKey && (!item.modelKey || item.modelKey === request.modelKey)));
   if (resident) return failure('inference_residency_active', true, holderOf('inference', resident));
+  // The ordinary exclusive filter still fences the exact host after a yield,
+  // even on sharedHosts. Preserve the refusal and retry policy: reporting
+  // workload_reserved here would request another yield and wait for it.
+  if (request.mode === 'exclusive' && !request.workloadAdmissionId) {
+    const yielded = workloads.find(item => item.hosts.includes(request.host)
+      && item.yieldedAt && new Date(item.yieldedAt) <= now && new Date(item.expiresAt) > now
+      && !item.recoveryOwnerId && ['PREPARED', 'MUTATING'].includes(item.recoveryState));
+    if (yielded) return failure('admission_conflict_unclassified', false, {
+      ...holderOf('workload', yielded), yielded: true
+    });
+  }
   return failure('admission_conflict_unclassified');
 }
 

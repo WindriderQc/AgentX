@@ -21,6 +21,28 @@
       "secret": false,
       "description": "Credential-free HTTP(S) origin of the external benchmark harness broker. Unset while BENCHMARK_HARNESS_ENABLED=true: broker calls fail with HARNESS_BROKER_NOT_CONFIGURED (503)."
     },
+    "AGENTX_BENCHMARK_PROTECTED_HOSTS": {
+      "services": [
+        "benchmark",
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "inference",
+      "secret": false,
+      "description": "Comma-separated HTTP(S) host origins protected from Benchmark. Empty disables this protection."
+    },
+    "AGENTX_BENCHMARK_PROTECTED_MODE": {
+      "services": [
+        "benchmark",
+        "core"
+      ],
+      "forwarded": true,
+      "default": "pinned-judge",
+      "category": "inference",
+      "secret": false,
+      "description": "Controls access to AGENTX_BENCHMARK_PROTECTED_HOSTS. pinned-judge permits an exact shared judge pin. reserved also excludes shared judges."
+    },
     "AGENTX_BROWSER_ORIGINS": {
       "services": [
         "benchmark",
@@ -33,6 +55,16 @@
       "category": "network",
       "secret": false,
       "description": "Comma-separated exact HTTP(S) browser origins served by the private gateway, in addition to public URL origins. No paths, credentials or wildcards; cross-site writes remain refused. Unset: no additional origins."
+    },
+    "AGENTX_BUILD_REVISION": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "other",
+      "secret": false,
+      "description": "Git revision served by Core. Pipeline path searches report this value alongside the indexed paths. Unset: the revision is omitted or null."
     },
     "AGENTX_CLASSIFIER_RESPECT_PRIMARY_PIN": {
       "services": [
@@ -84,6 +116,16 @@
       "category": "inference",
       "secret": false,
       "description": "Exhaustive ordered JSON array of registered host IDs or allowlisted URLs for implicit embedding requests; unset preserves fleet fallback."
+    },
+    "AGENTX_EXPERIMENT_REVIEW": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": "false",
+      "category": "other",
+      "secret": false,
+      "description": "Set to true to offer the read-only synthetic search comparison in the personal Nestor screen catalog on the full profile."
     },
     "AGENTX_HOST_HOME_LABEL": {
       "services": [
@@ -188,6 +230,26 @@
       "secret": true,
       "description": "Secret JSON object naming the clients of the OpenAI-compatible gateway /api/llm/v1 by their bearer token (the standard OpenAI API key), e.g. {\"codex-windows\":{\"token\":\"<random>\",\"admission\":\"patient\"},\"script\":\"<random>\"}. Tokens are unique and at least 16 characters; admission is patient (default, waits up to 8 min for a busy host) or immediate. Unset: the gateway refuses every request; Hermes, the Coding Team, the memory review and DSH Studio each need their own client. An invalid value fails bridge startup."
     },
+    "AGENTX_NETWORK_READ_TOKEN": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "bridges",
+      "secret": true,
+      "description": "Dedicated bearer token for the read-only /mcp/network route. Use 32 to 256 printable ASCII characters without spaces. Unset disables network tool access."
+    },
+    "AGENTX_NETWORK_READER": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "bridges",
+      "secret": false,
+      "description": "Team member key for the private read-only Hermes reader used by Network Genius. Unset disables chat while keeping the inventory available."
+    },
     "AGENTX_OLLAMA_ALLOWED_TARGETS": {
       "services": [
         "benchmark"
@@ -217,6 +279,66 @@
       "category": "bridges",
       "secret": false,
       "description": "Maximum age of the OpenClaw manifest in the agent-ops projection before it counts as stale. Unset: a built-in default."
+    },
+    "AGENTX_OPENCLAW_RETIRED": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": "false",
+      "category": "bridges",
+      "secret": false,
+      "description": "After retiring OpenClaw, supervise AgentX jobs and Hermes profile health without probing OpenClaw. Keep route and export pin checks active."
+    },
+    "AGENTX_OPERATIONS_SSH_BIN": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "bridges",
+      "secret": false,
+      "description": "SSH executable for native host services. Falls back to OPENCLAW_INVENTORY_SSH_BIN and then ssh."
+    },
+    "AGENTX_OPERATIONS_SSH_KEY_PATH": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "bridges",
+      "secret": false,
+      "description": "Private key file for native host services. Falls back to OPENCLAW_INVENTORY_SSH_KEY_PATH, then OLLAMA_SSH_KEY_PATH and the default SSH identity."
+    },
+    "AGENTX_OPERATIONS_SSH_KNOWN_HOSTS_PATH": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "bridges",
+      "secret": false,
+      "description": "Trusted host keys for native host services with host key checking enabled. Falls back to OPENCLAW_INVENTORY_SSH_KNOWN_HOSTS_PATH and then known_hosts beside the SSH key."
+    },
+    "AGENTX_OPERATIONS_SSH_PORT": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "bridges",
+      "secret": false,
+      "description": "SSH port for native host services. Falls back to OPENCLAW_INVENTORY_SSH_PORT and then the SSH default port."
+    },
+    "AGENTX_OPERATIONS_SSH_STRICT_HOST_KEY_CHECKING": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "bridges",
+      "secret": false,
+      "description": "SSH host key policy for mail and Calendar. Falls back to OPENCLAW_INVENTORY_SSH_STRICT_HOST_KEY_CHECKING, then OLLAMA_SSH_STRICT_HOST_KEY_CHECKING and finally no. Services requiring strict verification always enforce it."
     },
     "AGENTX_PLATFORM_MAP_PATH": {
       "services": [
@@ -280,6 +402,16 @@
       "category": "operations",
       "secret": false,
       "description": "true allows restore rehearsal in Core backups and RAG Qdrant snapshots. Any other value or unset: restore rehearsal is refused."
+    },
+    "AGENTX_REPORT_CLOUDX_SOCKET": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "bridges",
+      "secret": false,
+      "description": "Private Unix socket for included-only Hermes CloudX report escalation after OpenClaw retirement. Requires the existing owner policy and per-task grant."
     },
     "AGENTX_ROUTE_DEFAULTS_FOLLOW_HOST_PIN": {
       "services": [
@@ -378,6 +510,16 @@
       "category": "routing",
       "secret": false,
       "description": "One-line JSON ladder of {model, host} fallbacks per light task type; a daily_operator ladder serves only OpenClaw conversations on agentx-primary. Unset: no task degrades; an invalid value is rejected as a whole at startup."
+    },
+    "AGENTX_TEAM_HERMES_JSON": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "bridges",
+      "secret": true,
+      "description": "Optional private JSON object binding owner consultation roles to dedicated Hermes APIs. Each member maps to a profile, url and token. Unset keeps the existing OpenClaw roles. Invalid bindings block new consultations."
     },
     "ALERT_RENOTIFY_MAX_MS": {
       "services": [
@@ -1444,6 +1586,16 @@
       "secret": false,
       "description": "Finance inbox scan interval in milliseconds, at least 60000. Unset or lower: 900000 (15 minutes)."
     },
+    "FINANCE_INBOX_SCHEDULE_ENABLED": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": "true",
+      "category": "finance",
+      "secret": false,
+      "description": "Core polls a configured Finance inbox by default. Set to false for Operations to trigger scheduled scans while Core keeps its singleton and manual scans."
+    },
     "FINANCE_REVIEW_PATH": {
       "services": [
         "core"
@@ -1542,7 +1694,7 @@
       "default": null,
       "category": "integration",
       "secret": false,
-      "description": "Optional SSH target hosting native gog Google authorization. Falls back to OPENCLAW_INVENTORY_SSH_TARGET; no Google credential is copied into Core."
+      "description": "SSH destination hosting native Google Calendar authorization. Falls back to OPENCLAW_INVENTORY_SSH_TARGET independently of Secretary mail."
     },
     "HEALTH_CHECK_INTERVAL_MS": {
       "services": [
@@ -1937,8 +2089,38 @@
       "default": null,
       "category": "household",
       "secret": false,
-      "description": "Conversation engine of new Family conversations (Famille, Kids Room, Lecture, native Family voice): agentx or openclaw. It wins over the page's request. Family Forge also uses the agentx choice for a new session with no requested engine when the general engine is auto and native engines accept explicit human input only. Existing sessions keep their engine. Unset or any other value: HOUSEHOLD_CONVERSATION_BACKEND applies.",
+      "description": "Conversation engine of new Family conversations (Famille, Kids Room, Lecture, native Family voice): agentx or openclaw. The hermes choice uses a dedicated local profile for the Family scope of kidx_nestor and keeps other child scopes on agentx. It wins over the page's request. Family Forge also uses the agentx choice for a new session with no requested engine when the general engine is auto and native engines accept explicit human input only. Existing sessions keep their engine. Unset or any other value: HOUSEHOLD_CONVERSATION_BACKEND applies.",
       "fallback": "HOUSEHOLD_CONVERSATION_BACKEND"
+    },
+    "HOUSEHOLD_FAMILY_HERMES_PROVIDER_TOKEN": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "household",
+      "secret": true,
+      "description": "Independent bearer key used by Family Hermes to call Core once for a bound local turn. Must differ from both API keys and contain at least 16 characters. Unset disables the Family profile."
+    },
+    "HOUSEHOLD_FAMILY_HERMES_TOKEN": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "household",
+      "secret": true,
+      "description": "Bearer key for Core to call the dedicated Family Hermes API. Use at least 16 characters and keep it separate from the personal and provider keys. Unset disables the Family profile."
+    },
+    "HOUSEHOLD_FAMILY_HERMES_URL": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "Private LAN or loopback origin of the dedicated Family Hermes API. Requires the conversation relay and a separate origin from personal Hermes. Unset disables the Family profile."
     },
     "HOUSEHOLD_IMAGE_FAMILY_SOURCES": {
       "services": [
@@ -2030,26 +2212,6 @@
       "secret": false,
       "description": "Optional JSON mapping a Household persona id, or \"*\", to an instance voice \"provider|voice\" (kokoro, windows_sapi or voxcpm). A browser voice selection still wins. Unset: catalog voices.",
       "fallback": "catalog persona voices"
-    },
-    "HOUSEHOLD_RELAY_GREETING_EN": {
-      "services": [
-        "core"
-      ],
-      "forwarded": true,
-      "default": null,
-      "category": "household",
-      "secret": false,
-      "description": "Optional English greeting before the Household guardian relay status."
-    },
-    "HOUSEHOLD_RELAY_GREETING_FR": {
-      "services": [
-        "core"
-      ],
-      "forwarded": true,
-      "default": null,
-      "category": "household",
-      "secret": false,
-      "description": "Optional French greeting before the Household guardian relay status."
     },
     "HOUSEHOLD_TEAM_MEMBERS": {
       "services": [
@@ -3034,7 +3196,7 @@
       "default": null,
       "category": "bridges",
       "secret": false,
-      "description": "user@host where Core reads OpenClaw inventory and runtime evidence and runs Secretary mail actions over SSH. Unset: inventory is read locally and mail actions are unavailable."
+      "description": "SSH destination for OpenClaw inventory and runtime evidence. Also the legacy fallback for SECRETARY_MAIL_SSH_TARGET and GOOGLE_CALENDAR_SSH_TARGET. Unset inventory runs locally."
     },
     "OPENCLAW_INVENTORY_TIMEOUT_MS": {
       "services": [
@@ -3175,6 +3337,26 @@
       "category": "household",
       "secret": true,
       "description": "Private native binding token shared with the Nestor plugin conversationWorkToken. Keep it outside model/browser parameters and retain it while accepted work remains open."
+    },
+    "PHOTO_INDEX_RECOVERY": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "other",
+      "secret": true,
+      "description": "Private bounded base64 JSON inspection or exact failure-closure plan for the Core photo-index operator process. Unset: that operator refuses. Supply only to the separate process, not the long-running server; no scan or model call is started."
+    },
+    "PHOTO_INDEX_RECOVERY_STDIN": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "other",
+      "secret": false,
+      "description": "Set to 1 only when feeding the reviewed photo-index recovery owner module through stdin from Core working directory. Runs a separate operator process; it does not patch a loaded server module or restart a service. Normally unset."
     },
     "PIN_CONTEXT_SPEED_TOLERANCE_PCT": {
       "services": [
@@ -3586,6 +3768,16 @@
       "secret": false,
       "description": "Checkout path of Secretary mail scripts on the SSH host. Unset: CODING_DISPATCHER_REMOTE_ROOT."
     },
+    "SECRETARY_MAIL_SSH_TARGET": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "bridges",
+      "secret": true,
+      "description": "SSH destination hosting native Gmail authorization and the Secretary mail scripts. Falls back to OPENCLAW_INVENTORY_SSH_TARGET. The archive mirror has a separate explicit destination."
+    },
     "SENSORS_MAX_AGE_MS": {
       "services": [
         "data"
@@ -3595,6 +3787,26 @@
       "category": "operations",
       "secret": false,
       "description": "Silence after which Data drops the latest point of an MQTT sensor topic (sensors live feed). Unset: 30 days."
+    },
+    "STATION_CLOUDS_DIR": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "other",
+      "secret": false,
+      "description": "Absolute read-only directory containing the published cloud map and its acquisition manifest. Unset disables the cloud feed."
+    },
+    "STATION_MODULE_URL": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "operations",
+      "secret": false,
+      "description": "URL of the trusted GraphysX station.html build served through Core at /station. Unset disables the station relay."
     },
     "STORAGE_ADVICE_POLICY_JSON": {
       "services": [
@@ -3685,6 +3897,16 @@
       "category": "household",
       "secret": false,
       "description": "Optional backup VoiX base URL. Transcription, synthesis, the voice catalog and the player script use it while VOIX_BASE_URL fails its cached /health probe (15 s period, 1.5 s timeout), and retry on it once after a primary network error or 502/503/504. Native sessions, media vault, config and durable long URL jobs stay on the primary. Unset: no failover."
+    },
+    "VOIX_STT_FALLBACK_URL": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "Optional recognition-only VoiX peer. Takes precedence over VOIX_FALLBACK_URL for POST /v1/audio/transcriptions and /v1/audio/transcriptions/controls only. One retry on a primary transport error, timeout (8 s cap) or HTTP 502/503/504. Two healthy primary checks at least 15 s apart restore primary routing. Unset preserves normal VoiX routing."
     },
     "VOIX_LONG_TIMEOUT_MS": {
       "services": [

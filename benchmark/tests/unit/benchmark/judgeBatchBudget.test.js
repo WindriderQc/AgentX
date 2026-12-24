@@ -109,6 +109,27 @@ describe('standalone judge run over its budget (#59)', () => {
         expect(rows.filter(row => row.scoring_method === 'llm_failed')).toHaveLength(0);
     });
 
+    test('ranking recovery refuses a changed judge cohort before scoring or updating any result', async () => {
+        const cohort = 'original-cohort';
+        const { insertedId: batchId } = await BenchmarkBatch.collection.insertOne({
+            status: 'stopped', judge_status: 'none', authority_state: 'authoritative', quality_cohort_fingerprint: cohort
+        });
+        const model = 'example';
+        const host = 'http://device.invalid:11434';
+        const { insertedId } = await BenchmarkResult.collection.insertOne({
+            batch_id: batchId, model, host, success: true, response: 'answer', scoring_method: 'pending',
+            quality_score: null, quality_cohort_fingerprint: cohort
+        });
+        mockJudgeResult.mockClear();
+        await expect(judgeBatch(String(batchId), {
+            judgeConfig: { host, model: 'judge' }, pendingScope: { cohort, host, model, ids: [String(insertedId)] }
+        })).rejects.toThrow('judge no longer matches');
+        expect(mockJudgeResult).not.toHaveBeenCalled();
+        expect(await BenchmarkResult.findById(insertedId).lean()).toMatchObject({
+            scoring_method: 'pending', quality_score: null, quality_cohort_fingerprint: cohort
+        });
+    });
+
     test('a failed judge warmup stops the run before any judge call', async () => {
         const { insertedId: batchId } = await BenchmarkBatch.collection.insertOne({ status: 'completed', judge_status: 'completed' });
         await BenchmarkResult.collection.insertOne({ batch_id: batchId, success: true, response: 'answer', scoring_method: 'pending', quality_score: null });

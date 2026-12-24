@@ -11,12 +11,17 @@ const DIALOGUE_INSTRUCTIONS = 'Réponds à la demande actuelle en respectant le 
 // A deliberately smaller, text-only conversational view. The canonical turn,
 // Main history and action receipts remain untouched. Never clip the current
 // human message to make it fit another model.
-function reducedRequest(request, { model, contextSize, maxOutputTokens, maxInputChars, status, presentation = '', familyInstructions = '', familyDialogue = false, relayTools = null }) {
-  const instructions = [familyInstructions, presentation, 'Tu es Nestor en mode de secours local. Réponds brièvement dans la langue de la conversation.',
-    'Ne répète pas l’avis automatique de relais.',
+function reducedRequest(request, { model, contextSize, maxOutputTokens, maxInputChars, status, presentation = '',
+  familyInstructions = '', familyDialogue = false, directReply = Boolean(familyInstructions), relayTools = null }) {
+  const instructions = [familyInstructions, presentation,
+    directReply
+      ? 'Tu es Nestor. Réponds directement dans la langue de la conversation, sans annoncer de relais ni te présenter. Si une limite affecte la demande, explique brièvement ce qui manque. Ne mentionne le gardien que dans ce cas.'
+      : 'Tu es Nestor en mode de secours local. Réponds brièvement dans la langue de la conversation. Ne répète pas l’avis automatique de relais.',
     relayTools ? 'Seuls les outils de lecture Core fournis sont disponibles. ' + relayTools.instructions : 'Tu ne disposes d’aucun outil.',
-    'Aucun pouvoir d’action. Ne prétends jamais avoir consulté des données privées, exécuté une action ou terminé un travail.',
-    'État vérifié par Core. N’invente ni progrès ni heure de fin.', status,
+    'Aucun pouvoir d’action. Ne promets aucune action future. Ne prétends jamais avoir consulté des données privées, exécuté une action ou terminé un travail.',
+    directReply && 'Si le fil demandé manque, dis-le et demande quel sujet reprendre. Ne prétends pas t’en souvenir.',
+    directReply ? 'N’invente ni activité, ni progrès, ni heure de fin.' : 'État vérifié par Core. N’invente ni progrès ni heure de fin.',
+    directReply && status ? 'Si cette activité bloque la demande ou si on te le demande, tu peux préciser ce fait vérifié. ' + status : status,
     familyInstructions && 'Cette conversation reste familiale et adaptée aux enfants. Ne révèle aucune donnée privée adulte. Aucun outil propriétaire ni bus propriétaire n’est disponible.',
     DIALOGUE_INSTRUCTIONS].filter(Boolean).join('\n');
   const options = { num_ctx: contextSize, num_predict: maxOutputTokens, temperature: 0.4 };
@@ -60,7 +65,7 @@ function decorate(result, { notice, continuity }) {
     ...(result.stream && { conversationNotice: notice }) };
 }
 
-function statusResult(request, status, reason, primaryRefusal = null, preparedReply = null) {
+function statusResult(request, status, reason, primaryRefusal = null, preparedReply = null, handoffCategory = null) {
   const explanations = {
     routing_unavailable: 'Petit souci technique : la connexion à Nestor ne peut pas être vérifiée pour le moment.',
     occupation_unknown: 'Petit contretemps : Nestor est indisponible et il manque des informations pour passer le relais au gardien.',
@@ -77,7 +82,7 @@ function statusResult(request, status, reason, primaryRefusal = null, preparedRe
     message: { role: 'assistant', content }, done: true, done_reason: 'stop' },
     metadata: { model: 'agentx-status', routingSource: 'conversation_continuity',
       conversationContinuity: { state: 'status_only', reason, detail: status, automatic: true, limited: true, contextReduced: true,
-        ...(primaryRefusal && { primaryRefusal }) } } };
+        ...(handoffCategory && { handoffCategory }), ...(primaryRefusal && { primaryRefusal }) } } };
 }
 
 module.exports = { DIALOGUE_INSTRUCTIONS, reducedRequest, decorate, statusResult };

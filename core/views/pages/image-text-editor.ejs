@@ -1,23 +1,43 @@
 <details id="image-text-editor" class="image-text-editor" hidden>
-  <summary>Exact, editable text</summary>
-  <p class="image-help">Add labels on a layer. The original stays kept. The JSON project contains the image and the text so you can resume your work.</p>
+  <summary>Compose · logos, photos and editable text <span id="image-text-next" hidden>· Review the background and finish lettering</span></summary>
+  <div id="image-text-review" class="text-editor-review" hidden>
+    <strong>First pass · check the raw image above</strong>
+    <ul>
+      <li>No stray writing, numbers or signatures</li>
+      <li>Enough clear space for each planned line</li>
+    </ul>
+    <div class="text-editor-actions">
+      <button id="image-text-planned" type="button" class="quiet-button">Background ready · place exact text</button>
+      <button id="image-text-reject" type="button" class="quiet-button">Reject this background</button>
+    </div>
+    <p id="image-text-rejection" class="image-help" role="status" hidden>Background set aside. To try again, choose “Reuse the brief and settings”, revise the scene and create separately. The original remains archived.</p>
+  </div>
+  <p class="image-help">Start with a background. Place pictures and text locally without another generation. The original stays intact.</p>
   <div class="text-editor-actions">
-    <button id="image-text-prepare" type="button" class="quiet-button" disabled>Add text to this image</button>
-    <button id="image-text-planned" type="button" class="quiet-button" hidden>Second pass: prepare the planned text</button>
+    <button id="image-text-prepare" type="button" class="quiet-button" disabled>Use this result as background</button>
+    <label class="quiet-button text-editor-import">Open a photo<input id="image-layer-source" type="file" accept="image/png,image/jpeg"></label>
     <label class="quiet-button text-editor-import" for="image-text-file">Reopen a JSON project<input id="image-text-file" type="file" accept=".json,application/json"></label>
+    <a class="studio-guide-link" href="#image-visual-library">My visuals ↓</a>
   </div>
   <p id="image-text-status" class="image-help" role="status" aria-live="polite">Choose an archived image or reopen a project.</p>
   <p id="image-text-error" class="text-editor-error" role="alert" hidden></p>
   <div id="image-text-workspace" hidden>
     <p id="image-text-source" class="image-help"></p>
     <p id="image-text-placement-hint" class="image-help" hidden></p>
-    <div class="text-editor-preview"><canvas id="image-text-canvas" tabindex="0" aria-label="Text preview. Click to place the selected label or use the arrow keys."></canvas></div>
-    <p class="image-help">Click the preview to place the selected label. The arrow keys move it by one pixel; Shift + arrow, by ten pixels.</p>
-    <div class="text-editor-label-heading"><label for="image-text-label">Label to edit</label><button id="image-text-add" type="button" class="quiet-button">Add a label</button></div>
+    <div class="text-editor-actions layer-actions">
+      <label class="quiet-button text-editor-import">+ Add images<input id="image-layer-files" type="file" accept="image/png,image/jpeg" multiple></label>
+      <a class="quiet-button" href="#image-visual-library">From My visuals</a>
+      <button id="image-text-add" type="button" class="quiet-button">Add a label</button>
+    </div>
+    <div class="text-editor-preview"><canvas id="image-text-canvas" tabindex="0" aria-label="Composition preview. Drag an image or use arrow keys to position the selection."></canvas></div>
+    <%- include('image-layer-controls') %>
+    <ul id="image-text-warnings" role="status" hidden></ul>
+    <p class="image-help" id="image-text-placement">Click to place the selected label. Arrow keys move it one pixel. Shift + arrow moves it ten.</p>
+    <div id="image-text-label-heading" class="text-editor-label-heading"><label for="image-text-label">Text above the images</label></div>
     <select id="image-text-label" aria-label="Label to edit"></select>
     <fieldset id="image-text-fields" disabled>
       <legend>Content and placement</legend>
-      <label for="image-text-content">Exact text</label>
+      <label for="image-text-content">Exact text · press Enter to set a line break for export</label>
       <textarea id="image-text-content" rows="3" maxlength="600" aria-describedby="image-text-count" placeholder="Name, number or caption…"></textarea>
       <p id="image-text-count" class="image-help"></p>
       <div class="text-editor-grid">
@@ -31,11 +51,17 @@
       <label class="text-editor-checkbox" for="image-text-transparent"><input id="image-text-transparent" type="checkbox" checked>Transparent background</label>
       <button id="image-text-delete" type="button" class="quiet-button">Delete this label</button>
     </fieldset>
+    <fieldset id="image-text-proof" class="text-editor-review" hidden>
+      <legend>Before exporting this version</legend>
+      <label class="text-editor-checkbox"><input id="image-text-spelling" type="checkbox">Spelling, accents and times checked</label>
+      <label class="text-editor-checkbox"><input id="image-text-position" type="checkbox">Lines fit in their reserved areas</label>
+      <label class="text-editor-checkbox"><input id="image-text-readability" type="checkbox">Readable at the intended size</label>
+    </fieldset>
     <div class="text-editor-actions text-editor-exports">
       <button id="image-text-png" type="button" class="quiet-button">Download the PNG</button>
       <button id="image-text-svg" type="button" class="quiet-button">Download the SVG</button>
       <button id="image-text-json" type="button" class="quiet-button">Save the JSON project</button>
     </div>
-    <p class="image-help">The PNG is flattened. The SVG contains the editable text. The JSON lets you reopen the project in this workshop. The exports contain the original image.</p>
+    <p class="image-help">PNG saves the visible result. SVG embeds visible pictures and editable text. JSON keeps all originals, including hidden layers and their metadata. Keep project files private.</p>
   </div>
 </details>

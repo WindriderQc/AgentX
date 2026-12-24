@@ -5,6 +5,7 @@ GPU float16). CUDA failures use CPU int8 with bounded, request-driven GPU recove
 """
 from __future__ import annotations
 
+import io
 import logging
 import math
 import os
@@ -199,7 +200,17 @@ def _transcript(text: str, language: str | None, evidence=None) -> Transcript:
     return value
 
 
-def _run(model, audio: np.ndarray | str | BinaryIO, language: str, *, vad_filter: bool = False, cancel=None) -> Transcript:
+def _vad_parameters():
+    return dict(
+        threshold=settings.whisper_vad_threshold,
+        neg_threshold=min(0.35, max(settings.whisper_vad_threshold - 0.15, 0.01)),
+        min_speech_duration_ms=100,
+        min_silence_duration_ms=200,
+        speech_pad_ms=400,
+    )
+
+
+def _run(model, audio: np.ndarray | str | BinaryIO, language: str, *, vad_filter: bool = False, cancel=None, video_prompt=None) -> Transcript:
     global _last_run_at
     check_cancelled(cancel)
     requested_language, constrained = language, False
@@ -215,16 +226,17 @@ def _run(model, audio: np.ndarray | str | BinaryIO, language: str, *, vad_filter
         initial_prompt=(settings.whisper_initial_prompt if language == "fr" else settings.whisper_hotwords) or None,
         condition_on_previous_text=False,
     )
+    # Give short turns a domain prior, not a closed grammar. The normal
+    # speech detector and language selection still own whether and what to decode.
+    if video_prompt:
+        options.update(initial_prompt=video_prompt, hotwords=None, without_timestamps=True, temperature=0.0)
+    if settings.whisper_single_pass:
+        # On a small standby, skip repeated temperature retries on uncertain audio.
+        options.update(temperature=0.0, no_repeat_ngram_size=5)
     if vad_filter:
         # Require confident speech to start; retain weaker consonants once it
         # starts. Notification chimes must not become a language-model input.
-        options["vad_parameters"] = dict(
-            threshold=settings.whisper_vad_threshold,
-            neg_threshold=min(0.35, max(settings.whisper_vad_threshold - 0.15, 0.01)),
-            min_speech_duration_ms=100,
-            min_silence_duration_ms=200,
-            speech_pad_ms=400,
-        )
+        options["vad_parameters"] = _vad_parameters()
     segments, info = model.transcribe(audio, **options)
     if vad_filter and getattr(info, "duration_after_vad", None) == 0:
         return _transcript("", None, recognition_evidence(info, [], requested_language))
@@ -238,7 +250,7 @@ def _run(model, audio: np.ndarray | str | BinaryIO, language: str, *, vad_filter
             raise RuntimeError("French/English speech detection is unavailable.")
         selected = max(candidates, key=lambda item: item[1])[0]
         constrained = True
-        options.update(language=selected, initial_prompt=(
+        options.update(language=selected, initial_prompt=video_prompt or (
             settings.whisper_initial_prompt if selected == "fr" else settings.whisper_hotwords
         ) or None)
         if initial_position is not None:
@@ -262,7 +274,7 @@ def _run(model, audio: np.ndarray | str | BinaryIO, language: str, *, vad_filter
     return result
 
 
-def _transcribe_locked(audio, language: str, *, vad_filter: bool = False, cpu_fallback: bool = True, cancel=None):
+def _transcribe_locked(audio, language: str, *, vad_filter: bool = False, cpu_fallback: bool = True, cancel=None, video_prompt=None):
     global _retrying
     device, compute = _next_backend()
     _require_backend(device)
@@ -271,7 +283,7 @@ def _transcribe_locked(audio, language: str, *, vad_filter: bool = False, cpu_fa
         _retrying = _prefer_cpu and device != "cpu"
     try:
         try:
-            text = _run(_get_model(device, compute), audio, language, vad_filter=vad_filter, cancel=cancel)
+            text = _run(_get_model(device, compute), audio, language, vad_filter=vad_filter, cancel=cancel, video_prompt=video_prompt)
         except Exception as exc:
             if device == "cpu" or not _is_cuda_runtime_error(exc):
                 raise
@@ -282,7 +294,7 @@ def _transcribe_locked(audio, language: str, *, vad_filter: bool = False, cpu_fa
                 raise
             if initial_position is not None:
                 audio.seek(initial_position)
-            text = _run(_get_model("cpu", "int8"), audio, language, vad_filter=vad_filter, cancel=cancel)
+            text = _run(_get_model("cpu", "int8"), audio, language, vad_filter=vad_filter, cancel=cancel, video_prompt=video_prompt)
             text.evidence.update(device="cpu", computeType="int8")
             return text
         text.evidence.update(device=device, computeType=compute)
@@ -333,7 +345,7 @@ def warm(*, max_age_s: float = 20.0) -> float | None:
         _inference_lock.release()
 
 
-def transcribe_path(path: str | Path | BinaryIO, *, language: str | None = None, cancel=None) -> tuple[str, float]:
+def transcribe_path(path: str | Path | BinaryIO, *, language: str | None = None, cancel=None, video_prompt=None) -> tuple[str, float]:
     """Transcribe a path or seekable memory stream (decoded through PyAV).
     Uploaded audio has not passed any speech detection. Use faster-whisper's
     bundled VAD so silence/noise returns empty text instead of invented
@@ -343,6 +355,74 @@ def transcribe_path(path: str | Path | BinaryIO, *, language: str | None = None,
     audio = path if hasattr(path, "read") else str(path)
     with inference_slot(_inference_lock, cancel, settings.whisper_queue_timeout_seconds) as queue_ms:
         decode_started = time.perf_counter()
-        text = _transcribe_locked(audio, language or settings.voix_language, vad_filter=True, cancel=cancel)
+        text = _transcribe_locked(audio, language or settings.voix_language, vad_filter=True, cancel=cancel, video_prompt=video_prompt)
         text.evidence.update(queueMs=round(queue_ms), decodeMs=round((time.perf_counter() - decode_started) * 1000))
     return text, (time.perf_counter() - started) * 1000.0
+
+
+def _review_segments(model, recordings, cancel):
+    """Decode separate views of the same short utterance in one unprompted batch."""
+    from faster_whisper import BatchedInferencePipeline, decode_audio
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    rate = 16000
+    clips, boundaries = [], []
+    offset = 0
+    spans_seen = []
+    for raw in recordings:
+        check_cancelled(cancel)
+        samples = decode_audio(io.BytesIO(raw), sampling_rate=rate)
+        # Explicit clip boundaries bypass the pipeline's own detector. Apply
+        # the normal upload detector separately to both views first.
+        spans = get_speech_timestamps(samples, VadOptions(**_vad_parameters()))
+        if len(spans) != 1:
+            return []
+        start, end = spans[0]["start"], spans[0]["end"]
+        # A gain change must not remove a different part of the request.
+        if spans_seen and max(abs(start - spans_seen[0]), abs(end - spans_seen[1])) > rate * .05:
+            return []
+        spans_seen = [start, end]
+        clip = samples[start:end]
+        if not len(clip):
+            return []
+        clips.append(clip)
+        boundaries.append(dict(start=offset / rate, end=(offset + len(clip)) / rate))
+        offset += len(clip)
+    check_cancelled(cancel)
+    segments, _ = BatchedInferencePipeline(model=model).transcribe(
+        np.concatenate(clips), language="fr", clip_timestamps=boundaries,
+        batch_size=len(clips), beam_size=5, temperature=0.0, without_timestamps=True)
+    check_cancelled(cancel)
+    result = list(segments)
+    check_cancelled(cancel)
+    if len(result) != len(boundaries):
+        return []
+    # Require one whole, confident segment per view. No player vocabulary or
+    # normalization is supplied to this decoder.
+    minimum = -.45 if len(clips) == 2 else -.25
+    if any(not math.isclose(seg.start, span["start"], abs_tol=.002)
+           or not math.isclose(seg.end, span["end"], abs_tol=.002)
+           or not 0 <= seg.no_speech_prob < .1 or not minimum <= seg.avg_logprob <= 0
+           for seg, span in zip(result, boundaries)):
+        return []
+    return [seg.text for seg in result]
+
+
+def review_video(recordings, cancel):
+    """Use only a resident GPU decoder with a short, bounded wait for its slot."""
+    if len(recordings) not in (1, 2):
+        return []
+    with inference_slot(_inference_lock, cancel, min(.035, settings.whisper_queue_timeout_seconds)):
+        key = _active_backend()
+        if key[0] != "cuda":
+            return []
+        with _models_lock:
+            model = _models.get(key)
+        if model is None:
+            return []
+        try:
+            return _review_segments(model, recordings, cancel)
+        except (ImportError, AttributeError, TypeError, ValueError):
+            # A backend without batch support cannot corroborate the first pass.
+            check_cancelled(cancel)
+            return []

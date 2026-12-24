@@ -45,6 +45,58 @@ class OperationsTests(unittest.TestCase):
     def request(self):
         return str(uuid.uuid4())
 
+    def test_health_handler_requires_request_proof_and_projects_no_account_or_mail(self):
+        from host_jobs.handlers import prepare, metrics
+        identity = self.request()
+        options = dict(productRoot="/product", python=sys.executable, account="private", gog="gog",
+                       openclaw="openclaw", triageJobId="triage", legacyWatchdogId="legacy")
+        job = dict(kind="secretary-health", options=options)
+        command, _, environment, receipt = prepare(job, identity)
+        self.assertEqual(environment["AGENTX_OPERATION_REQUEST_ID"], identity)
+        self.assertEqual(command[-4:], ["--triage-job-id", "triage", "--operations-legacy-id", "legacy"])
+        for output in ["", "GMAIL_SECRETARY_HEALTH_OK other", "GMAIL_SECRETARY_HEALTH_STILL_FAILING"]:
+            with self.assertRaises(JobError):
+                metrics(job, receipt, output, identity)
+        self.assertEqual(metrics(job, receipt, "GMAIL_SECRETARY_HEALTH_OK " + identity, identity),
+                         {"verified": True, "noModelCall": True})
+
+    @patch("host_jobs.health.subprocess.run")
+    def test_repeated_health_failures_continue_with_one_fenced_alert_per_six_hours(self, send):
+        job = self.config["jobs"][0]
+        job.update(kind="secretary-health", failureAlert={"config": "/private", "node": "node"})
+        save(self.root / "config.json", self.config)
+        send.return_value.returncode = 0
+        def fail():
+            identity = self.request()
+            self.supervisor.start("usage", identity, trigger="scheduled")
+            self.supervisor.accept_result(self.supervisor.store.record(identity), dict(
+                requestId=identity, jobId="usage", state="failed", exitCode=1, finishedAt=datetime.now(timezone.utc).isoformat()))
+            self.supervisor.tick()
+        fail()
+        send.assert_not_called()
+        fail()
+        self.supervisor.tick()
+        fail()
+        send.assert_called_once()
+        view = self.supervisor.status()["jobs"][0]
+        self.assertEqual(view["failureCount"], 3)
+        self.assertTrue(view["nextRunAt"])
+        self.assertNotIn("/private", json.dumps(view))
+        state = self.supervisor.store.state()
+        own = state["jobs"]["usage"]
+        self.assertEqual(own["failureNotice"]["delivery"], "sent")
+        own["failureNotice"]["at"] = (datetime.now(timezone.utc) - timedelta(hours=7)).isoformat()
+        own["lastDueAt"] = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+        save(self.root / "state.json", state)
+        send.side_effect = OSError()
+        self.supervisor.tick()
+        self.assertEqual(len(self.launches), 4)
+        self.assertEqual(self.supervisor.store.state()["jobs"]["usage"]["failureNotice"]["delivery"], "unknown")
+        self.supervisor.execute(self.launches[-1])
+        self.supervisor.tick()
+        self.assertEqual(send.call_count, 2)
+        self.assertEqual(self.supervisor.status()["jobs"][0]["failureCount"], 0)
+
     def test_same_identity_replays_the_result_without_another_launch(self):
         identity = self.request()
         self.supervisor.start("usage", identity, 1)
@@ -145,6 +197,50 @@ class OperationsTests(unittest.TestCase):
         self.assertNotIn('"options"', text)
         self.assertNotIn('"private"', text)
         self.assertEqual(status["historyTotal"], 1)
+
+    def test_declarations_are_bounded_labels_without_dispatch_or_controls(self):
+        row = dict(nativeId="external", hostLabel="Workstation", cadence="hourly")
+        self.config.update(jobs=[], declarations=[
+            dict(row, options={"secret": "private"}, enabled=True),
+            dict(row, nativeId=None), dict(row, cadence=" "), None, *[dict(row, cadence="a" * 500)] * 100])
+        save(self.root / "config.json", self.config)
+        self.supervisor.tick()
+        status = self.supervisor.status()
+        self.assertEqual(status["declarations"], [row] + [dict(row, cadence="a" * 120)] * 96)
+        self.assertEqual(status["jobs"], [])
+        with self.assertRaisesRegex(JobError, "not configured"):
+            self.supervisor.start("external", self.request())
+        with self.assertRaisesRegex(JobError, "not configured"):
+            self.supervisor.patch("external", 1, {"enabled": True})
+        self.assertEqual(self.launches, [])
+
+    def test_only_installed_local_wrapper_schedules_accept_minutely_or_daytime_intervals(self):
+        quick = dict(type="interval", minutes=1)
+        daytime = dict(type="interval", minutes=30, activeHours=[4, 24])
+        for cadence in (quick, daytime):
+            self.assertEqual(schedule.validate(cadence, kind="local-wrapper"), cadence)
+            with self.assertRaises(JobError):
+                self.supervisor.patch("usage", 1, {"schedule": cadence})
+            with self.assertRaises(JobError):
+                schedule.validate(cadence, kind="memory-review-synthesis")
+        for invalid in [dict(minutes=2), dict(minutes=17), dict(minutes=True), dict(type="daily", at="05:00"),
+                        dict(anchorAt="2026-03-01T00:01:01Z"), dict(timezone="Asia/Kathmandu"),
+                        *[dict(activeHours=hours) for hours in (None, [4], [2, 2], [-1, 4], [True, 4], [0, 25])]]:
+            with self.subTest(invalid=invalid), self.assertRaises(JobError):
+                schedule.validate({**daytime, **invalid}, kind="local-wrapper")
+
+    def test_daytime_slots_follow_local_clock_across_both_dst_transitions(self):
+        cadence = dict(type="interval", minutes=30, timezone="America/New_York", activeHours=[4, 24],
+                       anchorAt="2020-01-01T00:01:00Z")
+        for closing, opening in [("2026-03-08T04:31:00Z", "2026-03-08T08:01:00Z"),
+                                 ("2026-11-01T03:31:00Z", "2026-11-01T09:01:00Z")]:
+            last, first = map(schedule.instant, (closing, opening))
+            for at in (last, last + timedelta(minutes=29), first - timedelta(minutes=1)):
+                self.assertEqual(schedule.window(cadence, at, kind="local-wrapper"), (last, first))
+            self.assertTrue(schedule.dispatch_allowed(cadence, last, last))
+            self.assertFalse(schedule.dispatch_allowed(cadence, last, last + timedelta(minutes=29)))
+            self.assertFalse(schedule.dispatch_allowed(cadence, last, first - timedelta(minutes=1)))
+            self.assertEqual(schedule.window(cadence, first, kind="local-wrapper"), (first, first + timedelta(minutes=30)))
 
     def test_interval_and_daily_time_zone_recurrence(self):
         previous, following = schedule.window({"type": "interval", "minutes": 15, "timezone": "UTC"}, schedule.instant("2026-01-01T10:17:00Z"))

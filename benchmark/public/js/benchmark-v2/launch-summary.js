@@ -264,10 +264,10 @@ function _updateSummary(container, deps) {
     }
 
     // Tests
-    const { promptCount: totalPrompts, testCount, estimatedMinutes, repeats, repeatLabel } = readComparisonWorkload($batchConfig);
+    const { promptCount: totalPrompts, testCount, estimatedMinutes, repeats, repeatLabel, selectionError } = readComparisonWorkload($batchConfig);
     const testsCol = container.querySelector('#ls-tests .ls-val');
     if (testsCol) {
-        testsCol.innerHTML = totalPrompts > 0
+        testsCol.innerHTML = selectionError ? esc(selectionError) : totalPrompts > 0
             ? `<strong style="color:var(--r-active)">~${testCount} tests</strong><br>`
               + `<span class="ls-dim">${totalPrompts} prompts \u00D7 ${modelNames.length} models${repeatLabel}</span>`
             : '\u2014 Configure depth';
@@ -341,7 +341,8 @@ function _updateSummary(container, deps) {
         const ready = executionTargetReady && modelNames.length > 0 && judge.model && testCount > 0;
         btn.disabled = !ready;
         let blockedReason = '';
-        if (modelNames.length === 0) blockedReason = 'Select at least one model.';
+        if (selectionError) blockedReason = selectionError;
+        else if (modelNames.length === 0) blockedReason = 'Select at least one model.';
         else if (!executionTargetReady) blockedReason = 'Select an execution host for local models.';
         else if (!judge.model) blockedReason = 'Choose a judge model.';
         else if (testCount <= 0) blockedReason = 'Enable at least one test level.';

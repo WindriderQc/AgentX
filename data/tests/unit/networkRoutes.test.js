@@ -243,7 +243,7 @@ describe('POST /api/v1/network/scan-results (agent ingest)', () => {
     expect(ops[0].updateOne.filter).toEqual({ mac: '11:22:33:44:55:66' });
   });
 
-  test('keeps a MAC as posted and cuts an over-long hostname or vendor', async () => {
+  test('canonicalizes a new MAC and cuts an over-long hostname or vendor', async () => {
     const db = buildDb();
     const res = await request(buildApp(db))
       .post('/api/v1/network/scan-results')
@@ -255,7 +255,7 @@ describe('POST /api/v1/network/scan-results (agent ingest)', () => {
     expect(res.status).toBe(200);
     expect(res.body.data.rejected).toBe(0);
     const { filter, update } = db.coll('network_devices').bulkWrite.mock.calls[0][0][0].updateOne;
-    expect(filter).toEqual({ mac: 'aa-bb-cc-dd-ee-ff' });
+    expect(filter).toEqual({ mac: 'AA:BB:CC:DD:EE:FF' });
     expect(update.$set.hostname).toHaveLength(253);
     expect(update.$set.vendor).toHaveLength(128);
   });
@@ -274,36 +274,26 @@ describe('POST /api/v1/network/scan-results (agent ingest)', () => {
 
     const ownerFields = ['alias', 'notes', 'location', 'knownAt', 'hardware', 'hardware.type'];
     for (const { updateOne } of db.coll('network_devices').bulkWrite.mock.calls[0][0]) {
-      expect(Object.keys(updateOne.update).sort()).toEqual(['$set', '$setOnInsert']);
+      expect(Object.keys(updateOne.update).sort()).toEqual(['$inc', '$set', '$setOnInsert']);
       expect(Object.keys(updateOne.update.$set).sort())
-        .toEqual(['hostname', 'ip', 'lastScanAt', 'lastSeen', 'mac', 'scanSource', 'status', 'vendor']);
+        .toEqual(['hostname', 'identityConflict', 'ip', 'lastScanAt', 'lastSeen', 'mac', 'scanSource', 'sightings', 'status', 'vendor']);
       for (const field of ownerFields) expect(updateOne.update.$set).not.toHaveProperty([field]);
       // Only a device seen for the first time gets empty defaults.
-      expect(updateOne.update.$setOnInsert).toEqual({ firstSeen: expect.any(Date), alias: '', notes: '' });
+      expect(updateOne.update.$setOnInsert).toEqual({ _id: expect.any(ObjectId), firstSeen: expect.any(Date), firstScanSource: 'x', firstIp: updateOne.update.$set.ip, alias: '', notes: '' });
     }
   });
 
-  test('pruneMissing marks offline only this source\'s devices missing from a non-empty result', async () => {
-    const db = buildDb({
-      network_devices: {
-        find: jest.fn(() => makeCursor([
-          { _id: 'seen', ip: '192.0.2.20', status: 'online', scanSource: 'x' },
-          { _id: 'gone', ip: '192.0.2.99', status: 'online', scanSource: 'x' }
-        ]))
-      }
-    });
+  test('a legacy result with no coverage evidence cannot prune another device', async () => {
+    const db = buildDb({ network_devices: { find: jest.fn(() => makeCursor([
+      { _id: 'other', ip: '192.0.2.99', status: 'online', scanSource: 'x', lastSeen: new Date() }
+    ])) } });
     const res = await request(buildApp(db))
       .post('/api/v1/network/scan-results')
-      .send({ scannerId: 'x', scanSource: 'x', format: 'devices', pruneMissing: true, devices: [{ ip: '192.0.2.20' }] });
-
-    expect(res.status).toBe(200);
-    expect(res.body.data.markedOffline).toBe(1);
-    expect(res.body.data.pruneSkipped).toBeUndefined();
-    const coll = db.coll('network_devices');
-    expect(coll.find).toHaveBeenCalledWith({ status: 'online', scanSource: 'x' });
-    expect(coll.bulkWrite.mock.calls[1][0]).toEqual([
-      { updateOne: { filter: { _id: 'gone' }, update: { $set: { status: 'offline' } } } }
-    ]);
+      .send({ scannerId: 'x', pruneMissing: true, devices: [{ ip: '192.0.2.20' }] }).expect(200);
+    expect(res.body.data).toMatchObject({ markedOffline: 0, pruneSkipped: 'not a complete scheduled subnet sweep' });
+    const ops = db.coll('network_devices').bulkWrite.mock.calls[0][0];
+    expect(ops).toHaveLength(1);
+    expect(ops[0].updateOne.filter.ip).toBe('192.0.2.20');
   });
 
   test.each([
@@ -357,7 +347,7 @@ describe('POST /api/v1/network/scan-results (agent ingest)', () => {
       .send({ scannerId: 'linux-node', scanSource: 'linux-node', format: 'nmap-xml', xml: '<nmaprun></nmaprun>' });
 
     expect(res.status).toBe(200);
-    expect(networkScanner.parseNmapOutput).toHaveBeenCalledWith('<nmaprun></nmaprun>');
+    expect(networkScanner.parseNmapOutput).toHaveBeenCalledWith('<nmaprun></nmaprun>', expect.any(Object));
     expect(res.body.data.discovered).toBe(1);
     expect(db.coll('network_devices').bulkWrite).toHaveBeenCalledTimes(1);
   });

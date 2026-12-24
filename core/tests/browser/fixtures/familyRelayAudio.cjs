@@ -87,7 +87,8 @@ async function journey() {
       check(played[0].includes('occupé'), 'Expected separate waiting notice');
     }
     const spoken = played.join(' ');
-    check(available ? spoken.split(final).length === 2 : spoken.includes('pas pu prendre le relais'), 'Expected one useful answer or truthful unavailable status');
+    const expected = available ? final : 'Big Brain traite une autre demande. Réessaie dans un instant.';
+    check(spoken.split(expected).length === 2, 'Expected one useful answer or truthful unavailable status');
     check(c.state === 'listening', 'Listening must recover');
     outcomes.push({ scenario, requests, interruptions, guardian: available ? 'completed' : 'status_only' });
   }

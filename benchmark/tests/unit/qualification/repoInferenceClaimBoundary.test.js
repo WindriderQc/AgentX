@@ -66,3 +66,15 @@ test('expired server authority still stops dispatch and retains recovery', async
   await expect(callModel()({ model: 'candidate', prompt: 'repair', seed: 101 })).rejects.toMatchObject({ code: 'WORKLOAD_ADMISSION_REQUIRED', retainAdmission: true });
   expect(modelDispatches).toBe(0);
 });
+test('multi-turn collaboration preserves the exact messages through the admitted Core path', async () => {
+  const messages = [
+    { role: 'system', content: 'Check proposals' }, { role: 'user', content: 'Task' },
+    { role: 'assistant', content: 'Draft' }, { role: 'user', content: 'Review' }
+  ];
+  await callModel()({ model: 'candidate', messages, seed: 103 });
+  const body = JSON.parse(coreRequest.mock.calls[0][1].body);
+  expect(body.messages).toEqual(messages);
+  expect(body).not.toHaveProperty('prompt');
+  expect(body).toMatchObject({ claimBatchId: workloadId, claimGeneration: claim.claimGeneration, options: { seed: 103 } });
+  expect(modelDispatches).toBe(1);
+});
