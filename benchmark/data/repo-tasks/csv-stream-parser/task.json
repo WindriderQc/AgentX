@@ -1,0 +1,9 @@
+{
+  "id": "csv-stream-parser",
+  "title": "Make an incremental CSV parser independent of chunk boundaries",
+  "instructions": "Fix src/CsvStream.js. push(chunk) returns the array of rows completed by that chunk, and end() returns the remaining row, if any. The result must not depend on where the text is cut into chunks. Rows end with LF or CRLF. A CR that is not followed by LF is ordinary field text. A field that starts with a double quote may contain commas, line breaks (kept exactly) and doubled quotes that stand for one quote. A quote inside a field that did not start with one is ordinary text. An empty line is a row with one empty field. A final line ending does not add a row, and empty input has no rows. Throw SyntaxError when a closing quote is followed by anything other than a comma, a line ending or the end of input, and when end() finds an unterminated quoted field. Calling push() after end() throws an Error.",
+  "language": "javascript",
+  "allowedPaths": ["src/CsvStream.js"],
+  "publicTest": { "cmd": "node", "args": ["test/public.js"] },
+  "hiddenTest": { "cmd": "node", "args": ["test/hidden.js"] }
+}

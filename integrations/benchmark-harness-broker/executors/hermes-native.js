@@ -2,6 +2,8 @@
 
 const path = require('node:path');
 const fs = require('node:fs/promises');
+const http = require('node:http');
+const https = require('node:https');
 const { createInterface } = require('node:readline');
 const { spawn } = require('node:child_process');
 const { fingerprint } = require('../contract');
@@ -64,10 +66,12 @@ async function runHermes(runtime, workspace, initial, onTurn) {
   }
 }
 
+// The model needs its own reasoning back between two tool calls.
 function ollamaMessages(messages) {
   const names = new Map();
-  return messages.map(({ role, content, tool_calls, tool_call_id }) => {
+  return messages.map(({ role, content, tool_calls, tool_call_id, reasoning_content }) => {
     const row = { role, content: content || '' };
+    if (reasoning_content?.trim()) row.thinking = reasoning_content;
     if (tool_calls?.length) row.tool_calls = tool_calls.map(call => {
       const { name, arguments: args } = call.function;
       names.set(call.id, name);
@@ -93,12 +97,29 @@ function completion(body, tools, usage) {
   });
   return { object: 'chat.completion', id: 'cell-' + usage.turns, created: Math.floor(Date.now() / 1000), model: ALIAS,
     choices: [{ index: 0, finish_reason: calls.length ? 'tool_calls' : 'stop',
-      message: { role: 'assistant', content: body.message.content || '', ...(calls.length && { tool_calls: calls }) } }],
+      message: { role: 'assistant', content: body.message.content || '',
+        ...(body.message.thinking && { reasoning_content: body.message.thinking }), ...(calls.length && { tool_calls: calls }) } }],
     usage: { prompt_tokens: body.prompt_eval_count, completion_tokens: body.eval_count,
       total_tokens: body.prompt_eval_count + body.eval_count } };
 }
 
-async function coreTurn(profile, input, turn, usage, fetchImpl = fetch) {
+// Core answers once the whole reply is generated. Built-in fetch abandons a
+// response whose headers take more than five minutes. The broker's cell
+// deadline already bounds this call by ending the process.
+function postTurn(url, { headers, body }) {
+  return new Promise((resolve, reject) => {
+    const request = (url.startsWith('https:') ? https : http).request(url, { method: 'POST', headers }, response => {
+      const parts = [];
+      response.on('data', part => parts.push(part));
+      response.on('error', reject);
+      response.on('end', () => resolve(new Response(Buffer.concat(parts), { status: response.statusCode, headers: response.headers })));
+    });
+    request.on('error', reject);
+    request.end(body);
+  });
+}
+
+async function coreTurn(profile, input, turn, usage, fetchImpl = postTurn) {
   const { target, runtimeClaims, parameters, envelope: { budgets } } = input;
   const { host, modelVersion, contextWindow, core } = profile;
   check(usage.turns < budgets.maxTurns, 'TURN_LIMIT');
@@ -111,7 +132,8 @@ async function coreTurn(profile, input, turn, usage, fetchImpl = fetch) {
   });
   const body = await res.json();
   if (!res.ok && /^[A-Z_]{1,60}$/.test(body.code)) check(false, body.code);
-  check(res.ok && body.done === true && body.done_reason !== 'length'
+  check(body.done_reason !== 'length', 'OUTPUT_TRUNCATED');
+  check(res.ok && body.done === true
     && sha256(body.model) === modelVersion && res.headers.get('x-resolved-model') === body.model
     && res.headers.get('x-routed-host') === host && Number(res.headers.get('x-agentx-context-window')) === contextWindow,
   'ROUTE_DRIFT');

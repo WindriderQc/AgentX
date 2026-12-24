@@ -1,0 +1,9 @@
+{
+  "id": "json-patch-atomic",
+  "title": "Apply JSON patch operations atomically",
+  "instructions": "Fix applyPatch(document, operations) in src/applyPatch.js. Apply the operations in order and return the new document. Never modify the document or the operation values, and share no object with them in the result. If any operation fails, throw an Error. Supported operations are add, remove, replace and test; any other name is an error, and all but remove require a value property. A path is empty for the whole document, or a list of segments each preceded by '/', where ~1 stands for '/' and ~0 stands for '~'; any other use of ~ is an error. add inserts into an array at an index from 0 to its length, or at the end for '-', and sets an object property whether or not it exists. remove and replace require an existing target, and removing the whole document is an error. test requires an existing target that is deeply equal to value, ignoring object key order. Array indexes are decimal digits without leading zeros. Missing parents and inherited properties are errors.",
+  "language": "javascript",
+  "allowedPaths": ["src/applyPatch.js"],
+  "publicTest": { "cmd": "node", "args": ["test/public.js"] },
+  "hiddenTest": { "cmd": "node", "args": ["test/hidden.js"] }
+}

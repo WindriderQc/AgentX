@@ -1,0 +1,79 @@
+--- a/src/evaluate.js
++++ b/src/evaluate.js
+@@ -1,39 +1,61 @@
+ // Evaluates an arithmetic expression held in a string.
+ function evaluate(text) {
+-  const tokens = text.match(/\d+(\.\d+)?|[-+*/^()]/g) || [];
++  if (typeof text !== 'string') throw new TypeError('Expected a string');
++  const tokens = [];
++  const pattern = /\s*(?:(\d+(?:\.\d+)?)|([-+*/^()]))/y;
++  const source = text.trimEnd();
++  while (pattern.lastIndex < source.length) {
++    const start = pattern.lastIndex;
++    const match = pattern.exec(source);
++    if (!match) throw new SyntaxError(`Unexpected input at ${start}`);
++    tokens.push(match[1] === undefined ? match[2] : Number(match[1]));
++  }
+   let index = 0;
+ 
+   function primary() {
+     const token = tokens[index++];
+-    if (token === '(') {
+-      const value = sum();
+-      index++;
+-      return value;
+-    }
+-    return Number(token);
++    if (typeof token === 'number') return token;
++    if (token !== '(') throw new SyntaxError('Expected a number or a group');
++    const value = sum();
++    if (tokens[index++] !== ')') throw new SyntaxError('Expected a closing parenthesis');
++    return value;
++  }
++
++  function power() {
++    const base = primary();
++    if (tokens[index] !== '^') return base;
++    index++;
++    return base ** unary();
++  }
++
++  function unary() {
++    if (tokens[index] === '-') { index++; return -unary(); }
++    if (tokens[index] === '+') { index++; return unary(); }
++    return power();
+   }
+ 
+   function product() {
+-    let value = primary();
+-    while (['*', '/', '^'].includes(tokens[index])) {
++    let value = unary();
++    while (tokens[index] === '*' || tokens[index] === '/') {
+       const operator = tokens[index++];
+-      const right = primary();
+-      if (operator === '*') value *= right;
+-      else if (operator === '/') value /= right;
+-      else value **= right;
++      const right = unary();
++      if (operator === '/' && right === 0) throw new RangeError('Division by zero');
++      value = operator === '*' ? value * right : value / right;
+     }
+     return value;
+   }
+ 
+   function sum() {
+     let value = product();
+-    while (['+', '-'].includes(tokens[index])) {
++    while (tokens[index] === '+' || tokens[index] === '-') {
+       value = tokens[index++] === '+' ? value + product() : value - product();
+     }
+     return value;
+   }
+ 
+-  return sum();
++  const value = sum();
++  if (index !== tokens.length) throw new SyntaxError('Unexpected trailing input');
++  return value;
+ }
+ 
+ module.exports = evaluate;

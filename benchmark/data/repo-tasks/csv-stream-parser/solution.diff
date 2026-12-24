@@ -1,0 +1,87 @@
+--- a/src/CsvStream.js
++++ b/src/CsvStream.js
+@@ -1,21 +1,77 @@
+ // Incremental CSV parser: push() returns the rows completed by a chunk.
+ class CsvStream {
+   constructor() {
+-    this.pending = '';
++    this.state = 'start';
++    this.field = '';
++    this.row = [];
++    this.pendingCr = false;
++    this.ended = false;
+   }
+ 
+   push(chunk) {
+-    const lines = (this.pending + chunk).split('\n');
+-    this.pending = lines.pop();
+-    return lines.map((line) => this.parse(line));
++    if (this.ended) throw new Error('The stream has ended');
++    const rows = [];
++    for (const char of chunk) this.accept(char, rows);
++    return rows;
+   }
+ 
+   end() {
+-    return this.pending ? [this.parse(this.pending)] : [];
++    if (this.ended) throw new Error('The stream has ended');
++    this.ended = true;
++    const rows = [];
++    this.flushCr();
++    if (this.state === 'quoted') throw new SyntaxError('Unterminated quoted field');
++    if (this.state !== 'start' || this.row.length) this.endRow(rows);
++    return rows;
+   }
+ 
+-  parse(line) {
+-    return line.split(',').map((field) => field.replace(/^"|"$/g, ''));
++  // A carriage return is a line ending only when a line feed follows it.
++  flushCr() {
++    if (!this.pendingCr) return;
++    this.pendingCr = false;
++    if (this.state === 'closed') throw new SyntaxError('Unexpected text after a closing quote');
++    this.field += '\r';
++    this.state = 'plain';
++  }
++
++  accept(char, rows) {
++    if (this.state === 'quoted') {
++      if (char === '"') this.state = 'closed';
++      else this.field += char;
++      return;
++    }
++    if (this.pendingCr) {
++      if (char === '\n') {
++        this.pendingCr = false;
++        this.endRow(rows);
++        return;
++      }
++      this.flushCr();
++    }
++    if (char === '\r') this.pendingCr = true;
++    else if (char === '\n') this.endRow(rows);
++    else if (char === ',') this.endField();
++    else if (this.state === 'closed') {
++      if (char !== '"') throw new SyntaxError('Unexpected text after a closing quote');
++      this.field += '"';
++      this.state = 'quoted';
++    } else if (char === '"' && this.state === 'start') this.state = 'quoted';
++    else {
++      this.field += char;
++      this.state = 'plain';
++    }
++  }
++
++  endField() {
++    this.row.push(this.field);
++    this.field = '';
++    this.state = 'start';
++  }
++
++  endRow(rows) {
++    this.endField();
++    rows.push(this.row);
++    this.row = [];
+   }
+ }
+ 

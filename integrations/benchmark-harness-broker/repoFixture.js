@@ -15,7 +15,7 @@ function fixtureForEnvelope(envelope, tasks = null) {
   if (!pins.length) return null;
   if (pins.length !== 1) throw new Error('Repository cell requires exactly one fixture pin');
   const pin = pins[0].match(/^repo-fixture:([a-zA-Z0-9_-]+):([a-f0-9]{64})$/);
-  const task = pin && (tasks || loadRepoTasks()).find(item => item.id === pin[1] && item.fixtureFingerprint === pin[2]);
+  const task = pin && (tasks || loadRepoTasks(undefined, { extended: true })).find(item => item.id === pin[1] && item.fixtureFingerprint === pin[2]);
   if (!task) throw new Error('Repository fixture identity is unavailable or changed');
   return task;
 }

@@ -1,0 +1,76 @@
+--- a/src/applyPatch.js
++++ b/src/applyPatch.js
+@@ -1,13 +1,67 @@
+ // Applies a list of { op, path, value } operations to a JSON document.
++const own = (node, key) => Object.prototype.hasOwnProperty.call(node, key);
++
++function parse(path) {
++  if (typeof path !== 'string' || (path !== '' && path[0] !== '/') || /~(?![01])/.test(path)) {
++    throw new Error(`Invalid path: ${path}`);
++  }
++  return path.split('/').slice(1).map((key) => key.replace(/~1/g, '/').replace(/~0/g, '~'));
++}
++
++function arrayIndex(key, limit) {
++  if (!/^(0|[1-9]\d*)$/.test(key) || Number(key) > limit) throw new Error(`Invalid array index: ${key}`);
++  return Number(key);
++}
++
++function child(node, key) {
++  if (Array.isArray(node)) return node[arrayIndex(key, node.length - 1)];
++  if (node === null || typeof node !== 'object' || !own(node, key)) throw new Error(`Missing path segment: ${key}`);
++  return node[key];
++}
++
++function define(node, key, value) {
++  Object.defineProperty(node, key, { value, configurable: true, enumerable: true, writable: true });
++}
++
+ function applyPatch(document, operations) {
+-  for (const { op, path, value } of operations) {
+-    const keys = path.split('/').slice(1);
++  let root = structuredClone(document);
++  for (const operation of operations) {
++    const { op, path } = operation;
++    if (!['add', 'remove', 'replace', 'test'].includes(op)) throw new Error(`Unknown operation: ${op}`);
++    if (op !== 'remove' && !own(operation, 'value')) throw new Error('A value is required');
++    const value = structuredClone(operation.value);
++    const keys = parse(path);
++    if (op === 'test') {
++      if (!same(keys.reduce(child, root), value)) throw new Error(`Test failed: ${path}`);
++      continue;
++    }
++    if (!keys.length) {
++      if (op === 'remove') throw new Error('The root cannot be removed');
++      root = value;
++      continue;
++    }
+     const last = keys.pop();
+-    const parent = keys.reduce((node, key) => node[key], document);
+-    if (op === 'remove') delete parent[last];
+-    else parent[last] = value;
++    const parent = keys.reduce(child, root);
++    if (parent === null || typeof parent !== 'object') throw new Error(`Missing parent: ${path}`);
++    if (op !== 'add') child(parent, last);
++    if (Array.isArray(parent)) {
++      const index = op === 'add' && last === '-' ? parent.length : arrayIndex(last, parent.length);
++      if (op === 'add') parent.splice(index, 0, value);
++      else if (op === 'remove') parent.splice(index, 1);
++      else parent[index] = value;
++    } else if (op === 'remove') delete parent[last];
++    else define(parent, last, value);
+   }
+-  return document;
++  return root;
++}
++
++function same(left, right) {
++  if (left === right) return true;
++  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false;
++  if (Array.isArray(left) !== Array.isArray(right)) return false;
++  const keys = Object.keys(left);
++  return keys.length === Object.keys(right).length
++    && keys.every((key) => own(right, key) && same(left[key], right[key]));
+ }
+ 
+ module.exports = applyPatch;

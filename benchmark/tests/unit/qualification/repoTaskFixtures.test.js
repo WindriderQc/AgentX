@@ -11,6 +11,7 @@ const { makeScratchRoot } = require('../../../src/services/qualification/calibra
 const { buildPassAtKReport } = require('../../../src/services/qualification/passAtK');
 
 const tasks = loadRepoTasks();
+const allTasks = loadRepoTasks(undefined, { extended: true });
 
 describe('repoTaskFixtures manifest', () => {
   test('loads thirteen tasks with unique ids and representative categories', () => {
@@ -35,7 +36,13 @@ describe('repoTaskFixtures manifest', () => {
   });
 });
 
-describe.each(tasks.map((t) => [t.id, t]))('repo task: %s', (_id, task) => {
+test('harder tasks are opt-in and leave the default suite unchanged', () => {
+  expect(allTasks).toHaveLength(18);
+  expect(new Set(allTasks.map((t) => t.id)).size).toBe(18);
+  expect(allTasks.slice(0, tasks.length)).toEqual(tasks);
+});
+
+describe.each(allTasks.map((t) => [t.id, t]))('repo task: %s', (_id, task) => {
   test('the planted bug makes the public test fail pre-patch', () => {
     // Materialize the untouched fixture and run its public test directly.
     const root = makeScratchRoot('fixture-baseline-');
