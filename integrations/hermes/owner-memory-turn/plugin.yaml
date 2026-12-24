@@ -1,5 +1,5 @@
 name: agentx-owner-memory-turn
-version: "1.0.0"
+version: "1.1.0"
 description: "Fetch AgentX Core's current owner-memory evidence for each personal API turn."
 provides_hooks:
   - pre_llm_call

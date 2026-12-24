@@ -45,7 +45,7 @@ class OwnerMemoryTurnTest(unittest.TestCase):
                 "policy": "Core owns current memory.", "context": self.context, "protectRecall": self.protected}
 
     def prepare(self, **kwargs):
-        self.hooks["pre_llm_call"](platform="api_server", user_message="Which telescope do I use?", **{**self.id, **kwargs})
+        self.hooks["pre_llm_call"](**{"platform": "api_server", "user_message": "Which telescope do I use?", **self.id, **kwargs})
 
     def apply(self, **kwargs):
         return self.hooks["llm_request"](self.request, **{**self.id, **LOCAL, **kwargs})
@@ -107,6 +107,30 @@ class OwnerMemoryTurnTest(unittest.TestCase):
             self.prepare()
             self.assertIsNone(self.apply(base_url=origin + "/api/llm/v1"))
             self.assertEqual(self.tool()["message"], plugin.LOCAL_ONLY)
+        self.assertEqual(self.queries, [])
+
+    def test_dashboard_turns_need_an_explicit_profile_choice(self):
+        entries = lambda value: {"plugins": {"entries": {"agentx-owner-memory-turn": {"owner_platforms": value}}}}
+        self.prepare(platform="tui")
+        self.assertIsNone(self.apply())
+        self.assertEqual(self.tool()["message"], plugin.LOCAL_ONLY)
+        self.configure(**entries(["tui"]))
+        for platform in ["tui", "api_server"]:
+            self.prepare(platform=platform, turn_id=platform)
+            self.assertIsNotNone(self.apply(turn_id=platform))
+            self.assertIsNone(self.tool("mcp__agentx_owner__pipeline_tasks", turn_id=platform))
+        # The choice opens a surface, never another model route.
+        self.prepare(platform="tui")
+        self.assertIsNone(self.apply(provider="external"))
+        self.assertEqual(self.tool()["message"], plugin.LOCAL_ONLY)
+
+    def test_no_setting_opens_messaging_or_scheduled_turns(self):
+        for value in [["telegram", "webhook", "cron", "local", ""], "tui", {"tui": True}, None, [["tui"]]]:
+            self.configure(plugins={"entries": {"agentx-owner-memory-turn": {"owner_platforms": value}}})
+            for platform in ["telegram", "webhook", "cron", "local", "tui", ""]:
+                self.prepare(platform=platform)
+                self.assertIsNone(self.apply())
+                self.assertEqual(self.tool()["message"], plugin.LOCAL_ONLY)
         self.assertEqual(self.queries, [])
 
     def test_permission_follows_actual_attempt_and_excludes_missing_routes_and_other_turns(self):
