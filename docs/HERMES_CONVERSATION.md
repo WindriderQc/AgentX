@@ -221,6 +221,32 @@ Completed direct cloud runs also submit an idempotent
 [declared usage receipt](ANALYTICS.md#declared-native-usage) to Core; local
 fallback does not declare another cloud call.
 
+### Permission requests during a turn
+
+Hermes can ask for permission before a flagged action. In a streaming personal
+turn Core keeps the run open and sends the request to the page that holds the
+turn. The page says that permission is needed and why in one plain sentence,
+then shows the exact command with **Refuse**, **Allow once** and **Always allow**.
+The choices come from Hermes. **Always allow** appears only when Hermes offers
+it, and the card names the command type it covers. Hermes saves that choice in
+its own profile, where it applies to every surface of that profile.
+
+Only a tap answers. A spoken reply interrupts the turn, which stops the run and
+withdraws the request. With no answer, Hermes refuses at its own deadline
+(`approvals.timeout`) and the turn continues. A command longer than the display
+limit can only be refused from the card.
+
+The answer names the exact native request and execution generation. Core sends it
+once: a lost response is reported as unconfirmed and never sent again. A
+one-time token reaches only the live stream, so another page, a reload or a
+caller who knows the session cannot answer. After a reload, use the native
+console or let the request expire. Core keeps neither the command nor the token.
+
+Non-streaming turns, Family and background consultations cannot show a request.
+Core stops those runs with `HERMES_APPROVAL_REQUIRED`.
+
+### Interrupting a turn
+
 An interruption requests the native run's stop and waits for terminal status.
 An uncertain result retains its fence and blocks replacement. A lost acceptance
 is reconciled using exactly the stored body and key, for at most fifteen minutes;

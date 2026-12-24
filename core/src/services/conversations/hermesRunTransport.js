@@ -2,6 +2,7 @@
 
 const { createHash, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
+const { createApprovals } = require('./hermesApprovals');
 const { hermesUsageReceipt } = require('../../../../shared/runtimeUsageReceipts.cjs');
 
 const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
@@ -209,6 +210,11 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
     let settled = false, streamed = '';
     const receipts = [];
     let deliveryReceipts;
+    // Only a live conversation that can display the request may answer it.
+    const approvals = policy.interactiveApprovals?.(request) ? createApprovals({
+      submit: body => json(pathFor(state) + '/approval', { method: 'POST', body, sessionKey, signal: AbortSignal.timeout(stopMs) }),
+      onActivity: activity => request.onActivity(activity)
+    }) : null;
     try {
       requestedAt = Date.now();
       state = await accept(request, state, request.signal, accepted => {
@@ -259,12 +265,14 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
           // restart must not turn a known retrieval into an empty receipt list.
           state = await save(request, { ...state, toolReceipts: [...receipts] });
         }
-        if (type === 'approval.required' || type === 'approval.request') throw fault('Hermes needs approval in its native console.', 'HERMES_APPROVAL_REQUIRED');
+        if (type === 'approval.settled' || type === 'approval.responded') approvals?.settled(event);
+        if ((type === 'approval.required' || type === 'approval.request') && !approvals?.receive(event)) throw fault('Hermes needs approval in its native console.', 'HERMES_APPROVAL_REQUIRED');
         if (type === 'replay.truncated') throw fault('Hermes cannot replay this complete response.', 'HERMES_REPLAY_TRUNCATED');
         // A terminal event ends this subscription even if an intermediary
         // keeps the HTTP stream open. Status still supplies the native receipt.
         if (['run.completed', 'run.failed', 'run.cancelled', 'run.interrupted'].includes(type)) return false;
       }, request.signal);
+      approvals?.close();
       const observed = await status(state, request.signal);
       await terminal(request, state, observed, true, { streamed, interimEnd }); settled = true;
       const delivered = result(observed, request.session.hermesRuntime, streamed, receipts);
@@ -273,6 +281,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
       if (deliveryReceipts?.length) await policy.deliverTools(http, request, { ...state, toolReceipts: deliveryReceipts }, observed, delivered);
       return delivered;
     } catch (error) {
+      approvals?.close();
       // Background consultations have a durable status reader. A transport
       // failure alone cannot authorize a second acceptance or a stop.
       if (!settled && policy.observeOnlyOnError) throw error;

@@ -215,6 +215,10 @@ function createBrowserSessionControls({
       } finally { clearTimeout(timer); }
     });
 
+    if (!consumer && packId === 'personal_operator') {
+      require('./native-approvals').registerApprovalRoute(router, prefix, { activePersonaTurns, packId, validClientTurnId, envelope, fail });
+    }
+
     // The browser's timeline of one spoken turn (#9), kept on that recorded turn.
     // The turn is recorded just before its `done`: until then the page is told
     // to send the timeline again once the turn's request has ended.

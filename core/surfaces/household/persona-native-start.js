@@ -2,6 +2,7 @@
 
 const { requesterSettleChild } = require('../../../shared/nativeDelegation.cjs');
 const { agentIdFor } = require('./conversation-agent');
+const { presentApproval } = require('./native-approvals');
 
 function turnExecution(event, channels, entry, backend) {
   return evidence => {
@@ -14,8 +15,9 @@ function turnExecution(event, channels, entry, backend) {
   };
 }
 
-function turnActivity(event, channels) {
+function turnActivity(event, channels, entry) {
   return activity => {
+    if (activity?.kind === 'approval' || activity?.kind === 'approval_settled') return presentApproval(event, entry, activity);
     if (activity?.agentId === 'hermes' && activity.kind === 'interim') channels?.releaseInterimSpeech();
     event('status', { phase: 'activity', activity });
   };

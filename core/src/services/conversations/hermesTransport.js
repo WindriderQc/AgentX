@@ -52,6 +52,7 @@ function createHermesTransport({ env = process.env, pageExplanation, ...dependen
       return require('./hermesVoiceDelivery').confirmVoiceDelivery(http, sent, receipt, streamed);
     },
     accepts,
+    interactiveApprovals: request => request.streaming === true && typeof request.onActivity === 'function' && accepts(request.session, request.pack),
     sessionKey: session => 'agentx:personal:' + session.sessionId,
     checkReplay(_request, state) {
       requireProtectedBackend('hermes', env);

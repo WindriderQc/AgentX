@@ -491,7 +491,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         }
       }
       if (event.type === 'status' && event.phase === 'consulting') el('conversationStatus').textContent = turnLanguage === 'en' ? `${voiceName()} is checking. You can keep talking.` : `${voiceName()} vérifie. Vous pouvez continuer à parler.`;
-      if (event.type === 'status' && event.phase === 'activity') voiceHealth.activity();
+      if (event.type === 'status' && event.phase === 'activity') { voiceHealth.activity(); approvals?.receive(event.activity, { sessionId: session.sessionId, turnId, language: turnLanguage }); if (event.activity?.kind === 'approval') activity('approval'); }
       announcements.update(event);
       if (!interruptedTurns.has(turnId) && event.type === 'status' && ['loading', 'pending', 'waiting_host'].includes(event.phase)) {
         el('conversationStatus').textContent = event.phase === 'waiting_host'
@@ -541,7 +541,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       if (saved) return received(saved);
       activity('execution-interrupted'); workflow?.stream(turnId, { type: signal.aborted ? 'interrupted' : 'error' }); throw error;
     }
-    finally { announcements.end(); await reader.cancel().catch(() => {}); }
+    finally { announcements.end(); approvals?.clear(turnId); await reader.cancel().catch(() => {}); }
   }
   const currentMember = () => ConversationTeam.currentSelection({ session: conversation.session, engine: backendPicker.value,
     nativeAgentId: selectedAgent().id, personaId: selected().id, state: conversation.state });
@@ -619,7 +619,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     onTap: () => { const start = el('conversationStart'); if (start.hidden || start.disabled || !['idle', 'paused', 'error'].includes(conversation.state)) return false; start.click(); return true; },
     // A line typed under the full-screen face goes through the page's own composer.
     onSend: text => { el('conversationMessage').value = text; composer.sync(); el('conversationText').requestSubmit(); return true; } });
-  const readerPresence = family ? null : ReaderPresence.create({ status: el('conversationStatus'), avatar, readers: agentCatalog?.readers,
+  const approvals = family ? null : window.ConversationApproval?.create({ api, sessionBase }); const readerPresence = family ? null : ReaderPresence.create({ status: el('conversationStatus'), avatar, readers: agentCatalog?.readers,
     baseVisual: () => conversation.session?.visual || conversation.session?.persona?.visual || selected().visual });
   // Both spaces: the sky, notes and silent moments behind the full-screen face (nestor-ambient.js).
   // Both spaces send their own display observation with the conversation turn.
