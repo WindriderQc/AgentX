@@ -60,7 +60,7 @@ def with_request_policy(body: bytes, policy: dict | None) -> bytes:
             raise ValueError('The editing phase needs callable editing tools')
         allowed = [tool for tool in tools if isinstance(tool, dict)
                    and tool.get('type') == 'function' and isinstance(tool.get('function'), dict)
-                   and tool['function'].get('name') in {'edit', 'write', 'apply_patch'}]
+                   and tool['function'].get('name') in {'edit', 'write', 'apply_patch', 'patch', 'write_file'}]
         if not allowed:
             raise ValueError('The harness has no supported editing tool')
         paths = policy.get('read_paths', [])
@@ -68,16 +68,19 @@ def with_request_policy(body: bytes, policy: dict | None) -> bytes:
             read_tool = next((tool for tool in tools if isinstance(tool, dict)
                              and tool.get('type') == 'function'
                              and isinstance(tool.get('function'), dict)
-                             and tool['function'].get('name') == 'read'), None)
+                             and tool['function'].get('name') in {'read', 'read_file'}), None)
             if read_tool is None:
                 raise ValueError('The editing phase needs read-before-edit support')
+            read_name = read_tool['function']['name']
             properties = read_tool['function'].get('parameters', {}).get('properties', {})
-            fields = set(properties) & {'file_path', 'filePath'}
+            fields = set(properties) & {'file_path', 'filePath', 'path'}
             if len(fields) > 1 or properties and not fields:
                 raise ValueError('The harness read-path argument is unsupported or ambiguous')
             field = next(iter(fields), 'file_path')
+            if read_name == 'read_file' and field != 'path':
+                raise ValueError('Invalid native file path argument')
             allowed.insert(0, {'type': 'function', 'function': {
-                'name': 'read', 'description': 'Read an authorized file once before editing it.',
+                'name': read_name, 'description': 'Read an authorized file once before editing it.',
                 'parameters': {'type': 'object', 'properties': {
                     field: {'type': 'string', 'enum': paths}},
                     'required': [field], 'additionalProperties': False}}})
@@ -102,6 +105,24 @@ def with_budget_guidance(body: bytes, guidance: str | None) -> bytes:
         return body
 
 
+def hermes_request(body, model):
+    """Bind the sandbox alias to the exact model admitted by Core for this run."""
+    value = json.loads(body)
+    if (not isinstance(value, dict) or value.get('model') != 'agentx-primary'
+            or value.get('stream', False) is not False):
+        raise ValueError('Unexpected Hermes inference request')
+    value['model'] = model
+    return json.dumps(value, separators=(',', ':')).encode()
+
+
+def hermes_reply(data, model):
+    value = json.loads(data)
+    if not isinstance(value, dict) or value.get('model') != model:
+        raise ValueError('The reply did not match the assigned coding model')
+    value['model'] = 'agentx-primary'
+    return json.dumps(value, separators=(',', ':')).encode()
+
+
 class ModelOnly(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"  # The reply ends when the connection closes, which also carries a stream.
     model_url = ""
@@ -110,6 +131,7 @@ class ModelOnly(BaseHTTPRequestHandler):
     drain_on_disconnect = False
     budget_guidance = staticmethod(lambda: None)
     request_policy = None
+    hermes_model = None
     response_guard = None
     max_response_bytes = 2 * 1024 * 1024
 
@@ -128,6 +150,8 @@ class ModelOnly(BaseHTTPRequestHandler):
             return
         body = self.rfile.read(length)
         try:
+            if self.hermes_model is not None:
+                body = hermes_request(body, self.hermes_model)
             body = with_request_policy(body, self.request_policy)
         except (ValueError, UnicodeDecodeError, RecursionError):
             self.refuse(400, 'A source request requires valid JSON and positive output allowances.')
@@ -291,7 +315,7 @@ class UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
 def serve(socket_path: str, model_url: str, observer=None, runner_headers=None, drain_on_disconnect=False,
           budget_guidance=None, request_budget=None, request_policy=None, response_guard=None,
-          max_response_bytes=2 * 1024 * 1024) -> UnixServer:
+          max_response_bytes=2 * 1024 * 1024, *, hermes_model=None) -> UnixServer:
     """Start the runner-side relay; the caller shuts it down."""
     if request_budget is not None and (not isinstance(request_budget, dict)
             or type(request_budget.get('calls')) is not int or request_budget['calls'] < 0
@@ -313,6 +337,11 @@ def serve(socket_path: str, model_url: str, observer=None, runner_headers=None, 
                        or any(part in {'', '.', '..'} for part in p[len('/workspace/'):].split('/'))
                        for p in request_policy['read_paths'])))):
         raise ValueError('A source relay policy requires a bounded output allowance and disabled reasoning')
+    if hermes_model is not None:
+        if not isinstance(hermes_model, str) or not hermes_model.strip() or response_guard is not None:
+            raise ValueError('Hermes requires the assigned Core model and native response check')
+        def response_guard(data, _content_type):
+            return hermes_reply(data, hermes_model)
     if response_guard is not None and (not callable(response_guard)
             or type(max_response_bytes) is not int or not 1 <= max_response_bytes <= MAX_REQUEST_BYTES):
         raise ValueError('A guarded reply requires a callable guard and a bounded byte allowance')
@@ -321,7 +350,7 @@ def serve(socket_path: str, model_url: str, observer=None, runner_headers=None, 
     handler = type("Handler", (ModelOnly,), {"model_url": model_url.rstrip("/"),
                     "observer": staticmethod(observer or (lambda _event: None)), "runner_headers": runner_headers or {},
                     "drain_on_disconnect": drain_on_disconnect,
-                    "request_policy": dict(request_policy) if request_policy is not None else None,
+                    "hermes_model": hermes_model, "request_policy": dict(request_policy) if request_policy is not None else None,
                     "response_guard": staticmethod(response_guard) if response_guard is not None else None,
                     "max_response_bytes": max_response_bytes,
                     "budget_guidance": staticmethod(budget_guidance or (lambda: None))})

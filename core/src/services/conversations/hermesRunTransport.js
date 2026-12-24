@@ -72,7 +72,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
     request.session.hermesRuntime = state;
     return state;
   }
-  async function accept(request, state, signal) {
+  async function accept(request, state, signal, acceptedRun) {
     policy.checkReplay(request, state);
     // Native terminal idempotency records expire. A stale lost acceptance may
     // only be reconciled by its native owner, never re-admitted after retention.
@@ -82,6 +82,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
     const accepted = await json('/v1/runs', { method: 'POST', body: state.body,
       key: state.key, sessionKey: state.sessionKey, signal });
     if (!/^run_[a-zA-Z0-9_-]+$/.test(accepted.run_id || '')) throw fault('Hermes did not return a native run identity.');
+    acceptedRun?.(accepted);
     return save(request, { ...state, runId: accepted.run_id, state: 'running' });
   }
   async function status(state, signal) {
@@ -97,7 +98,9 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
     // request or a restart can mistake a divergent result for a clean reply.
     if (delivery && observed.status === 'completed' && typeof observed.output === 'string'
         && matchingPrefix(observed.output, delivery.streamed, delivery.interimEnd) === null) {
-      completed.deliveryError = MISMATCH;
+      if (await policy.confirmVoiceDelivery?.(http, state, observed, delivery.streamed)) {
+        completed.deliveryProof = 'native_voice_turn';
+      } else completed.deliveryError = MISMATCH;
     }
     const usage = recordUsage && hermesUsageReceipt(completed, config.url);
     if (usage) completed.pendingUsage = [...(completed.pendingUsage || []), usage];
@@ -150,7 +153,10 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
       if (TERMINAL.has(observed.status) && observed.run_id !== known.runId) throw fault('Hermes did not confirm the original run identity.');
       await terminal(request, known, observed, false);
     }
-    const sessionKey = policy.sessionKey(request.session);
+    const sessionKey = policy.sessionKey(request.session, request.turnId);
+    // Core's native request clock starts after the journal fence. Replaying a
+    // receipt or reconciling an earlier acceptance cannot create fresh marks.
+    let requestedAt, phases;
     let interimEnd = 0;
     function publishDelta(delta, streamed) {
       // Keep a confirmed commentary phase separate in the transcript and speech.
@@ -168,17 +174,19 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
       // stream. Feed the missing suffix through the same show/speech parser;
       // returning text alone leaves its already-open display block incomplete.
       const canonical = text.trimStart();
-      const prefix = matchingPrefix(text, streamed, interimEnd);
+      const prefix = streamed && state.deliveryProof === 'native_voice_turn' ? canonical : matchingPrefix(text, streamed, interimEnd);
       if (state.deliveryError === MISMATCH || prefix === null) {
         throw fault('Hermes returned a final answer inconsistent with its stream. Its receipt was retained.', MISMATCH);
       }
       const suffix = streamed ? canonical.slice(prefix.length) : text;
       if (suffix) publishDelta(suffix, streamed);
       const runtime = observed.runtime || {};
+      const generatedAt = request.providerTiming?.firstOutputAt;
+      if (phases && generatedAt >= requestedAt) phases.generating = generatedAt - requestedAt;
       return { backend: 'hermes', text, sessionKey,
         metadata: { model: runtime.model || '', provider: runtime.provider || '', routingSource: policy.routingSource, runId: state.runId,
           // A custom provider can be the configured primary. A served pair alone cannot prove a fallback.
-          usage: observed.usage || {} },
+          usage: observed.usage || {}, ...(phases && { phases }) },
         tools: { status: 'observed', authority: 'hermes', runId: state.runId, sessionKey, receipts } };
     }
     // A duplicate browser identity must never rebuild a different native body.
@@ -200,8 +208,13 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
       pendingUsage: request.session.hermesRuntime?.pendingUsage || [] });
     let settled = false, streamed = '';
     const receipts = [];
+    let deliveryReceipts;
     try {
-      state = await accept(request, state, request.signal);
+      requestedAt = Date.now();
+      state = await accept(request, state, request.signal, accepted => {
+        phases = { accepted: Date.now() - requestedAt };
+        if (policy.deliverTools && !accepted.replayed) deliveryReceipts = [];
+      });
       await request.onStarted?.(sessionKey, state.runId);
       request.onActivity?.({ kind: 'processing', agentId: 'hermes' });
       const response = await http(pathFor(state) + '/events', { signal: request.signal, sessionKey });
@@ -209,6 +222,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
         if (event.run_id && event.run_id !== state.runId) throw fault('Hermes returned an event for another run.');
         const type = event.event || event.type;
         if (type === 'message.delta' && typeof event.delta === 'string') {
+          if (phases.firstDelta == null && request.onDelta && event.delta.trim()) phases.firstDelta = Date.now() - requestedAt;
           publishDelta(event.delta, streamed);
           streamed += event.delta;
         }
@@ -225,6 +239,8 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
             request.onDelta?.(commentary);
           }
           if (confirmed || standalone) {
+            // Hermes can identify already-streamed commentary retroactively.
+            delete phases.firstDelta;
             interimEnd = streamed.length;
             if (voice) request.onActivity?.({ kind: 'interim', agentId: 'hermes' });
           }
@@ -232,9 +248,13 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
         if (type === 'tool.started') request.onActivity?.({ kind: 'tool', agentId: 'hermes', tool: String(event.tool || '').slice(0, 120) });
         if (type === 'tool.completed') request.onActivity?.({ kind: 'tool_result', agentId: 'hermes',
           tool: String(event.tool || '').slice(0, 120), status: event.error ? 'failed' : 'completed' });
+        if (type === 'tool.failed') deliveryReceipts = undefined;
         if (type === 'tool.completed') {
           receipts.push({ tool: String(event.tool || '').slice(0, 120),
             status: event.error ? 'failed' : 'completed', runId: state.runId, authority: 'hermes' });
+          // Some native streams include a pairing id. Match it in memory
+          // without publishing it or adding it to durable activity records.
+          deliveryReceipts?.push({ ...receipts.at(-1), runId: event.run_id, callId: event.tool_call_id });
           // Retain content-free evidence before consuming another event. A
           // restart must not turn a known retrieval into an empty receipt list.
           state = await save(request, { ...state, toolReceipts: [...receipts] });
@@ -247,8 +267,15 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
       }, request.signal);
       const observed = await status(state, request.signal);
       await terminal(request, state, observed, true, { streamed, interimEnd }); settled = true;
-      return result(observed, request.session.hermesRuntime, streamed, receipts);
+      const delivered = result(observed, request.session.hermesRuntime, streamed, receipts);
+      // Only a newly observed, successful run can deliver an interactive result.
+      // Neither replay nor stop/recovery can issue the action again.
+      if (deliveryReceipts?.length) await policy.deliverTools(http, request, { ...state, toolReceipts: deliveryReceipts }, observed, delivered);
+      return delivered;
     } catch (error) {
+      // Background consultations have a durable status reader. A transport
+      // failure alone cannot authorize a second acceptance or a stop.
+      if (!settled && policy.observeOnlyOnError) throw error;
       if (!settled) {
         let observed;
         try { observed = await stop(request, request.session.hermesRuntime || state, { streamed, interimEnd }); }
@@ -294,7 +321,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
     try { observed = await status(state, AbortSignal.timeout(3000)); } catch { return unknown; }
     if (TERMINAL.has(observed.status)) return current ? unknown : null;
     if (!current || state.state !== 'running' || observed.status !== 'running' || observed.run_id !== state.runId
-        || state.sessionKey !== policy.sessionKey(request.session)
+        || state.sessionKey !== policy.sessionKey(request.session, state.turnId)
         || saved?.runId !== state.runId || saved.key !== state.key) return unknown;
     return { state: 'running', authority: 'hermes', runId: state.runId, sessionKey: state.sessionKey, turnId: state.turnId };
   };
@@ -306,7 +333,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
     try {
       const state = session.hermesRuntime;
       if (!state) return null;
-      if (!state.runId || state.sessionKey !== policy.sessionKey(session)) return { state: 'unknown' };
+      if (!state.runId || state.sessionKey !== policy.sessionKey(session, state.turnId)) return { state: 'unknown' };
       const request = { session };
       // Failures need no answer text. A provisional success still needs an
       // authoritative read, even when its first fragment was non-empty.

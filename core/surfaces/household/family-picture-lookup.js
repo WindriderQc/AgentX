@@ -1,7 +1,9 @@
 'use strict';
 
-const { familyFrameTurn } = require('./family-frame-access');
+const { familyFrameTurn, framePrincipal, screenLookupEnabled } = require('./family-frame-access');
+const { loadFrameConfig } = require('../../src/services/photos/photoFrameService');
 const { familyFrameReceipts } = require('./family-frame-receipts');
+const { followup, recentPhotoTurns } = require('./family-picture-followup');
 
 const { CATALOG, normalize } = require('./sound-library');
 const fr = /^(?:(?:est-ce que tu peux|peux-tu|pourrais-tu) me montrer|montre-moi|(?:peux-tu|pourrais-tu) afficher|affiche-moi) (?:une image|une illustration) (?:de |du |d')([\p{L}][\p{L} '-]*)[ ?!.]*$/u;
@@ -26,13 +28,24 @@ function genericPicture(text) {
   return { subject: exact, animal: names.get(exact) || null };
 }
 
+// Normalize only the initial request. Never rewrite the subject to guess
+// a source or pass a transcript to a public provider.
+function spokenRequest(text) {
+  return text.normalize('NFC').toLowerCase().replace(/[’ʼ]/g, "'").replace(/[‐‑]/g, '-')
+    .replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '').trim()
+    .replace(/^(?:(?:est[- ]ce que )?tu (?:peux|pourrais)|peux[- ]tu|pourrais[- ]tu) me (montrer|trouver|chercher|afficher) /,
+      (_, verb) => ({ montrer:'montre-moi ', trouver:'trouve-moi ', chercher:'cherche ', afficher:'affiche-moi ' })[verb])
+    .replace(/^(montre|trouve|retrouve|affiche) moi /, '$1-moi ')
+    .replace(/^(?:can|could) you (?:please )?(show me|find) /, '$1 ')
+    .replace(/ (?:s'il te pla[iî]t|svp|stp|please)$/, '');
+}
+
 // An explicit household source is never a public-image or drawing request.
 function householdPicture(text) {
   if (typeof text !== 'string' || text.length > 160 || /[,;:<>/\\\n\r]/.test(text)) return null;
-  const clean = text.normalize('NFC').toLowerCase().replace(/[’ʼ]/g, "'")
-    .replace(/[‐‑]/g, '-').replace(/[.!?]+$/, '').replace(/\s+/g, ' ').trim();
-  const localFr = /^(?:(?:est-ce que tu peux|peux-tu|pourrais-tu) me (?:montrer|trouver)|montre-moi|trouve-moi|retrouve(?:-moi)?|cherche|affiche-moi) (?:une|la|des) (?:photo|photos|image|images) (?:de |du |d')([\p{L}\p{N}][\p{L}\p{N} '\-]{0,79}) dans (?:mes|nos|les) (photos|médias|medias)(?: s'il te plaît)?$/u;
-  const localEn = /^(?:(?:can|could) you (?:please )?(?:show me|find)|(?:please )?(?:show me|find)) (?:a|the|some) (?:photo|photos|image|images|picture|pictures) of ([\p{L}\p{N}][\p{L}\p{N} '\-]{0,79}) in (?:my|our|the) (photos|media)(?: please)?$/u;
+  const clean = spokenRequest(text);
+  const localFr = /^(?:montre-moi|trouve-moi|retrouve(?:-moi)?|cherche|affiche-moi) (?:une|la|des) (?:photo|photos|image|images) (?:de |du |d')([\p{L}\p{N}][\p{L}\p{N} '\-]{0,79}) dans (?:mes|nos|les) (photos|médias|medias)(?: s'il te plaît)?$/u;
+  const localEn = /^(?:please )?(?:show me|find) (?:a|the|some) (?:photo|photos|image|images|picture|pictures) of ([\p{L}\p{N}][\p{L}\p{N} '\-]{0,79}) in (?:my|our|the) (photos|media)(?: please)?$/u;
   const possessiveFr = /^(?:montre-moi|affiche-moi|trouve-moi|retrouve|cherche) (?:nos|mes) photos (?:de |du |d')([\p{L}\p{N}][\p{L}\p{N} '\-]{0,79})$/u;
   const sourceFirst = /^(?:cherche|retrouve|trouve(?:-moi)?) (?:une photo )?dans nos photos (?:une photo |des photos )?(?:de |du |d')([\p{L}\p{N}][\p{L}\p{N} '\-]{0,79})$/u;
   const possessive = possessiveFr.exec(clean) || sourceFirst.exec(clean);
@@ -50,7 +63,7 @@ async function householdReply(intent, { language, signal, turnId, frameAllowed =
   if (!frameAllowed || typeof issueFrameImage !== 'function' || intent.source !== 'photos') return { text: unavailable, display: [] };
   signal.throwIfAborted();
   let selected;
-  try { selected = await frame().lookup(intent.query, signal); }
+  try { selected = await frame().lookup(intent.query, signal, language, intent.exclude); }
   catch {
     signal.throwIfAborted();
     return { text: unavailable, display: [] };
@@ -58,11 +71,13 @@ async function householdReply(intent, { language, signal, turnId, frameAllowed =
   signal.throwIfAborted();
   if (!selected) return { text: en ? 'I couldn’t find a matching photo in the Family library.'
     : 'Je n’ai pas trouvé de photo correspondante dans nos photos.', display: [] };
-  const src = issueFrameImage(selected.id);
+  const src = issueFrameImage(selected.id, { query: intent.query, ranked: selected.ranked === true });
   if (!src) return { text: unavailable, display: [] };
   const block = { id: 'family-picture', key: 'family-picture:' + turnId, kind: 'image', source: 'photos',
     title: en ? 'Photo from the Family library' : 'Photo de notre bibliothèque', body: en ? 'Family photo' : 'Photo de famille',
     status: 'found', image: { url: src, sourceLabel: en ? 'Family library' : 'Nos photos' } };
+  if (selected.ranked) return { text: en ? 'Here’s the closest match from the photo frame.'
+    : 'Voici la photo du Cadre qui se rapproche le plus de ta demande.', display: [block] };
   return { text: en ? 'I found a photo in the Family library.' : 'J’ai trouvé une photo dans nos photos.', display: [block] };
 }
 
@@ -73,6 +88,10 @@ async function reply({ text, language, visuals, signal, turnId, frameAllowed, fr
   if (reviewed && !choice) return null;
   const intent = choice ? { subject: word(choice.query), animal: names.get(word(choice.query)) } : genericPicture(text);
   if (!intent) return null;
+  return publicReply(intent, { language, visuals, signal, turnId }, reviewed);
+}
+
+async function publicReply(intent, { language, visuals, signal, turnId }, reviewed) {
   const en = language === 'en';
   const none = en ? 'No approved public image source is available right now.' : 'Je n’ai pas de source publique d’images approuvée pour le moment.';
   if (!visuals.sources({ family: true }).includes('web')) return { text: none, display: [] };
@@ -88,6 +107,22 @@ async function reply({ text, language, visuals, signal, turnId, frameAllowed, fr
     return { text: en ? 'I couldn’t find that picture on the Web.' : 'Je n’ai pas trouvé d’image sur le Web pour le moment.', display: [] };
   }
   return { text: en ? 'I found a picture.' : 'J’ai trouvé une image.', display: [found] };
+}
+
+// Personal turns can reuse an exact public catalogue hit. Never invoke the
+// frame, follow-up logic or free-text search through this shortcut.
+function preparePersonalPublicPicture(text, { visuals, signal, turnId }) {
+  const subject = visuals?.publicPhotoSelection?.(spokenRequest(text));
+  if (!subject || !visuals.hasReviewedFamilyPicture?.(subject) || !visuals.sources({ family: true }).includes('web')) return null;
+  return async language => {
+    const result = await publicReply({ subject }, { language, visuals, signal, turnId }, true);
+    const [block] = result.display;
+    const authority = 'core.visuals';
+    return { text: result.text, block,
+      metadata: { routingSource: authority }, continuity: { status: 'not-required', source: authority },
+      tools: { authority, status: 'observed', receipts: [{ tool: 'public_picture', status: block ? 'completed' : 'failed',
+        outcome: block ? 'resolved' : 'unavailable', browserApplied: false }] } };
+  };
 }
 
 // The normalized label selects a catalogue row. Only its reviewed description
@@ -107,15 +142,17 @@ function sourceOnly(text) {
 }
 
 function photoChoice(text) {
-  if (typeof text !== 'string' || text.length > 160 || /[,;:<>/\\\r\n]/.test(text)) return null;
+  if (typeof text !== 'string' || text.length > 160 || /[;:<>/\\\r\n]/.test(text)) return null;
+  text = text.replace(/,\s*(?:s['’]il te pla[iî]t|svp|stp|please)[ .!?]*$/i, '');
+  if (text.includes(',')) return null;
   const local = householdPicture(text);
   if (local) return local;
-  const clean = text.normalize('NFC').toLowerCase().replace(/[’ʼ]/g, "'").replace(/[‐‑]/g, '-').trim()
-    .replace(/[?!.]+$/, '').trim();
+  const clean = spokenRequest(text);
   const suffix = /\s+(sur (?:le web|internet)|on the web|(?:dans|sur|in) immich)$/.exec(clean);
   const phrase = suffix ? clean.slice(0, suffix.index) : clean;
-  const request = /^(?:montre-moi|affiche-moi|trouve(?:-moi)?|retrouve(?:-moi)?|cherche|peux-tu me montrer|show me|find) (?:(?:(?:une?|la|des|les|a|an) (?:vraie? |real )?(?:photos?|images?|pictures?)) (?:de |du |des |d'|of )|(?=(?:un |une |le |la |l'|a |an )))([\p{L}\p{N}][\p{L}\p{N} '\-]{0,79})$/u.exec(phrase);
+  const request = /^(?:montre-moi|affiche-moi|trouve(?:-moi)?|retrouve(?:-moi)?|cherche|show me|find) (?:(?:(?:une?|la|des|les|a|an) (?:vraie? |real )?(?:photos?|images?|pictures?)) (?:de |du |des |d'|of )|(?=(?:un |une |le |la |l'|a |an )))([\p{L}\p{N}][\p{L}\p{N} '\-]{0,79})$/u.exec(phrase);
   if (!request || /\b(?:puis|ensuite|then|album|galerie|gallery|photos|médias|immich|internet|web)\b/.test(request[1])) return null;
+  if (/\b(?:et|and) (?:montre|affiche|ouvre|cherche|dessine|explique|show|open|search|draw|explain)\b/.test(request[1])) return null;
   const subject = request[1].replace(/^(?:(?:un|une|le|la|les|a|an|the) |l')/, '').trim();
   // An ordinary request to show a page or a calculation keeps its own route.
   const photoObject = /\b(?:photos?|images?|pictures?)\b/.test(phrase);
@@ -125,15 +162,8 @@ function photoChoice(text) {
   return { source: suffix[1].endsWith('immich') ? 'photos' : 'web', query: subject };
 }
 
-async function previousPhoto(conversations, session) {
-  if (!conversations) return null;
-  const rows = await conversations.listTurns({ sessionId: session.sessionId, packId: session.packId, scopeId: session.scopeId },
-    { sort: { createdAt: -1 }, limit: 6 });
-  for (const row of rows) {
-    const age = Date.now() - Date.parse(row.createdAt);
-    if (row.sessionId !== session.sessionId || row.scopeId !== session.scopeId || row.packId !== session.packId
-        || row.knowledgeStatus !== 'not-required-picture-lookup' || row.safetyFlags?.length || row.interrupted
-        || !Number.isFinite(age) || age < 0 || age > 120000) return null;
+async function previousPhoto(request, session) {
+  for (const row of await recentPhotoTurns(request, session)) {
     const initial = photoChoice(row.inputText);
     if (initial) return initial.query;
     const generic = genericPicture(row.inputText);
@@ -143,30 +173,88 @@ async function previousPhoto(conversations, session) {
   return null;
 }
 
-function requestsFamilyPhotos(text) {
-  const value = fold(text);
-  return Boolean(householdPicture(text)) || sourceOnly(text) === 'photos' || /^(?:montre|affiche|retrouve|trouve|cherche|peux|pourrais|est-ce|show|find|can|could)\b/.test(value)
-    && /\b(?:nos photos|mes photos|immich|our photos|my photos)\b/.test(value);
+// Broader than the search parser. An unclear request can be clarified
+// locally, but its words must never be used as an inferred search query.
+function unclearFrameRequest(value) {
+  if (!/\b(?:photos?|photographies?|photographs?)\b/.test(value)) return false;
+  const retrieval = /\b(?:montre[rz]?|affiche[rz]?|(?:re)?cherche[rz]?|(?:re)?trouve[rz]?|voir|show|find|search|look up|see)\b/;
+  const direct = /\b(?:veux|voudrais|aimerais|want|would like) (?:une?|la|des|les|mes|nos|a|some|the) photos?\b/;
+  if (!retrieval.test(value) && !direct.test(value)) return false;
+  try { return loadFrameConfig()?.conversationLookupMode === 'frame-only'; }
+  catch { return true; }
 }
 
-async function replyForTurn(device, packId, session, request) {
+function requestsFamilyPhotos(text) {
+  const value = fold(text).replace(/^est ce /, 'est-ce ');
+  // A source choice is handled locally. In particular it must not start
+  // a waiting reaction or send a private photo subject to inference.
+  const choice = photoChoice(text);
+  return Boolean(choice && (choice.source === 'photos' || choice.source === 'media' || /\bphotos?\b/.test(value)))
+    || sourceOnly(text) === 'photos' || (/^(?:montre|affiche|retrouve|trouve|cherche|peux|pourrais|est-ce|show|find|can|could)\b/.test(value)
+    && /\b(?:nos photos|mes photos|immich|our photos|my photos)\b/.test(value)) || unclearFrameRequest(value);
+}
+
+function frameScope(en) {
+  return { text: en ? 'I can only show photos from the photo frame here.' : 'Ici, je peux seulement montrer les photos du Cadre.', display: [] };
+}
+
+async function replyForTurn(req, browser, packId, session, request) {
+  const device = framePrincipal(req, browser);
   let choice = photoChoice(request.text);
   const source = sourceOnly(request.text);
   const en = request.language === 'en';
   if (session.ephemeral && (source === 'photos' || requestsFamilyPhotos(request.text))) {
     return householdReply({ source: 'photos' }, request);
   }
+  // A public photograph may select an exact reviewed label, even in frame-only
+  // mode. Do not infer an animal search, a private lookup or a follow-up.
+  if (!session.ephemeral && /\b(?:photo(?:graphie)? publique|public photo(?:graph)?)\b/.test(fold(request.text))) {
+    const subject = request.visuals?.publicPhotoSelection?.(spokenRequest(request.text));
+    if (subject) return publicReply({ subject }, request, request.visuals.reviewedFamilyPicturesEnabled());
+  }
+  if (!source && !session.ephemeral && request.followupAllowed !== false) {
+    const next = await followup(device, session, request);
+    if (next?.text) return next;
+    if (next) choice = next;
+  }
   if (!source && !choice && requestsFamilyPhotos(request.text)) {
+    const value = fold(request.text);
+    if (unclearFrameRequest(value)) {
+      if (/\b(?:web|internet|medias?)\b/.test(value)) return frameScope(en);
+      return { text: en ? 'Which photo should I look for in the photo frame?' : 'Quelle photo veux-tu voir dans le Cadre?', display: [] };
+    }
     return { text: en ? 'What should I look for in our photos?' : 'Que veux-tu que je cherche dans nos photos?', display: [] };
   }
   if (source) {
-    const query = await previousPhoto(request.conversations, session);
+    const query = await previousPhoto(request, session);
     if (!query) return { text: en ? 'What would you like a photo of?' : 'Tu veux une photo de quoi?', display: [] };
     choice = { source, query };
   }
+  // A frame-only installation resolves spoken photo requests directly.
+  // Explicit public illustrations and drawing requests keep their own routes.
+  if (choice && !choice.exclude && (source || /\bphotos?\b/.test(fold(request.text)))) {
+    let config;
+    try { config = loadFrameConfig(); }
+    catch { return householdReply({ source: 'photos' }, request); }
+    if (config?.conversationLookupMode === 'frame-only') {
+      if (choice.source === 'web' || choice.source === 'media') return frameScope(en);
+      const allowed = familyFrameTurn(device, packId, session.scopeId);
+      if (!allowed && screenLookupEnabled(config)) return {
+        text: en ? 'Photo frame search is unavailable in this browser. Reopen Family to reconnect.'
+          : 'La recherche du Cadre est indisponible ici. Rouvre Famille pour te reconnecter.',
+        display: []
+      };
+      if (!allowed) return {
+        text: en ? 'Photo frame search requires a pinned Family device.'
+          : 'La recherche dans le Cadre nécessite un appareil épinglé à Famille.',
+        display: []
+      };
+      choice = { source: 'photos', query: choice.query };
+    }
+  }
   if (choice?.source === 'ask') return { text: en ? 'In our photos or on the Web?' : 'Dans nos photos ou sur le Web?', display: [] };
   return reply({ ...request, choice, frameAllowed: familyFrameTurn(device, packId, session.scopeId),
-    issueFrameImage: id => familyFrameReceipts.issue(device, session.sessionId, id) });
+    issueFrameImage: (id, lookup) => familyFrameReceipts.issue(device, session.sessionId, id, lookup) });
 }
 
-module.exports = { genericPicture, householdPicture, requestsFamilyPhotos, reply, replyForTurn, animalSearchQuery };
+module.exports = { genericPicture, householdPicture, requestsFamilyPhotos, reply, replyForTurn, animalSearchQuery, preparePersonalPublicPicture };

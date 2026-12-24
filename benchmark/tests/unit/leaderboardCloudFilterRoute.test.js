@@ -58,3 +58,10 @@ describe('leaderboard cloud filter route', () => {
     expect(mockGetDashboard).toHaveBeenCalledWith(expect.objectContaining({ includeCloud: false }));
   });
 });
+
+test('only the explicit generation ledger request opts out of current grades', () => {
+  const { generalistLeaderboardOptions } = require('../../routes/benchmark/leaderboardOptions');
+  expect(generalistLeaderboardOptions({ evidence: 'generations' }).evidence).toBe('generations');
+  expect(generalistLeaderboardOptions({ evidence: 'other' })).not.toHaveProperty('evidence');
+  expect(generalistLeaderboardOptions({})).not.toHaveProperty('evidence');
+});

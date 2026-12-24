@@ -171,7 +171,8 @@ function restoreShell(main, hosts = [], { series, selectedSeries, models, select
             </div>
         </div>
         ${selectedSeries && seriesView ? '<button class="lb-button lb-all-link" type="button" data-lb-all>← All series</button>' : ''}
-        ${comparing ? `<div class="lb-note">
+        ${comparing ? `<section id="lb-tops" aria-label="Top models" hidden></section>
+        <div class="lb-note">
             <span class="lb-note-text">${provisional ? '<span class="lb-provisional" title="Open a row for calibration and judge details">Provisional</span>' : ''}
             <span data-lb-explanation>Scores / 10 · Test conditions may differ</span></span>
             <div class="lb-scope" data-lb-scope hidden>
@@ -180,12 +181,13 @@ function restoreShell(main, hosts = [], { series, selectedSeries, models, select
             </div>
             <select class="lb-compact-sort" data-lb-mobile-sort aria-label="Sort models"></select>
             <span data-lb-count aria-live="polite"></span>
-        </div><div id="tested-models"></div>` : ''}
+        </div><div id="tested-models"></div>
+        <div id="lb-charts" hidden></div>` : ''}
         <div id="leaderboard" class="r-section"${comparing ? ' hidden' : ''}></div>
         <details id="leaderboard-cohort-overview" class="r-cohort-lab">
             <summary>
                 <span><i class="fas fa-layer-group" aria-hidden="true"></i> Cohort visuals & scoring</span>
-                <small>Fleet summary and scoring method. Choose one series for its podium and category heatmap.</small>
+                <small>Fleet summary and scoring method${comparing ? '' : '. Choose one series for its podium and category heatmap'}</small>
             </summary>
             <div class="r-cohort-lab-body">
                 <section id="hero"></section>
@@ -209,7 +211,7 @@ function restoreShell(main, hosts = [], { series, selectedSeries, models, select
 
 let _filtersOpen = false;
 let _seriesView = false;
-const tableState = { sort: 'off', ascending: false, query: '', both: false };
+const tableState = { sort: 'best', ascending: false, query: '', both: false, topMode: 'best' };
 
 // Module-level state — survives re-init() calls so chip clicks pick the right axis
 let _currentAxis = 'quality';
@@ -309,7 +311,8 @@ function wireAxisChip(main, leaderboardMeta = {}, coverageRes = null) {
     reasoning?.addEventListener('change', () => {
         _reasoningMode = reasoning.value;
         tableState.both = false;
-        if (!['time', 'model'].includes(tableState.sort)) Object.assign(tableState, { sort: _reasoningMode === 'all' ? 'off' : _reasoningMode, ascending: false });
+        tableState.topMode = 'best';
+        if (!['time', 'model'].includes(tableState.sort)) Object.assign(tableState, { sort: _reasoningMode === 'all' ? 'best' : _reasoningMode, ascending: false });
         init();
     });
 
@@ -519,7 +522,7 @@ export async function renderLeaderboardPage(main, { dashboardRes, generalistRes,
     if (!hasHistoricalEvidence) {
         const filterBar = main.querySelector('#filter-bar');
         hideInactiveSurface(filterBar);
-        for (const selector of ['.lb-top', '.lb-controls', '.lb-note', '#tested-models']) hideInactiveSurface(main.querySelector(selector));
+        for (const selector of ['.lb-top', '.lb-controls', '#lb-tops', '.lb-note', '#tested-models', '#lb-charts']) hideInactiveSurface(main.querySelector(selector));
         const leaderboardEl = main.querySelector('#leaderboard');
         if (leaderboardEl) {
             leaderboardEl.hidden = false;

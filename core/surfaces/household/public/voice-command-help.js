@@ -84,8 +84,8 @@
         ? 'Say one phrase at a time. After transcription, Nestor acts without asking the language model.'
         : 'Dites une phrase à la fois. Après transcription, Nestor agit sans consulter le modèle de langage.'));
       const listening = section(en ? 'Listening' : 'Écoute et veille', en
-        ? 'Standby keeps the microphone on. Use Pause to turn it off.'
-        : 'En veille, le micro reste actif. Pour le couper, utilisez Pause.');
+        ? 'Standby keeps the microphone on. Tap the Pause button to turn it off.'
+        : 'En veille, le micro reste actif. Pour le couper, touchez le bouton Pause.');
       listening(en ? 'Wake Nestor' : 'Réveiller Nestor', ['Hey Nestor', 'Eille Nestor', 'Oh Nestor', 'Ah Nestor', 'Yo Nestor']);
       listening(en ? 'Enter standby' : 'Mettre en veille', capture.STANDBY_PHRASES);
       listening(en ? 'Stop a reply' : 'Interrompre la réponse', ['Stop', 'Arrête', 'Silence', 'Tais-toi', 'Arrête de parler', 'Stop talking']);
@@ -104,6 +104,12 @@
       images(en ? 'Save the current illustration' : 'Conserver l’illustration affichée', [en ? 'Keep this image' : 'Garde cette image']);
 
       if (!family) {
+        const video = section('YouTube', en
+          ? 'With the video player open, you can control playback in fullscreen too.'
+          : 'Une fois le lecteur ouvert, ces commandes fonctionnent aussi en plein écran.');
+        video(en ? 'Choose from the list' : 'Choisir dans la liste',
+          en ? ['Play the second one in full screen', 'Back to the list'] : ['Joue la deuxième en plein écran', 'Retour à la liste']);
+        for (const [label, examples] of root.AgentXVideoPlayerExamples[dialog.lang]) video(label, examples);
         const members = switcher();
         const team = members && members.filter((agent, i) => members.findIndex(x => x.agentId === agent.agentId) === i);
         const targets = team?.filter(({ name, agentId }) => agentId !== 'main'

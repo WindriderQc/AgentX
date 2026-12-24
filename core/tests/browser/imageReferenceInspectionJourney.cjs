@@ -51,7 +51,8 @@ async function inspect(page) {
   app.use(express.json({ limit: '4mb' }));
   app.use('/api/images/expert', async (request, response) => {
     const { method, path: route, body } = request;
-    if (route === '/status') return response.json({ ok: true, available: true, resources: [], routing: { model: 'synthetic', provider: 'fixture' } });
+    if (route === '/status') return response.json({ ok: true, available: true, resources: [],
+      referenceInspection: { supported: true, available: true, source: 'agentx-vision' }, routing: { model: 'synthetic', provider: 'fixture' } });
     if (route === '/sessions' && method === 'POST') {
       const session = { sessionId: randomUUID(), label: 'Synthetic discussion', createdAt: '2026-01-01T00:00:00Z', turns: [] };
       sessions.set(session.sessionId, session); return response.json({ ok: true, session });
@@ -85,7 +86,7 @@ async function inspect(page) {
     const turn = { id: body.clientTurnId, state: inspectionState === 'unknown' ? 'failed' : 'completed', mode: body.mode,
       input: body.message, context: body.context, envelope: { synthetic: true }, events: [], text: 'Synthetic advisory result',
       inspection: body.context.inspectReferences ? { state: inspectionState, requestId: 'synthetic-native-request', references,
-        ...(inspectionState === 'completed' && { nativeReceipt: { runId: 'synthetic-native-run', completed: true } }) } : { state: 'not-requested' },
+        ...(inspectionState === 'completed' && { nativeReceipt: { source: 'agentx', runId: 'synthetic-native-run', completion: 'completed' } }) } : { state: 'not-requested' },
       ...(inspectionState === 'unknown' ? { error: 'Synthetic native outcome unknown' } : { proposal: {
         visualPrompt: 'A workshop with an owl', prompt: 'A workshop with an owl', profile: profile.id, width: 1024, height: 1024 } }) };
     session.turns.push(turn); response.json({ ok: true, turn });
@@ -118,6 +119,7 @@ async function inspect(page) {
     assert.equal(await page.locator('#imagex-inspect-references').isDisabled(), true);
     await page.locator('#image-gallery button').first().click(); await page.locator('#image-use-reference').click(); await attachFile(page, uploadBytes);
     const beforeRender = renders.length; await inspect(page);
+    assert.match(await page.locator('#imagex-inspection-receipt').textContent(), /AgentX inspected/);
     const inspectedTurn = consultations.at(-1), descriptor = inspectedTurn.context.references[1], stored = attachments.get(descriptor.attachmentId);
     assert.deepEqual(inspectedTurn.context.references.map(value => value.kind), ['parent', 'upload']);
     assert.equal(descriptor.original.sha256, checksum(uploadBytes)); assert.equal(renders.length, beforeRender);

@@ -33,6 +33,7 @@
   // child's "quel bruit fait la vache?" as 0-0, which fell through to English
   // and spoke French text in an English voice.
   const FRENCH_WORDS = new Set([
+    'consulte', 'consulter', 'demande', 'demander',
     'alors', 'aide', 'au', 'aux', 'avec', 'bonjour', 'ce', 'ceci', 'cet', 'cette',
     'comment', 'dans', 'des', 'dit', 'du', 'elle', 'elles', 'est', 'et', 'faire',
     'fais', 'fait', 'font', 'français', 'ils', 'je', 'la', 'le', 'les', 'lui',

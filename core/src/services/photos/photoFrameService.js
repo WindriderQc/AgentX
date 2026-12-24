@@ -31,6 +31,8 @@ function loadFrameConfig(env = process.env) {
   if (raw.source !== undefined && !['directory-and-album', 'album'].includes(raw.source)) throw fail();
   if (raw.source === 'album' && !raw.albumId) throw fail();
   return { prefix, ...(raw.conversationLookupEnabled === true && { conversationLookupEnabled: true }),
+    ...(raw.conversationLookupScreens === true && { conversationLookupScreens: true }),
+    ...(raw.conversationLookupMode === 'frame-only' && { conversationLookupMode: 'frame-only' }),
     ...(raw.albumId ? { albumId: raw.albumId } : {}),
     ...(raw.source ? { source: raw.source } : {}),
     idleSeconds: seconds(raw.idleSeconds, 120, 30), intervalSeconds: seconds(raw.intervalSeconds, 30, 5) };
@@ -114,25 +116,43 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
       }
       return asset ? { id: asset.id, src: '/api/photos/frame/' + asset.id + '/image' } : null;
     },
-    async lookup(fileName, signal) {
+    async lookup(query, signal, language = 'fr', exclude) {
       const value = conversationSettings();
-      if (typeof fileName !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N} '\-]{0,79}$/u.test(fileName)) {
+      if (exclude !== undefined && (value.conversationLookupMode !== 'frame-only'
+        || typeof exclude !== 'string' || !UUID.test(exclude))) throw fail();
+      const scope = settings => ({ ...frameFilter(settings), ...(exclude && { id: { ne: exclude } }) });
+      if (typeof query !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N} '\-]{0,79}$/u.test(query)) {
         throw photoError(400, 'PHOTOS_BAD_REQUEST', 'Invalid photo search');
       }
       signal?.throwIfAborted();
-      const filter = { ...frameFilter(value), originalFileName: { like: fileName } };
+      const filter = { ...scope(value), originalFileName: { like: query } };
       const result = await client.json('/search/metadata', { method: 'POST', body: { size: 1, filter } });
-      const rows = result?.assets?.items;
+      let rows = result?.assets?.items;
+      // Only a clean filename miss can start a similarity search. Never
+      // search the whole library and then filter its best result locally.
+      const ranked = value.conversationLookupMode === 'frame-only' && Array.isArray(rows) && rows.length === 0;
+      if (ranked) {
+        signal?.throwIfAborted();
+        const active = conversationSettings();
+        if (active.conversationLookupMode !== 'frame-only') throw fail();
+        const answer = await client.json('/search/smart', { method: 'POST', body: {
+          size: 1, filter: scope(active), query, language: language === 'en' ? 'en' : 'fr'
+        } });
+        rows = answer?.assets?.items;
+      }
       if (!Array.isArray(rows) || rows.length > 1) {
         throw photoError(502, 'PHOTO_FRAME_INVALID_RESULT', 'Photo frame received an invalid result');
       }
-      if (!rows.length || !eligible(rows[0])) return null;
+      if (!rows.length || !eligible(rows[0]) || rows[0].id.toLowerCase() === exclude?.toLowerCase()) return null;
       signal?.throwIfAborted();
       const current = await client.json('/assets/' + rows[0].id);
-      if (current?.id !== rows[0].id || typeof current.originalFileName !== 'string'
-        || !current.originalFileName.toLowerCase().includes(fileName.toLowerCase())
-        || !await allowed(current, value)) return null;
-      return { id: current.id };
+      signal?.throwIfAborted();
+      const active = conversationSettings();
+      if (current?.id !== rows[0].id || ((ranked || exclude) && active.conversationLookupMode !== 'frame-only')
+        || (!ranked && (typeof current.originalFileName !== 'string'
+          || !current.originalFileName.toLowerCase().includes(query.toLowerCase())))
+        || !await allowed(current, active)) return null;
+      return { id: current.id, ...(ranked && { ranked: true }) };
     },
     async image(id) {
       await reference(id, settings());
@@ -142,7 +162,8 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
       await reference(id, conversationSettings());
       const preview = await client.image('/assets/' + id + '/thumbnail?size=preview');
       const clean = await require('./conversationPreview').encode(preview);
-      conversationSettings();
+      // The image may have left the frame during download or conversion.
+      await reference(id, conversationSettings());
       return clean;
     },
   };

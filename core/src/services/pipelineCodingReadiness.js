@@ -104,4 +104,4 @@ function assertReady(task, limits, proposed) {
     { code: 'CODING_TASK_NOT_READY', statusCode: 409 });
   return view;
 }
-module.exports = { SCHEMA, CAPABILITIES, definition, assess, assertReady, taskBasis };
+module.exports = { SCHEMA, PROFILES, CAPABILITIES, definition, assess, assertReady, taskBasis };

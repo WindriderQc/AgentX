@@ -74,7 +74,7 @@ test('the monitor names the incumbent executor, harness and the available fleet'
   expect(evidence).toContain('<dt>Selected executor</dt><dd>Primary (primary-dsh) · dsh</dd>');
 });
 
-test('native conversation access is available only for an exactly identified OpenCode worker', () => {
+test('native conversation access is available for exactly identified OpenCode and Hermes workers', () => {
   const f = fixture({ stage: 'tool' });
   const elements = { ...monitorElements(), pipelineNativeSessionButton: { hidden: true } };
   const draw = () => Monitor.render({ $: id => elements[id], ...f });
@@ -84,6 +84,11 @@ test('native conversation access is available only for an exactly identified Ope
   Object.assign(f.controller.control.run, { harness: 'opencode', executorId: 'qualified-open' });
   draw();
   expect(elements.pipelineNativeSessionButton.hidden).toBe(false);
+  expect(elements.pipelineNativeSessionButton.textContent).toContain('OpenCode');
+  f.controller.control.run.harness = 'hermes';
+  draw();
+  expect(elements.pipelineNativeSessionButton.hidden).toBe(false);
+  expect(elements.pipelineNativeSessionButton.textContent).toContain('Hermes');
   delete f.controller.control.run.executorId;
   draw();
   expect(elements.pipelineNativeSessionButton.hidden).toBe(true);

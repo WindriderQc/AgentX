@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 HERE = Path(__file__).resolve().parents[1]
@@ -67,6 +68,55 @@ class GitReconciliationTest(unittest.TestCase):
         self.assertEqual((self.work / 'local.py').read_text(), 'worker unpublished\n')
         r.git(self.work, 'merge-base', '--is-ancestor', published, 'HEAD')
         r.git(self.work, 'push', 'origin', self.branch)  # A regular push succeeds.
+
+    def test_codex_correction_does_not_adopt_dirty_or_operator_changes(self):
+        reviewed = r.git(self.work, 'rev-parse', 'HEAD')
+        r.git(self.work, 'push', 'origin', self.branch)
+        args = (r.git, self.work, self.branch, 'main', r.AUTHOR, r.coding_progress.artifact)
+        source = self.work / 'source.py'
+        source.write_text('unfinished\n')
+        with self.assertRaises(g.GitRefusal):
+            g.reconcile(*args, reviewed=reviewed)
+        self.assertEqual(source.read_text(), 'unfinished\n')
+        source.write_text('base\n')
+        self.commit(self.base, 'other.py', 'operator\n')
+        r.git(self.base, 'push', 'origin', f'HEAD:refs/heads/{self.branch}')
+        with self.assertRaises(g.GitRefusal):
+            g.reconcile(*args, reviewed=reviewed)
+        self.assertEqual(r.git(self.work, 'rev-parse', 'HEAD'), reviewed)
+
+    def test_review_push_refuses_remote_rewind_or_deletion_after_pr_observation(self):
+        publication = load('coding_publication')
+        base = r.git(self.work, 'rev-parse', 'HEAD')
+        self.commit(self.work, 'source.py', 'reviewed\n')
+        reviewed = r.git(self.work, 'rev-parse', 'HEAD')
+        self.commit(self.work, 'source.py', 'correction\n')
+        intent = {'repository': 'fixture/agentx', 'branch': self.branch, 'reviewedHead': reviewed,
+                  'head': r.git(self.work, 'rev-parse', 'HEAD')}
+        def local_git(workspace, *args, env):
+            env['GIT_ALLOW_PROTOCOL'] = 'file'
+            args = ['origin' if arg == 'https://github.com/fixture/agentx.git' else arg for arg in args]
+            return r.git(workspace, *args, env=env)
+        for tip in (None, base):
+            if tip:
+                r.git(self.work, 'push', 'origin', f'{tip}:refs/heads/{self.branch}')
+            with self.subTest(tip=tip), self.assertRaises(subprocess.CalledProcessError):
+                publication._push(SimpleNamespace(git=local_git), self.work, intent, self.root / 'intent.json', {})
+            refs = r.git(self.work, 'ls-remote', '--heads', 'origin', self.branch).split()
+            self.assertEqual(refs[:1], [tip] if tip else [])
+
+    def test_codex_correction_needs_exact_review_and_fresh_ledger(self):
+        head = 'a' * 40
+        repo = 'fixture/agentx'
+        pr = dict(head=head, branch=self.branch, repository=repo, base='main', number=42)
+        review = dict(kind='codex_review', head=head, by='codex', text='Test the edge case')
+        valid = dict(pr=pr, correction=review)
+        self.assertEqual(g.review_head(valid, repo, self.branch, 'main'), head)
+        for change in (dict(pr=None), dict(pr=dict(pr, head='b' * 40)), dict(pr=dict(pr, branch='other')),
+                       dict(correction=dict(review, text='')), dict(correction=dict(review, by='operator')),
+                       dict(continuationCheckpoint=head)):
+            with self.subTest(change=change), self.assertRaises(g.GitRefusal):
+                g.review_head({**valid, **change}, repo, self.branch, 'main')
 
     def test_conflicts_keep_versions_for_worker_and_runner_finishes_metadata(self):
         self.commit(self.work, 'source.py', 'worker version\n')

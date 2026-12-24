@@ -2,6 +2,7 @@
 
 const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
 const BenchmarkResult = require('../../../models/BenchmarkResult');
+const ranking = require('./currentGrades');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
 const { groupLeaderboard } = require('./leaderboardGrouping');
 const { reasoningByEntry } = require('./leaderboardReasoning');
@@ -65,9 +66,9 @@ function observations(match, staleExpression, scoreField = null) {
     );
     if (!scoreField) {
         pipeline.push({ $limit: 200 });
-        return BenchmarkResult.aggregate(pipeline);
+        return ranking.aggregate(pipeline);
     }
-    return BenchmarkResult.aggregate(pipeline, GENERALIST_AGGREGATION_OPTIONS);
+    return ranking.aggregate(pipeline, GENERALIST_AGGREGATION_OPTIONS);
 }
 
 function observationDetails(item) {
@@ -105,6 +106,7 @@ async function allSeriesScope(base, scoreField) {
     const pinned = await BenchmarkResult.distinct('quality_cohort_fingerprint', {
         ...hasCohort, ...generalPromptFilter('prompt_name'), prompt_fingerprint: { $type: 'string' }
     });
+    pinned.push(...ranking.replayCohorts());
     const catalog = pinned.length ? await loadCatalogPrompts() : new Map();
     const promptScope = { pinned: pinned.length > 0, cohorts: new Set(pinned), catalog, fingerprints: [...catalog.keys()] };
     const summaryMatch = pinned.length ? within(base, { $or: [

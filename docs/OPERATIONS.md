@@ -205,19 +205,21 @@ in [personal calendar](PERSONAL_CALENDAR.md).
 `./agentx action <name>` runs one action from a closed list on a running
 instance, never a free shell. It reads the instance from `AGENTX_ENV_FILE`,
 `AGENTX_PROJECT_NAME` and `AGENTX_COMPOSE_OVERRIDE` and refuses to guess them.
-A mutating action also needs `AGENTX_LEAD_FILE`, the instance's `LEAD.md`
-coordination file, and `--actor <who>`: it takes that lease, refuses while
-another operator holds it, releases it with a note, and prints a JSON receipt
-(`agentx.maintenance-action/v1`), also written to `AGENTX_ACTION_RECEIPTS_DIR`
-when set. Exit codes: 0 completed, 1 failed, 2 usage, 3 unknown (a dispatched
-Benchmark launch not yet reconciled), 4 refused (held, busy or not admitted).
+A mutating action needs `AGENTX_LEAD_FILE` (the instance's `LEAD.md`) and
+`--actor <who>`, a stable session identifier. It prints a JSON receipt
+(`agentx.maintenance-action/v1`) and saves it under `AGENTX_ACTION_RECEIPTS_DIR`
+when configured. Exit codes are 0 for completion, 1 for failure, 2 for usage,
+3 for an unknown outcome and 4 for refusal. For a preview, check
+`result.available` even on exit 0.
 
 | Action | Effect |
 |---|---|
-| `status` | Read-only: checkout revision, revision served by Core, Benchmark, RAG and Data, active coordination, lease holder, running deploys. |
-| `lease --actor <who> --claim <purpose>` | Takes the configured `AGENTX_LEAD_FILE` only when free and keeps it held after the command. The actor is a stable session identifier. |
-| `lease --actor <same-who> --release <summary>` | Releases only that actor's current lease, records its summary and preserves every earlier note. Another holder or a free lease refuses. |
-| `deploy --services core,benchmark[,...] [--revision origin/main] [--wait-minutes 10] [--queue-minutes 0]` | Deploys take turns, and one deploy carries every commit merged before it fetched. A held `LEAD.md` or a running deploy refuses at once, or is waited for up to `--queue-minutes`, checked every 10 s. Before taking the lease the action looks at what is served. A service is up to date when it reports the revision, a descendant, or a commit with the same build (nothing its Dockerfile copies, the Dockerfile, the compose file or `.dockerignore` differs), from a container created after the instance env file and override last changed; a service that reports no revision (`benchmark-runner`) never is. When every requested service is up to date and the checkout holds the revision, the action completes with `alreadyServed: true`, without the lease, a build or a recreate; a queued action leaves that way as soon as the deploy ahead of it serves its revision. Otherwise the action takes the lease and needs a clean tree, a revision on `origin/main` and a fast-forward of the checkout; fast-forwards to `origin/main` as fetched at that moment and, when a merge of docs, integrations or another service left every requested image unchanged, completes there with `alreadyServed: true`; otherwise it builds the images first (building touches no running container), then waits for the instance to be idle and recreates with `./agentx up --no-deps`, without rebuilding, through Core's runtime lease. Automated inferences start again within seconds, so a lease refusal is retried every 10 s until a gap appears; `--wait-minutes` bounds the idle wait and the retries together, after which the action stops refused (exit 4) with the images built and the checkout already on the new revision. Any other launcher failure stops at once. Nothing running is cut; it then reads each service's `/health` every 2 s, for up to 60 s, until all report the revision. A service that still reports another revision, or does not answer, fails the action with that last reading. |
+| `status` | Shows the checkout and served revisions, active coordination, lease holder and running deploys. |
+| `lease --dry-run [--actor NAME] [--resources LIST]` | Inspects conflicts. Omit resources to see all holders. |
+| `lease --actor NAME --claim NOTE [--resources LIST] [--estimate-minutes 5] [--queue-minutes 10]` | Claims all requested resources together and keeps them until release. Omitting resources requests the legacy global lease. |
+| `lease --actor NAME --release NOTE [--lease-id UUID]` | Releases only the actor's current lease and preserves earlier notes. Scoped leases require the exact UUID. |
+| `deploy --services core,benchmark[,...] --dry-run` | Previews conflicts for the product checkout and target services. |
+| `deploy --actor NAME --services core,benchmark[,...] [--revision origin/main] [--wait-minutes 10] [--queue-minutes 0]` | Manages its own lease and checks the served revisions. See [Deployment checks](#deployment-checks). |
 | `reload-openclaw --request-id <stable-id> [--wait-minutes 5]` | Takes LEAD, then uses the configured native OpenClaw suspension fence to pause new scheduling and drain existing work, preserving terminals. Renews one native suspension while waiting, resumes it and refuses at the deadline. Once idle, sends one predecessor-bound native restart with an indefinite drain, never systemctl or force. Readiness requires a new lock owner and HTTP healthz/readyz. Persisted intent prevents redispatch after any uncertain result. Requires `AGENTX_OPENCLAW_LOCK_FILE` (the installed native lock path), `AGENTX_ACTION_RECEIPTS_DIR`, and optionally `AGENTX_OPENCLAW_COMMAND` (default `openclaw`). Queue live work separately before use. Missing native support refuses; no fallback to plain restart. |
 | `reload-openclaw-status --request-id <original-id> [--wait-minutes 0]` | Reads the original reload receipt and observes readiness without an actor, LEAD, native RPC, dispatch or receipt write. Waits from 0 to 15 minutes for a different native lock owner on the same port, both HTTP healthz/readyz checks and a stable lock recheck. Requires the original accepted/emitted restart ACK. Returns the maintenance receipt with `result.operationOutcome`, `result.reason` and separate `result.observedReadiness` (`runtimeReady`, and `targetAfter` when ready). An accepted request stays unknown (exit 3): v1 has no native completion receipt binding the successor to its request. An original completed receipt is historical completion, independently of current readiness. Lost ACKs and missing or mismatched receipts stay unknown. Repeated reads preserve all original receipts and the lease release. |
 | `recover-quarantine --host <ollama url>` | For an UNKNOWN inference on a local Ollama: refuses while an inference or a workload is active there, restarts the unit named for that host in `AGENTX_ACTION_OLLAMA_UNITS` (`{"<url>": {"unit": "...", "scope": "system"\|"user"}}`, `sudo -n` for system units), checks a new process answers, then attests each UNKNOWN admission with `recover-runtime-restart`. Workloads keep the profiler procedure below. |
@@ -245,11 +247,6 @@ restore the configured pin after release; the action never replays the
 original request. Nerve Center shows a held endpoint separately from its
 reachability and links to its alerts. Other admissions still use the
 existing operator or native executor recovery paths.
-Lease changes serialize their read/write pair through a `LEAD.md.writer-lock`
-sidecar. A leftover sidecar refuses further changes; verify that the exact
-writer and its filesystem operation have stopped before operator recovery.
-Age alone never authorizes takeover. Both lease commands return the normal
-JSON action receipt and use the same configured path as deployment.
 Coordination GETs may retry one dropped transport within their original
 ten-second probe budget. They require a complete successful Core snapshot;
 an unavailable or incomplete response never establishes idle state. This read
@@ -268,6 +265,84 @@ validated arguments, a closed subset of actions per agent, and the actor is
 always `openclaw:<agent>`. A batch start passes the runtime's approval hook.
 See its README for the configuration and for what local tests do not prove.
 
+#### Maintenance leases
+
+Declare every resource the operation changes or depends on, including
+checkouts, services and profiles. Use the global lease if scope is uncertain.
+Resource names are exact. The accepted names have no aliases.
+
+| Scope | Accepted names |
+|---|---|
+| Repository | `checkout:product`, `checkout:instance`, or `checkout` for both |
+| Service | `service:core`, `service:benchmark` (includes the runner), `service:rag`, `service:data`, or `service` for all services |
+| Hermes | `hermes:<profile-id>` (1–63 lowercase letters, digits or hyphens, no leading hyphen) or `hermes` for all profiles |
+| Other | `telegram`, `networkx`, `gmail`, `operations`, `skills` |
+
+A family conflicts with every member. Independent scopes can run concurrently.
+One actor can hold only one lease. For example, preview a profile and its
+Telegram connection before claiming them together.
+
+```sh
+./agentx action lease --dry-run --actor session-17 --resources hermes:alpha,telegram
+./agentx action deploy --services core --dry-run
+```
+
+A valid preview exits 0, acquires nothing and writes no receipt.
+`result.available` is a boolean. Each entry in `result.blockers` identifies
+the holder (`actor`), `purpose`, held `resources`, overlapping `conflicts`
+and the estimated end (`estimatedEnd`) when known. `result.unblocked` lists
+resources without a conflict. Claim that subset separately only if the
+work is genuinely independent. A preview grants no permission or reservation.
+
+```sh
+./agentx action lease --actor session-17 --claim "Update profile connection" --resources hermes:alpha,telegram --estimate-minutes 5 --queue-minutes 10
+# After the work, use the UUID from result.leaseId of the successful claim.
+./agentx action lease --actor session-17 --release "Connection verified" --lease-id "$LEASE_ID"
+```
+
+Verify `result.resources` against the intended scope. Estimates apply only to
+named resources and never expire a lease or permit takeover. A claim or deploy refuses a
+conflict immediately by default. Use `--queue-minutes` for a bounded wait in
+one process with one final receipt. Avoid external polling loops. After
+SIGINT or a lost reply, check `lease --dry-run --actor NAME` for your own
+lease ID and inspect any original receipt before retrying or releasing.
+
+Writers serialize updates through `LEAD.md.writer-lock` and replace `LEAD.md`
+atomically. Its `held_by` stays occupied while any lease is active so older
+clients still see a busy instance. A leftover writer lock blocks changes.
+Verify the writer and its filesystem operation have stopped before recovery.
+
+Benchmark starts and judge recalibration claim `service:core,service:benchmark`.
+Judge control also claims `checkout:product`. A new queued batch acquires
+its scope before Core records dispatch. A conflict leaves the reservation
+untouched. Preparation and reconciliation of an existing launch do not
+start another batch. If cleanup reports `leaseReleaseError`, preserve the
+original outcome and native ID, verify the owner and use the matching lease
+ID to release after work stops. Other unclassified mutations remain global.
+
+#### Deployment checks
+
+A deploy claims `checkout:product` and the target services automatically.
+Deploys still serialize on the shared checkout. Runtime admission, native
+leases and idle checks remain in force. The preview checks only maintenance
+leases and competing deployments.
+
+- Before taking a lease, a queued deploy can finish with `alreadyServed: true`
+  when the checkout contains the requested revision and every target is
+  current. A target must report the revision, a descendant or an equivalent
+  build, and its container must be newer than the instance environment and
+  override files. Build equivalence compares copied inputs, the Dockerfile,
+  Compose file and `.dockerignore`. The runner reports no revision.
+- Otherwise the action requires a clean tree, a revision on `origin/main` and
+  a fast-forward. It fetches again and advances to the latest fetched main.
+  If every image is still current, it returns `alreadyServed: true`.
+- The action builds before recreating with `./agentx up --no-deps`. The separate
+  `--wait-minutes` budget covers idle checks and runtime lease retries every
+  10 seconds. A timeout returns exit 4 with the checkout advanced and images
+  built. Other launcher failures stop immediately. The action checks service
+  health every two seconds for up to 60 seconds and reports the last reading
+  on failure.
+
 #### Cancel a legacy standalone calibration without restarting
 
 `agentx action judge-calibration-control --actor <owner> --operation cancel|settle
@@ -278,7 +353,14 @@ The manifest uses `agentx.prepared-judge-cancellation/v1`, with the exact admiss
 workload, stable request UUID and reason in `scope` and `http.body`, and
 `execution.noRestart: true`. Keep this instance manifest and receipts outside Git.
 
-Use `cancel` when the installed Core predates the cancellation API. After recording
+The operator recognizes both legacy UUID calibrations and the queue-bound
+request IDs of accuracy series slices. Use the exact slice workload from
+its native receipt, never the series ID. The admission ID and the stable
+cancellation request ID must both be UUIDs. Cancellation does not advance
+the series cursor, publish a qualification or schedule a replacement.
+
+Use `cancel` when the installed Core predates the cancellation API or
+cannot recognize an accuracy series slice. After recording
 the stop, Core's existing `MUTATING → UNKNOWN` transition fences the original
 heartbeat and hands authority to native recovery. A cancellation acknowledgement
 is not completion. Repeating the same request observes that original handoff.
@@ -483,6 +565,13 @@ New workloads and other maintenance leases still wait for it. Release it with
 the usual `DELETE …/maintenance-leases/:leaseId`; the pin reconciler then warms
 the host's pins back.
 
+`POST /api/models/ollama/stop` takes this same host lease for the validated
+target through Ollama's terminal unload receipt. Existing workloads on
+independent resources can continue. Start, pull and delete still take global
+maintenance. Only a 409 with `code: RUNTIME_MUTATION_LEASE_DENIED` proves
+that Core refused the unload before dispatch. If a response is lost or the
+terminal receipt is invalid, reconcile the original operation before retrying.
+
 A refusal stops with exit code 4 without touching a container and names each
 blocker (kind, id, hosts, owner, start, reason) with its clean cancel route:
 the Profiler panel or `POST /api/profiler/pipeline/profile/:profileId/cancel`,
@@ -635,9 +724,33 @@ targets/roots. Background jobs are disabled unless
 an external `OBSIDIAN_VAULT_POLICY_PATH` and read-only mount. The historical
 instance policy is intentionally not shipped. See [Data](../data/README.md).
 
+Data treats each registered network collector as expected until explicitly
+archived. Stop and disable its native service first. After five minutes
+without a heartbeat, run `node scripts/retire-network-scanner.js <id>`
+inside Data with its configured, named database. The command is idempotent.
+It only sets `network_scanners.retiredAt`. It never deletes devices, earlier
+reports, history or watch records. Keep a backup and verify the registry
+before and after. To undo, unset only that field for the exact id and
+retirement timestamp in the private database before restarting the agent.
+Archived ids cannot poll for work or submit results (HTTP 410).
+
+`GET /api/v1/network/agents` returns the registry and coverage. Covered
+means a heartbeat within 90 seconds and a successful observation within
+Data's online window. Zero expected collectors means unconfigured. The
+same Core watch raises a local `network-collector-unavailable` incident
+per expected id after five minutes without a heartbeat or one online
+window without a successful scan. The next verified healthy reading or
+explicit retirement resolves it. Registry errors do not imply recovery.
+
 Set `NETWORK_DEVICE_WATCH_MS` (for example `300000`) to let Core check the
 network inventory and raise the `network-new-device` alert once per unknown
-device. The first check accepts the current inventory as the baseline; name a
+device. With current Data, the watch waits for two consistent observations
+from one collector or fresh corroboration from two collectors. Unconfirmed,
+conflicting and stale observations stay pending. A failed evaluation releases
+its claim. An interrupted worker's claim expires after five minutes. IP
+moves, reassignments, departures, returns and identity conflicts are activity
+events, with no new notification channel. See [network history and rollout](../data/README.md#network-identity-coverage-and-history).
+The first check accepts the current inventory as the baseline. Name a
 device or mark it known in the Data Toolbox to acknowledge it. The rule
 targets `telegram`, so the operations relay delivers it when configured. The
 alert carries a guess of what the device is and a suggested name, asked from
@@ -663,6 +776,12 @@ the last result (`?refresh=true` checks now). The installed OpenClaw config is
 read through the inventory SSH target, projected on the host to provider
 endpoints, model ids and agent model references. The export names the pinned
 principal `agentx-primary`, as the installed config does.
+
+With [OpenClaw retired](../core/integrations/runtime-bridges/README.md)
+(`AGENTX_OPENCLAW_RETIRED=true`), the periodic comparison still checks
+the routes and export lanes. The result reports `openclaw.status=retired`
+and skips the installed config and inventory SSH. Missing installation
+evidence on an instance still using OpenClaw continues to report `partial`.
 
 Switch the operations watch on in the Nerve Center, section "Operations
 watch", which also shows the latest report, checks on demand and sets the
@@ -1214,8 +1333,13 @@ that resumes its prompt cache only near the end of the previous prompt then
 reads everything again before the first word of every follow-up, and the turn's
 inference record reads `reread`. Once the reply is written, Core sends the
 model the beginning the next turn will have (the same system message, tools and
-reference, the history, then this request and its reply) and asks for one
-token, which it discards. That request is recorded with the caller
+reference, the history, then this request and its reply) and discards the
+single output token. When Core confirms the primary, the preparation can
+also include the fixed opening delimiter for selected context. The next
+turn still selects its own notes, sources, clock and instructions. A local
+timer offer checks permission again and describes the just-completed
+exchange. Disabling history also disables preparation.
+That request is recorded with the caller
 `agentx-household/prompt-prime/<pack>`; the first one of a conversation reads
 its whole prompt (`reread`), the next ones and each follow-up are `warm` with a
 short prompt read. It is not a turn (nothing recorded, spoken or shown, no tool can run). It goes to
@@ -1474,9 +1598,11 @@ adult profile separately from `/app/surfaces/household/personal-style.txt`.
 An explicit French or English selection applies to the current turn. Auto
 follows a clear request, then the last reply in the same conversation. For a
 first ambiguous turn, set `HOUSEHOLD_DEFAULT_LANGUAGE` to `fr` or `en` on
-Core (default `en`). Speech uses the language of the answer. The optional
-`HOUSEHOLD_RELAY_GREETING_FR` and `HOUSEHOLD_RELAY_GREETING_EN` introduce
-the relay before its factual status.
+Core (default `en`). Speech uses the language of the answer. Super Dad and
+Family show the guardian in the execution badge and omit the handoff from
+speech, written replies and saved dialogue. Remove any obsolete
+`HOUSEHOLD_RELAY_GREETING_FR` or `HOUSEHOLD_RELAY_GREETING_EN` overrides.
+Core ignores both settings.
 Every Super Dad turn also receives the active child profiles of the Family page
 (`/dad/family`) as approved knowledge, so the children's names and age bands
 do not depend on which notes a search selects. Famille turns do not.
@@ -1646,11 +1772,13 @@ a description written by OpenClaw Main instead.
 The gateway (`/api/llm/v1`) sends inline PNG,
 JPEG, WebP or GIF data URLs to the model as image bytes. Core's inference path
 checks the routed model on its host (`/api/show` reports `vision`) before
-admission. When it does not read images, the gateway asks OpenClaw Main to
-describe each message's images, four at a time, replaces them with that text
-and runs the request once more; the answer carries
+admission. When the target lacks vision, the gateway calls the same
+local [AgentX analysis](LOCAL_IMAGES.md) used by the Atelier. It sends up to
+four images per batch, substitutes the verified descriptions in order and
+calls the selected text model. The answer carries
 `X-AgentX-Images-Described: true`. Remote image URLs are refused, never
-fetched. It accepts request bodies up to 32 MB because clients resend
+fetched. If the principal pin cannot read images, the fallback stops without
+recursing or dropping the images. The gateway accepts request bodies up to 32 MB because clients resend
 a conversation's images with each turn.
 
 ## Light-task fallback ladder
@@ -1719,7 +1847,9 @@ answer tries `secondary` next.
 - A degraded answer says so: `agentx_routing` and the `X-AgentX-Degraded*`
   headers on `/api/inference/generate`, `routing.degraded` on chat replies (the
   Playground badge shows "mode dégradé"), `routing.fallbackUsed` on household
-  turns (the Nestor conversation marks the reply "mode dégradé"). InferenceLog rows record `fallbackUsed` with a
+  turns. Personal Nestor displays "mode dégradé". Family distinguishes a
+  confirmed Guardian reply ("Gardien actif") from other model fallbacks
+  ("Modèle de repli"). InferenceLog rows record `fallbackUsed` with a
   `task_fallback_<reason>` code, and the lane observability projection
   (`taskFallbacks`) counts ladder use since the last start. Hourly counters
   that survive a restart keep the rungs served, the ladders exhausted (no
@@ -2064,6 +2194,18 @@ matches exact model/host/digest/runtime and the canonical tool fixture. Repeated
 campaigns persist each repetition and finalize supported, qualified or failed
 states; missing, stale or interrupted evidence cannot qualify an artifact. A
 single repository fixture attempt does not publish a tool qualification.
+
+### Collaboration evaluation
+
+`npm run evaluate:collaboration --prefix benchmark -- --plan` sizes a paired
+comparison of solo, independent, Council and note-board strategies.
+`--dry-run` verifies the references without model calls or database writes.
+The [collaboration protocol](../benchmark/docs/collaboration.md) describes
+the suites, isolated verifier, interpretation, queue dispatch and recovery
+under the original request ID. The owner can [stop a collaboration run](../benchmark/docs/collaboration.md#owner-stop-and-resume)
+from the Benchmark shell with `node scripts/collaboration-evaluation.js --stop --request-id "$QUEUE_REQUEST_ID"`.
+Check `--status` for confirmed release. Resuming complete paired trials requires
+a new approved dispatch. Read the journal summary from **Measure collaboration** in Benchmark.
 
 ### Paired artifact comparison
 
@@ -3223,7 +3365,10 @@ needs an independent restore test.
 [Native recovery sets](RECOVERY_SETS.md) extend these Core backups with native
 agent homes, private parameters and full Qdrant storage. Their existing operations
 supervisor owns recurrence and verified off-host transfer; its private instance
-configuration determines cadence and retention.
+configuration determines cadence and retention. When Core does not report a valid
+completed backup timestamp, replication waits instead of treating an empty
+timestamp as the Unix epoch. An unreachable Core permits only a previously
+validated completion marker.
 
 Core creates the Mongo, configuration and Qdrant backup set once per
 occurrence of a cron expression. The occurrence state is persisted, so a Core

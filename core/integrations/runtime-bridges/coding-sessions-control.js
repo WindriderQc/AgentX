@@ -1,6 +1,7 @@
 'use strict';
 
 const { exactPipelineId, exactRequestId, CodingDispatchControlError } = require('./coding-dispatch-control');
+const { supportsNativeSession } = require('../../../shared/codeStepGraphSummary');
 const ID = /^[a-z][a-z0-9_-]{0,63}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const fail = (message, statusCode = 400) => {
@@ -16,7 +17,7 @@ class CodingSessionsControl {
     const requestId = exactRequestId(input.requestId);
     if (!ID.test(input.executorId || '')) fail('The original executor is required.');
     const executor = this.control.executor(input.executorId);
-    if (executor.harness !== 'opencode') fail('Native OpenCode histories are unavailable for this executor.', 409);
+    if (!supportsNativeSession(executor.harness)) fail('Native histories are unavailable for this executor.', 409);
     let suffix = '';
     if (action !== 'list') suffix = ` ${exactRequestId(input.invocationId)}`;
     if (action === 'read') {
@@ -28,6 +29,13 @@ class CodingSessionsControl {
       if (input.confirm !== true) fail('Confirm the independent human copy.');
       if (!HASH.test(input.revision || '')) fail('The exact source revision is required.');
       suffix += ` ${exactRequestId(input.handoffRequestId)} ${input.revision}`;
+      if (executor.harness === 'hermes') {
+        // A migrated executor can still own earlier OpenCode sessions. Verify
+        // the exact source on that host before attempting any human copy.
+        const page = await this.call('read', { pipelineId, requestId, executorId: executor.id,
+          invocationId: input.invocationId });
+        if (page.harness !== 'opencode') fail('This native session is read-only.', 409);
+      }
     }
     const data = await this.control.call(executor,
       `/usr/bin/python3 ${executor.remoteRoot}/integrations/coding/coding_sessions_control.py ${action} ${pipelineId} ${requestId} ${executor.id}${suffix}`,
@@ -36,6 +44,11 @@ class CodingSessionsControl {
         || action !== 'list' && data.invocationId !== input.invocationId
         || action === 'handoff' && data.handoffRequestId !== input.handoffRequestId)
       fail('The native response does not match the original request.', 503);
+    if (action === 'read') {
+      if (data.harness === 'hermes') return { ...data, canHandoff: false, handoffConfigured: false };
+      if (data.harness !== 'opencode' && (executor.harness === 'hermes' || data.harness != null))
+        fail('The original session harness is unavailable.', 503);
+    }
     return data;
   }
 }

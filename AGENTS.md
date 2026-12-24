@@ -11,6 +11,13 @@ and docs/OPERATIONS.md before changing architecture.
   tools in a runtime. Follow docs/SHARED_AGENT_CAPABILITIES.md for development
   and deploy the skills/agentx skill (one entry page plus chapters) for
   runtime usage and repository guidance.
+- Follow the [Nestor capability contract](docs/NESTOR_CAPABILITIES.md).
+  Expose each conversational intent to the model through an authorized tool
+  or structured presentation before adding an optional local shortcut.
+  Bind tools by grants and context, independent of user wording. Register
+  personal shortcuts in `personal-shortcuts.js`. Check equivalent requests
+  with shortcuts disabled, refusals, and changed context in the surface suite.
+  Preserve deliberate confirmation, privacy, device and safety boundaries.
 - Nestor is the personal assistant. Household is the family surface. External
   harnesses are replaceable and must not become the canonical business or memory owner.
 - Distribute the same code through profiles/capabilities. No parallel product/ops repository:

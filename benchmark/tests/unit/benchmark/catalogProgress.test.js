@@ -1,6 +1,7 @@
 'use strict';
 
 const mongoose = require('mongoose');
+const { SCORER_VERSION } = require('../../../src/services/scoring/scorerVersion');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const mongoOptions = require('../../../../shared/testing/mongoOptions');
 
@@ -41,7 +42,7 @@ function answer(i, overrides = {}) {
         model, host, timestamp: new Date(), batch_id: new mongoose.Types.ObjectId(),
         prompt: p.prompt, prompt_name: p.name, prompt_category: p.category, prompt_level: p.level,
         prompt_fingerprint: buildPromptFingerprint(p), success: true, quality_score: 8,
-        quality_cohort_fingerprint: cohort, scorer_version: '2.23.0', ...overrides
+        quality_cohort_fingerprint: cohort, scorer_version: SCORER_VERSION, ...overrides
     };
 }
 
@@ -241,4 +242,15 @@ test('series show uncertainty on paired questions without mixing modes, partial 
     expect(find('lower').pairedComparison).toMatchObject({ prompts: 45, low: -4, high: -4, unresolved: false });
     expect(find('shifted').pairedComparison).toBeUndefined();
     expect(series.find(s => s.reasoningMode === 'on').groups[0].headline.pairedComparison).toBeUndefined();
+});
+
+test('a failed attention check needs a regrade, not another generation', async () => {
+    const failed = answer(164, { attention_check: { passed: false } });
+    await BenchmarkResult.collection.insertMany([...Array.from({ length: 163 }, (_, i) => answer(i)), failed]);
+    const read = async options => (await service.getGeneralistLeaderboard({ series: 'all', ...options }))
+        .series[0].groups[0].headline.catalogProgress;
+    expect(await read()).toMatchObject({ graded: 163, covered: 163, canComplete: true });
+    await BenchmarkResult.collection.insertOne(answer(163));
+    expect(await read()).toMatchObject({ graded: 164, covered: 164, canComplete: false });
+    expect(await read({ evidence: 'generations' })).toMatchObject({ graded: 165, covered: 165, canComplete: false });
 });

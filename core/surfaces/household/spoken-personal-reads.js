@@ -2,6 +2,7 @@
 
 const Ajv = require('ajv');
 const { SECRETARY_TOOLS, callSecretaryTool } = require('./secretary-mcp');
+const { parseArguments } = require('./family-tools');
 const validate = new Ajv({ strict: false, validateFormats: false });
 function read(name, keys, description, required = []) {
   const source = SECRETARY_TOOLS.find(tool => tool.name === name).inputSchema.properties;
@@ -23,7 +24,8 @@ function personalReads(session, deps, run = callSecretaryTool) {
   return { names: [...reads.keys()], definitions: [...reads.values()].map(tool => tool.definition),
     maxRounds: 2, maxCallsPerRound: 2, async execute(call, { signal } = {}) {
       signal?.throwIfAborted();
-      const name = call?.function?.name, args = call?.function?.arguments;
+      const name = call?.function?.name, supplied = call?.function?.arguments;
+      const args = typeof supplied === 'string' && supplied.trim() ? parseArguments(supplied) : supplied;
       let status = 'refused', content = 'This call is outside the available read permissions.';
       if (reads.get(name)?.valid(args)) {
         const input = name === 'personal_calendar' ? { ...args, action: 'list', limit: 8 } : { ...args, limit: 8 };

@@ -14,7 +14,11 @@ Recent reopens the same native thread. Desktop clients connected to the same
 OpenCode server can identify it by its Nestor title and short conversation suffix.
 A Desktop model change must be reconciled before sending another Nestor turn.
 
-OpenCode accepts text turns. Strict local mode excludes this transport.
+OpenCode receives typed text or a voice transcript. After the answer arrives,
+Core speaks the prose and ordinary list items in order, including on recovery
+after a lost response. Code blocks, commands, patches and explicit screen
+blocks stay on screen. If no prose remains, Core gives a short screen cue.
+Strict local mode excludes this transport.
 Select a compatible engine for attachments. Check the saved conversation
 after a lost reply. Core reserves the browser turn with the native journal.
 Repeating its identity reads the original outcome. Changed input conflicts.
@@ -86,6 +90,15 @@ drafts. With the microphone open, “Nestor, passe-moi Secrétaire” and
 handles complete commands locally, using the names in the Agent menu.
 Agent Ops offers a **Cloud** avatar style whose light responds to playback.
 It takes its tint from the selected personality.
+
+Family keeps the 3D face and camera controls on software WebGL, using
+the mobile detail level and drawing the full portrait at one third of
+each dimension before scaling it to fit. The browser checks the renderer
+locally and does not save or send its name. Other Family displays can
+switch to the same setting for the rest of the visit if six of the last
+eight 50 ms updates take at least 150 ms during voice use. The counter
+resets when the portrait is hidden, the slideshow covers it, camera
+tracking is active, voice is idle or the clock skips five seconds.
 
 Each Household turn distinguishes:
 
@@ -215,15 +228,25 @@ transcript.
 Full-screen Nestor shows the observed reply model as a badge in the top right
 corner and distinguishes Big Brain, the limited guardian relay and other model
 fallbacks by name and colour; nothing shows before a turn. A tap opens the detail.
-Family answers directly during a guardian handoff. A verified activity is
-relevant when it blocks a request, or when someone asks “Que fait Big Brain ?”
+Super Dad and Family go straight to the answer during a guardian handoff.
+The guardian mentions its limitations only when they affect the request.
+The Family transcript shows
+“Gardien actif” under the latest reply when Core confirms a completed relay.
+When a new note falls outside the visible part of the conversation, the browser
+brings it into view once without changing focus. For an image reservation, the note follows the drawing card’s verified
+preparation, generation, saving and final checks in that conversation.
+The note switches to “Réponse du Gardien” when tracking ends or a new turn
+starts. Reopened replies show only that attribution. The note stays outside
+the spoken and copied answer.
+
+A verified activity is relevant when it blocks a request, or when someone
+asks “Que fait Big Brain ?”
 The local Family relay answers that question from Core without inference.
 When verified maintenance prevents a spoken Family reply and no relay
 can answer, Core asks the listener to try again. This automatic notice
 uses the selected language or, in bilingual mode, `HOUSEHOLD_DEFAULT_LANGUAGE`
 (French by default). A misheard turn cannot switch the notice language.
-The personal Hermes relay keeps its configurable greeting.
-Until a model receipt arrives, it says that confirmation is pending; completed
+Until a model receipt arrives, the badge shows that confirmation is pending. Completed
 replies are labelled as the last reply. Personal pending requests use the existing
 work projection, with stale and uncertain states retained, and their count shows on
 the badge; Famille has no such projection and never lists an empty one. Camera consent stays in Settings; neither
@@ -264,10 +287,12 @@ ecosystem tour, the read-only `kids-tasks` view and instance-selected `earth`,
 HTTPS frame ending in `/math-lab.html` with `"level": "numbers"`. Core adds the
 fixed level query; configured URLs still may not include queries. On local
 Family turns, the model receives the scoped `family_open_view` tool with the
-registered Math Lab, Earth and ecosystem view IDs. Browser turns can also
-choose Forge. There is no URL argument. Core records the selection, not a
-claim that it loaded. A Forge handoff comes from the current completed turn
-only; the browser stops its capture after the spoken reply and switches to
+registered Math Lab, Earth and ecosystem view IDs. Core offers Forge only when the
+current speaker explicitly asks the browser to open that editor. A drawing
+keeps its conversation open even if the model also selects Forge. The tool
+accepts no URL. Core records the selection separately from the browser
+confirmation. On a completed Forge handoff, the browser stops its capture
+after the spoken reply and switches to
 the existing Family editor. Forge opens the editor without moving a project
 or creating one. A simple calculation can still use the inline math scene.
 HTTPS frames retain Nestor, Settings and the mic, with an explicit return
@@ -296,6 +321,17 @@ the picture from that recorded turn and supplies its matching browser receipt
 as historical reference: applied, rejected or unconfirmed. This does not select
 the current screen or prove that a child saw the picture. Browser receipt text
 and owner screen content are not included.
+
+On streamed Family voice follow-ups through Hermes with retained history,
+Core completes any explicit save, then reads notes and approved documents in
+sequence. The native run can open during those reads. It receives the same
+user text and single-use binding as before. The authenticated local provider
+waits for the complete selection before generation, checks cancellation and
+uses the original context order, scope and source limits. A failed Family
+note read retains the unavailable warning. A failure assembling the selection
+stops generation. The deferred path excludes consultations, work items,
+attachments and ephemeral sessions. First turns, typed messages and personal
+sessions finish recall before dispatch.
 
 The fast personal voice lane with a single `delegate` tool is an **offline
 qualification definition**, not an enabled production conversation route. Its
@@ -573,13 +609,22 @@ detectors are checked against
 sharing these examples does not make acoustic confidence and text matching the
 same measurement.
 
-Wake mode requires an interjection before Nestor (Hey/Eille/Heille/Hé/Eh/Oh/Ah,
-including known name transcriptions). A name alone or an ordinary reference such
-as “et Nestor” does not activate it. Once activated, the conversation stays open
-until Pause or an explicit sleep request; there is no inactivity expiry. Family
-defaults to wake mode, Personal to open listening. Nonempty recognized responses,
-including single digits, thanks and goodbye, are not discarded by a lexical noise
-blacklist. Acoustic noise/echo handling and recognition quality remain distinct.
+Wake mode requires an interjection before Nestor (Hey/Eille/Heille/Hé/Eh/Oh/Ah/Yo,
+including known name transcriptions). The call starts the utterance. Up to two
+short hesitations can precede it, as in “Euh… Hey Nestor”. A repeated interjection
+or hesitation can interrupt the call, as in “Hey, hey, Nestor”. Repeated calls
+at the start count as one wake. If French recognition writes “Et Nestor” for
+“Hé Nestor”, the exact name must lead straight into a request such as
+“est-ce que tu peux me montrer une photo ?” or “pourrais-tu avancer ?”.
+“Et Nestor” alone stays in standby. A name alone, a quoted call or an ordinary
+sentence that mentions the call leaves standby active. Once activated, the
+conversation stays open until Pause or an explicit sleep request. There is
+no inactivity expiry. Family defaults to wake mode, Personal to open listening.
+The browser preserves single digits, thanks and goodbye. It ignores isolated
+subtitle credits (ST-501, Radio-Canada or a French “Sous-titres par” credit
+with two capitalized names) before holding audio or interrupting a turn.
+The raw recognition remains available for microphone review. Questions and
+corrections about a named credit remain ordinary speech.
 
 Tool-discovery activity (`tool_search`, `tool_describe`, `agents_list`) stays
 silent for 15 seconds. If discovery is still the current activity, its notice
@@ -796,6 +841,11 @@ spoken acknowledgement in open listening mode. The next question continues in
 the same session. Both listening modes handle local controls before sending
 an ordinary utterance to the selected agent.
 
+A final wake by itself closes the idle photo frame. A wake followed by a
+question in the same recording also closes the frame immediately, even when the
+voice loop waits for a correction. “Hey Nestor, recule” and “Hey Nestor, avance”
+still navigate the photos locally. Recognition previews cannot close the frame.
+
 **Voice help / Aide vocale** in the conversation toolbar, the full-screen
 question mark and “Hey Nestor, aide vocale” open the command list. Say
 “Hey Nestor, ferme l’aide” or press Escape to close it. The list distinguishes
@@ -808,12 +858,14 @@ Say “Dors Nestor”, “Bonne nuit Nestor”, “Bye-bye Nestor”, “Ciao Ne
 “Au revoir Nestor” as a complete utterance to return to standby. The name may
 come first (“Nestor, bonne nuit”), a short opener or a closing “merci” may
 surround the farewell, and the name is accepted in the spellings recognition
-writes after “Hey”. French listening also recognizes phonetic spellings of
-“Dors Nestor” when the exact name follows the verb and no other words are
-present. Automatic listening uses the session’s default language for this
-rule. The name stays required. The microphone stays on and
-“Hey Nestor” resumes the conversation. This also works from open listening
-without changing the saved preference. Use Pause to turn the microphone off.
+writes after “Hey”. Both “Chao” and “Tchao” count as “Ciao”. French listening
+also accepts the complete transcription “Dao Nestor” and the joined forms
+“Dornistor” and “Dormistor” with no extra words. Automatic listening uses
+the session’s default language for this rule. “Don Nestor” and “Donnestor”
+can represent a person's name and leave the current listening state intact.
+The microphone stays on and “Hey Nestor” resumes the conversation. This also
+works from open listening without changing the saved preference.
+Use Pause to turn the microphone off.
 A longer question containing a farewell remains a normal request.
 
 The origin is the browser's detection of sustained speech in the utterance
@@ -873,11 +925,72 @@ match playback verbatim. A correction such as “le bateau, pas le train” rema
 a user turn. Across five or more words, the comparison tolerates a hesitation
 or a plural determiner heard as “les” when the other words match in order.
 
-Surfaces offering local early recognition use whole-prefix snapshots while the
-microphone remains live: at most once every two seconds during the first fifteen
-seconds, then at a 200 ms pause. Longer utterances keep every captured sample and
-use the final pause; the snapshot limit never cuts the submitted request. The
-ordinary one-second end-of-turn silence remains unchanged.
+Local progressive recognition offers up to eight whole-prefix snapshots per
+utterance. Rolling previews occur at least two seconds apart in the first
+15 seconds. Pauses of 200 ms also spend this budget. After 15 seconds only
+one more pause may use the remaining budget, through 45 seconds. The browser
+checks the limits before copying samples, regardless of decoder speed.
+
+While waiting for a wake word, Family skips rolling previews when pause
+previews are available. It waits for 200 ms of silence before requesting
+the first preview. If speech resumes, one more preview may start after
+500 ms of silence. This can delay the first provisional caption during
+uninterrupted speech. Other surfaces can still preview at two seconds
+before the first pause. Open follow-ups use the ordinary budget. Every utterance retains the complete recording up to
+the upload ceiling. If no preview covers the last word, the browser sends
+the full recording at the configured end of turn (one second by default).
+
+During an active French Family exchange in bilingual mode, the browser
+can check a short preview against the full recording once. This applies
+after activation or after an answer in open listening. It skips standby,
+interruptions, pending repairs, explicit language choices and Personal
+listening. The preview must cover the final speech and last at most two
+seconds. The second request uses local French transcription with a
+1.2-second deadline. It cannot start browser dictation.
+
+* A weak English detection can yield to a short French follow-up such as
+  “Et après ?” or “Et le lendemain ?”. Recognizable questions, controls,
+  spoken numbers such as “forty-two” and complete English answers such
+  as “sure” or “not yet” keep their first transcription without a retry.
+  A follow-up check cannot introduce a command.
+* If a French preview contains only the name, standby requires a separate
+  full transcription of the verb followed by the name. A bare or repeated
+  name never counts as the command.
+
+The result used by the conversation supplies the recognition identifier,
+mode and byte counts. On a timeout, failure or inconclusive result, the
+preview stands. Pausing cancels the check. The
+[paired evaluation](AUTORESEARCH.md#compare-paired-french-transcriptions)
+measures changes in word errors. Check standby decisions separately on
+the same recordings with both versions of the control parser.
+
+For normal French Family listening with the default 1,000 ms pause, an
+existing local preview of the **current silent pause** can adjust the end
+of speech. Certain short information questions can end after 650 ms of
+continuous silence once recognition has returned. In an active French
+Family exchange, this includes complete follow-ups such as “Et après ?”
+or “Et le lendemain ?”. This shorter wait needs a single confident French
+segment of at most two seconds, a recognized question form and a final
+question mark. It uses the same preview as the full wait. In open listening
+this rule starts only after the first answer. With a wake word it applies
+after activation. A bare conjunction keeps the existing pause rules.
+
+An unfinished phrase or
+trailing hesitation such as “euh…” can wait up to 1,400 ms. A short
+location fragment like “C’était au parc.” gets the same margin because
+recognition may finish a partial word and insert a period. This may also
+delay a genuinely complete short statement by 400 ms. The soft tail
+allowance grows by at most 400 ms. Resumed speech invalidates the hint and
+the transcript together. After a pause of at least 400 ms followed by more
+speech, the same utterance keeps at least the normal silence target.
+
+The decision uses no additional recognition request. It never runs an
+action from a draft. An unaddressed voice in standby, a wake alone,
+a pending correction, interruption during playback, Personal listening
+and non-default end-silence settings keep their existing behavior. A speaker
+can still continue after a seemingly complete question. Set a longer fixed
+pause in the voice settings if that happens often. The timings show the
+actual silence measured in audio frames, including rounding.
 
 Only one speculative HTTP recognition runs, with the latest pending snapshot
 replacing older waiting audio. Resumed speech invalidates its coverage without
@@ -886,6 +999,15 @@ covers the final detected speech; its text never starts a conversation or tool
 before turn completion. Failures fall through to the complete recording. Stop
 and interruption detection retain their separate control path. Ending capture
 cancels active and waiting speculation.
+
+Core logs a `VoiX transcription burst` summary when a 60-second window
+starting on the first nonempty upload reaches 12 uploads or 16 MiB. These
+are upload counts, including previews reused at the end of a turn. The
+browser's `X-AgentX-Recognition` label is a diagnostic hint only. Unknown
+and missing labels count as `other`. The independent Family device count
+covers requests bearing the Family restriction. No audio, words, raw
+labels or device identifiers enter the summary. It never changes
+admission, the quiet signal or failover.
 
 The speech worker releases each generated prefix immediately and retains only
 forty milliseconds for its final fade, rather than waiting for the next complete
@@ -951,6 +1073,18 @@ forwarded to the presentation parser when reported by the explicit streaming
 relay. It can contain a routing prefix before visible reply text; it is separate
 from the browser's `voiceTimings.firstDelta`. Generation events, reasoning, tool
 events and first-token timings do not substitute for either observation.
+
+Hermes measures `agent.accepted` when its run ID arrives. On Family turns
+`agent.generating` marks the first nonblank text from the local provider.
+`agent.firstDelta` marks the first nonblank reply fragment forwarded from
+the native message stream. Confirmed interim commentary, a suffix available
+only in the final receipt and replay of an earlier receipt cannot establish
+that mark. Compare like turns using `voiceTimings.firstDelta` minus
+`voiceTimings.requestSent` after checking that the browser received an
+actual reply delta. Report `serverTimings.prepared` separately. It marks
+dispatch readiness. On an overlapping Family turn, local selection may
+still be in progress at that point.
+
 The outer server marks start at the turn request, agent marks at the native
 request, and voice marks at the browser's endpoint decision. Server and agent
 offsets are Core-observed on the Core clock; voice offsets are browser-reported
@@ -1051,7 +1185,14 @@ still require device acceptance. Deploy the speech service and worker together
 before relying on these capabilities in a new Core build.
 
 
-### Family sound playback and spoken repairs
+### Sound playback and spoken repairs
+
+On a personal AgentX or Hermes turn with a browser clip player, Core can select a
+recording directly for a short command naming one animal. Other phrasings
+leave the choice to the model through the shared `get_sound` tool. The model
+can look up a clip without playing it. Only a successful playback request
+bound to the current turn can attach a clip through the tool. This grant
+does not include the other Family tools.
 
 A local Family or Reader turn can use `get_sound` when the instance enables
 it and the client advertises clip playback. The model chooses whether to ask

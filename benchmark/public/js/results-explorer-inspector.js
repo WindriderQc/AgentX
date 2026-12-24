@@ -1,10 +1,8 @@
 // Results Explorer — Test Inspector
-// Continuation of results-explorer.js — loaded last in results-explorer.html
+import { renderNumericAssessment } from './components/numeric-assessment.js';
 
 // ─── Raw / Curated / Judge-raw helpers ─────────────────────────────────────
-// Mirrors public/js/components/raw-response.js (which is an ES module and
-// can't be imported here without a bigger refactor of how this file is
-// loaded). Keep behavior in sync if you change one.
+// Mirrors public/js/components/raw-response.js.
 function _rrpRecompose(r) {
     if (!r) return '';
     const curated = r.response || '';
@@ -167,7 +165,8 @@ function renderInspectorContent() {
     }
 
     const qualificationCard = typeof window.renderQualificationCard === 'function' ? window.renderQualificationCard(r) : '';
-    const answerChecks = typeof window.renderAnswerChecks === 'function' ? window.renderAnswerChecks(r) : '';
+    const answerChecks = renderNumericAssessment(r) ||
+        (typeof window.renderAnswerChecks === 'function' ? window.renderAnswerChecks(r) : '');
     const scoreHistory = typeof window.renderScoreHistory === 'function' ? window.renderScoreHistory(r) : '';
     content.innerHTML = `${renderInspectorEvidenceNotice(r)}${qualificationCard}${answerChecks}${scoreHistory}${html}`;
 
@@ -528,24 +527,24 @@ function renderJudgingTab(r) {
                 <div class="metrics-grid" style="margin-bottom: 1rem;">
                     <div class="metric-card">
                         <div class="metric-label">
-                            Quality Score
-                            <i class="fas fa-info-circle" style="margin-left: 4px; cursor: help; opacity: 0.6;" title="0-10 scale. Evaluated by the judge LLM based on category-specific dimensions (e.g., accuracy, clarity, completeness). Higher is better."></i>
+                            ${r.numericAssessment ? 'Recorded quality' : `Quality Score
+                            <i class="fas fa-info-circle" style="margin-left: 4px; cursor: help; opacity: 0.6;" title="0-10 scale. Evaluated by the judge LLM based on category-specific dimensions (e.g., accuracy, clarity, completeness). Higher is better."></i>`}
                         </div>
-                        <div class="metric-value ${getScoreClass(r.quality_score)}">${r.quality_score !== null ? r.quality_score.toFixed(1) : 'N/A'}<span style="font-size: 0.6rem; color: var(--muted);"> / 10</span></div>
+                        <div class="metric-value ${getScoreClass(r.quality_score)}">${Number.isFinite(r.quality_score) ? r.quality_score.toFixed(1) : 'N/A'}<span style="font-size: 0.6rem; color: var(--muted);"> / 10</span></div>
                     </div>
                     <div class="metric-card">
                         <div class="metric-label">
-                            Composite Score
+                            ${r.numericAssessment ? 'Recorded composite' : 'Composite Score'}
                             <i class="fas fa-info-circle" style="margin-left: 4px; cursor: help; opacity: 0.6;" title="0-100 scale. Weighted combination of Quality (×10), Latency (faster=higher), and Speed (tok/s). Weights vary by prompt category."></i>
                         </div>
-                        <div class="metric-value">${r.composite_score !== null ? r.composite_score.toFixed(1) : 'N/A'}<span style="font-size: 0.6rem; color: var(--muted);"> / 100</span></div>
+                        <div class="metric-value">${Number.isFinite(r.composite_score) ? r.composite_score.toFixed(1) : 'N/A'}<span style="font-size: 0.6rem; color: var(--muted);"> / 100</span></div>
                     </div>
                 </div>
 
                 <!-- Score Explanation -->
                 <div style="padding: 0.75rem 1rem; background: rgba(99, 102, 241, 0.1); border-radius: 6px; border-left: 3px solid var(--primary, #6366f1); margin-bottom: 1.5rem; font-size: 0.75rem; color: var(--muted);">
                     <strong style="color: var(--text);">How scores are calculated:</strong><br>
-                    <strong>Quality Score (0-10):</strong> LLM judge evaluates response against category-specific criteria (accuracy, logic, clarity, etc.).<br>
+                    ${r.numericAssessment ? 'Recorded scores reflect the original grading rules. The numeric assessment above shows what counts toward ranking.' : '<strong>Quality Score (0-10):</strong> LLM judge evaluates response against category-specific criteria (accuracy, logic, clarity, etc.).'}<br>
                     <strong>Composite Score (0-100):</strong> = Quality×${r.composite_profile_used?.includes('reasoning') || r.prompt_category === 'reasoning' ? '80%' : r.composite_profile_used?.includes('coding') || r.prompt_category === 'coding' ? '60%' : '40-80%'} + Latency×${r.composite_profile_used?.includes('reasoning') ? '10%' : '10-40%'} + Speed×${r.composite_profile_used?.includes('reasoning') ? '10%' : '10-20%'} (weights depend on <em>${r.prompt_category || 'category'}</em>)
                 </div>
 
@@ -592,7 +591,7 @@ function renderJudgingTab(r) {
                 ` : r.quality_breakdown ? `
                 <!-- Score Breakdown by Dimension -->
                 <h4 style="margin: 1.5rem 0 1rem 0; color: var(--primary, #6366f1);">
-                    <i class="fas fa-chart-bar"></i> Score Breakdown
+                    <i class="fas fa-chart-bar"></i> ${r.numericAssessment ? 'Recorded score breakdown' : 'Score Breakdown'}
                 </h4>
                 <div class="score-breakdown">
                     ${Object.entries(r.quality_breakdown)
@@ -613,7 +612,7 @@ function renderJudgingTab(r) {
 
                 ${r.quality_explanation ? `
                 <h4 style="margin: 1.5rem 0 1rem 0; color: var(--primary, #6366f1);">
-                    <i class="fas fa-lightbulb"></i> Judge Explanation
+                    <i class="fas fa-lightbulb"></i> ${r.numericAssessment ? 'Recorded judge explanation' : 'Judge Explanation'}
                 </h4>
                 <div class="prompt-block" style="width: 100%;">
                     <div class="block-content">${escapeHtml(r.quality_explanation)}</div>
@@ -868,7 +867,9 @@ async function rejudgeResult(resultId) {
     }
 }
 
-// Expose rejudge function globally
+// The explorer's inline buttons call these handlers by name.
+window.openTestInspector = openTestInspector;
+window.closeTestInspector = closeTestInspector;
 window.rejudgeResult = rejudgeResult;
 
 // Close Test Inspector modal

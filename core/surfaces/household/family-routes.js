@@ -6,6 +6,7 @@ const { shoppingList: defaultShoppingList } = require('../../src/services/shoppi
 const defaultIdeaInbox = require('../../src/services/ideaInboxService');
 const { mathSceneFor, recordedSubtraction } = require('./math-scene');
 const { registerFamilyAmbient } = require('./family-ambient');
+const { ownerOnly } = require('./family-device');
 
 function registerFamilyRoutes({ app, express, familyTasks, standardJsonParser, shoppingList = defaultShoppingList, ideaInbox = defaultIdeaInbox, conversations = null, ambient = undefined, artx = null, kitchenTimer = null }) {
   const router = express.Router();
@@ -63,10 +64,12 @@ function registerFamilyRoutes({ app, express, familyTasks, standardJsonParser, s
   }
   // Ideas and reminders children and Nestor captured (#13). Explicit review
   // remains required; LAN access does not authenticate the human reviewer.
-  router.get('/ideas', (req, res) => reply(res, 200, () => ideaInbox.listIdeas(req.query)));
-  router.post('/ideas/:id/promote', (req, res) => reply(res, 201,
+  // The inbox also holds what Nestor and the mail catch-up noted for the owner,
+  // and only the parent desk reads it: a device pinned to Famille is refused.
+  router.get('/ideas', ownerOnly, (req, res) => reply(res, 200, () => ideaInbox.listIdeas(req.query)));
+  router.post('/ideas/:id/promote', ownerOnly, (req, res) => reply(res, 201,
     () => ideaInbox.promoteToExecution(req.params.id, { ...req.body, by: 'household-dad-desk' })));
-  router.post('/ideas/:id/set-aside', (req, res) => reply(res, 200,
+  router.post('/ideas/:id/set-aside', ownerOnly, (req, res) => reply(res, 200,
     () => ideaInbox.setAside(req.params.id, { action: req.body?.action, by: 'household-dad-desk' })));
   // What Nestor's standby screen reacts to: weather, the next ISS pass, alert counts.
   registerFamilyAmbient(router, ambient, artx);

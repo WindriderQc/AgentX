@@ -125,7 +125,28 @@ def report_name(value: str) -> bool:
 
 def read_receipt(key: str) -> dict | None:
     path = RECEIPTS / f"{key}.json"
-    return json.loads(path.read_text()) if path.exists() else None
+    if not path.exists():
+        return None
+    run = json.loads(path.read_text())
+    # Before harness pinning the only engine with per-invocation bindings
+    # was OpenCode. Never infer history from the current selection.
+    if 'harness' not in run and REQUEST_ID.fullmatch(key):
+        for file in (RECEIPTS / (key + '.sessions')).glob('*.json'):
+            if file.is_symlink() or file.stat().st_size > 65536:
+                continue
+            value = json.loads(file.read_bytes())
+            if (value.get('schema') == 'agentx.opencode-worker-binding/v1'
+                    and value.get('harness') == 'opencode' and value.get('requestId') == key
+                    and value.get('pipelineId') == run.get('pipelineId')):
+                run['harness'] = 'opencode'
+                break
+    return run
+
+
+def matching_harness(run, active):
+    # Untagged receipts predate Hermes. Their original native engine may
+    # resume only within the legacy installation.
+    return run.get('harness', None if active == 'hermes' else active) == active
 
 
 def save_receipt(run: dict) -> None:
@@ -298,7 +319,9 @@ def status(key: str | None = None) -> dict:
     progress = read_progress(run) if run else None
     current = bool(run and latest.exists() and latest.read_text().strip() == run["requestId"])
     if run and run["phase"] in {"accepted", "uncertain"}:
-        resumable = resumable_kind(run, progress, current=current, busy=busy)
+        active_harness = setting("AGENTX_CODING_HARNESS", "dsh").strip().lower()
+        resumable = (resumable_kind(run, progress, current=current, busy=busy)
+                     if matching_harness(run, active_harness) else None)
         run["phase"] = ("running" if busy and current else "finished"
                         if progress and progress["phase"] == "finished" else "resumable" if resumable else "unknown")
         run["message"] = ("The coding worker is running." if run["phase"] == "running"
@@ -347,7 +370,7 @@ def status(key: str | None = None) -> dict:
 
 def launch(pipeline_id: str, key: str, expected_attempt_count: int, *, autonomous=False, report="", model_call_limit=None,
            parent_request_id=None, parent_sha256=None, distributed_role=None, executor_id=None,
-           graph_id=None, step_id=None, manifest_fingerprint=None) -> dict:
+           graph_id=None, step_id=None, manifest_fingerprint=None, expected_harness=None) -> dict:
     if report and (autonomous or distributed_role or not report_name(report)):
         raise ControlError("CODING_DISPATCH_INVALID_REQUEST", "Report mode needs a plain Markdown file name and a manual request.", 400)
     if distributed_role is not None and (distributed_role not in {"step", "assembly"} or autonomous
@@ -368,6 +391,10 @@ def launch(pipeline_id: str, key: str, expected_attempt_count: int, *, autonomou
     STATE.mkdir(parents=True, exist_ok=True)
     with (STATE / "coding-dispatcher-control.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        harness = setting("AGENTX_CODING_HARNESS", "dsh").strip().lower()
+        if (harness not in ('dsh', 'opencode', 'hermes') or
+                (expected_harness is not None or harness == 'hermes') and expected_harness != harness):
+            raise ControlError("CODING_DISPATCH_INELIGIBLE", "Refresh the selected worker harness before launch.")
         previous = read_receipt(key)
         if previous:
             if previous.get('cancelledBeforeLaunch'):
@@ -386,6 +413,8 @@ def launch(pipeline_id: str, key: str, expected_attempt_count: int, *, autonomou
             current = latest.exists() and latest.read_text().strip() == key
             resume = resumable_kind(previous, read_progress(previous), current=current, busy=unit_active())
             if resume:
+                if not matching_harness(previous, harness):
+                    raise ControlError('CODING_DISPATCH_REQUEST_CONFLICT', 'Cannot resume with a different harness.')
                 if distributed_role:
                     distributed_manifest(pipeline_id, key, role=distributed_role, executor_id=executor_id,
                                          graph_id=graph_id, step_id=step_id,
@@ -445,7 +474,7 @@ def launch(pipeline_id: str, key: str, expected_attempt_count: int, *, autonomou
                 manifest = json.load(response)["data"]
             if manifest.get("requestId") != key or manifest.get("pipelineId") != pipeline_id:
                 raise ControlError("CODING_DISPATCH_INELIGIBLE", "Core has no matching autonomous authorization.")
-        run = {"requestId": key, "pipelineId": pipeline_id, "expectedAttemptCount": expected_attempt_count,
+        run = {"requestId": key, "pipelineId": pipeline_id, "harness": harness, "expectedAttemptCount": expected_attempt_count,
                "submittedAt": datetime.now(timezone.utc).isoformat(), "unitName": UNIT, "phase": "uncertain",
                "message": "The host is starting the coding worker."}
         if autonomous:
@@ -601,12 +630,16 @@ def reconcile(pipeline_id, key):
 def main() -> int:
     action, values = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
     try:
+        launch_flags = {}
+        if action.startswith('launch') and values[-2:] == ['--expected-harness', 'hermes']:
+            launch_flags['expected_harness'] = values[-1]
+            values = values[:-2]
         if any(not REQUEST_ID.fullmatch(value) for value in (values[:1] if action == "status" else values[1:2])):
             raise ControlError("CODING_DISPATCH_INVALID_REQUEST", "A valid request id is required.", 400)
         if action == "status" and len(values) <= 1:
             data = status(values[0] if values else None)
         elif action in {"launch", "launch-autonomous"} and len(values) == 3 and re.fullmatch(r"\d{4}", values[0]) and values[2].isdigit():
-            data = launch(values[0], values[1], int(values[2]), autonomous=action == "launch-autonomous")
+            data = launch(values[0], values[1], int(values[2]), **launch_flags, autonomous=action == "launch-autonomous")
         elif action in {"launch-step", "launch-assembly"}:
             step = action == "launch-step"
             expected_length = 7 if step else 6
@@ -615,7 +648,7 @@ def main() -> int:
                     or not GRAPH_ID.fullmatch(values[4]) or step and not STEP_ID.fullmatch(values[5])
                     or not SHA256.fullmatch(values[6] if step else values[5])):
                 raise ControlError("CODING_DISPATCH_INVALID_REQUEST", "Invalid distributed launch identity.", 400)
-            data = launch(values[0], values[1], int(values[2]), distributed_role="step" if step else "assembly",
+            data = launch(values[0], values[1], int(values[2]), **launch_flags, distributed_role="step" if step else "assembly",
                           executor_id=values[3], graph_id=values[4], step_id=values[5] if step else None,
                           manifest_fingerprint=values[6] if step else values[5])
         elif action == 'launch-report' and len(values) >= 4 and re.fullmatch(r'\d{4}', values[0]) and values[2].isdigit() and report_name(values[3]):
@@ -627,7 +660,7 @@ def main() -> int:
             raw_limit = options.get('--model-call-limit')
             if raw_limit is not None and not raw_limit.isdigit():
                 raise ControlError('CODING_DISPATCH_INVALID_REQUEST', 'Invalid report call limit.', 400)
-            data = launch(values[0], values[1], int(values[2]), report=values[3],
+            data = launch(values[0], values[1], int(values[2]), **launch_flags, report=values[3],
                           model_call_limit=int(raw_limit) if raw_limit is not None else None,
                           parent_request_id=options.get('--parent-request-id'), parent_sha256=options.get('--parent-sha256'))
         elif action == "observe" and len(values) == 2 and re.fullmatch(r"\d{4}", values[0]):

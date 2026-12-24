@@ -20,7 +20,7 @@ function presentationEvidence(value, catalog) {
   if (!value.length) return { status: 'none' };
   const row = value[0];
   if (row?.contract !== 'agentx.presentation/v1') return null;
-  if (!row || !['text', 'list', 'table', 'code', 'link', 'secret', 'image', 'scene', 'page', 'math'].includes(row.kind)
+  if (!row || !['text', 'list', 'table', 'code', 'link', 'secret', 'image', 'video', 'scene', 'page', 'math'].includes(row.kind)
       || !['visible', 'loading', 'unavailable', 'external'].includes(row.status)) return null;
   const selected = { contract: 'agentx.presentation/v1', id: clean(row.id, 80), revision: clean(row.revision, 80),
     kind: row.kind, status: row.status, title: clean(row.title, 160) };
@@ -93,6 +93,12 @@ function presentationEvidence(value, catalog) {
       selected.liveRead = liveReads(row.live);
     }
   } else if (row.kind === 'secret') selected.status = 'unavailable';
+  else if (row.kind === 'video') {
+    selected.status = 'external';
+    selected.observation = 'metadata_only';
+    const list = require('./video-tools').picker(row);
+    if (list) selected.choices = list.titles.map((title, i) => ({ number: i + 1, title: clean(title, 200) }));
+  }
   else if (row.kind === 'image') selected.observation = 'pixels_not_supplied';
   else if (row.kind === 'math') {
     // #1270: the browser reports the formula and slider values; Core re-validates

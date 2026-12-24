@@ -39,6 +39,8 @@ const { qualityRankingMatch } = require('./leaderboardBudget');
 const { annotateJsonDiagnostics } = require('./jsonDiagnostics');
 const { annotateCatalogProgress } = require('./catalogProgress');
 const { assessLeaderboardRows } = require('./judgeQualification');
+const { readRanking } = require('./currentGrades');
+const { SCORER_VERSION } = require('../scoring/scorerVersion');
 const { leaderboardScope, groupSeries, observationDetails } = require('./leaderboardSeries');
 const {
     annotatePromptCoverage, annotateSharedWithLeader, promptSetsByEntry
@@ -110,6 +112,10 @@ class BenchmarkService {
     //   deterministic → deterministic_score (0-10 scale)
     //   subjective    → subjective_score (0-10 scale)
     async getGeneralistLeaderboard(options = {}) {
+        return readRanking(options, () => this.buildLeaderboard(options));
+    }
+
+    async buildLeaderboard(options) {
         const requestedAxis = options.axis === 'deterministic' ? 'deterministic'
             : options.axis === 'subjective' ? 'subjective'
             : options.axis === 'quality' ? 'quality'
@@ -379,6 +385,9 @@ class BenchmarkService {
             annotateJsonDiagnostics(leaderboard, promptScope, scoreMatch)
         ]);
         const metadata = {
+            ...(options.evidence === 'generations' ? { evidence: 'generations' } : {
+                scorerVersion: SCORER_VERSION, numericPolicy: require('./numericAssessment').NUMERIC_POLICY
+            }),
             categoryWeights,
             confidenceWeighted: leaderboard.some(row => row.confidenceWeighted),
             axis,

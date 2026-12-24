@@ -22,11 +22,13 @@
 
   const COMMANDS = {
     expand: [
+      '(?:mets?|mettre|passe)(?: (?:la video|cette video|la|ca))? (?:en )?(?:plein ecran|full ?screen)', '(?:put |make )(?:the video|it) (?:in )?full ?screen',
       `agrandi(?:r|s|t)?${FR_OBJECT}`, `(?:mets?|mettre)(?: (?:le|la|ca|l ${FR_SCREEN}|le ${FR_SCREEN}|la ${FR_SCREEN}))? en (?:grand|plein ecran)`,
       'plus grand', 'plein ecran', `zoom(?:e|er|es|ez)?(?: avant)?${FR_OBJECT}`, `expand${EN_OBJECT}`, `maximi[sz]e${EN_OBJECT}`,
       `zoom in${EN_OBJECT}`, `make (?:it|that|the ${EN_SCREEN}) bigger`, 'bigger', 'full ?screen'
     ],
     shrink: [
+      '(?:quitte|ferme|enleve|desactive) (?:le )?(?:plein ecran|full ?screen)', 'sors du plein ecran', 'reduis la video',
       `redui(?:re|s|t)?${FR_OBJECT}`, 'plus petit', '(?:en )?taille normale', `de ?zoom(?:e|er|es|ez)?${FR_OBJECT}`, 'zoom arriere',
       `shrink${EN_OBJECT}`, `zoom out${EN_OBJECT}`, `make (?:it|that|the ${EN_SCREEN}) smaller`, 'smaller', 'normal size', 'exit full ?screen'
     ],
@@ -39,6 +41,7 @@
       `make ${EN_TEXT} smaller`, `decrease ${EN_TEXT} size`
     ],
     close: [
+      '(?:ferme|arrete) la video', '(?:close|stop) the video',
       `ferme(?:r|s|z)?${FR_OBJECT}`, `(?:cache|masque)(?:r|s|z)?(?: (?:l|le|la) ${FR_SCREEN}| ca)`,
       `(?:close|hide)${EN_OBJECT}`
     ],
@@ -74,8 +77,8 @@
   };
   // What the editor shows for each action; every example is a tested command.
   const ACTIONS = Object.freeze({
-    expand: { label: 'Agrandir la zone', examples: ['agrandis', 'plus grand', 'zoom avant', 'expand', 'zoom in'] },
-    shrink: { label: 'Réduire la zone', examples: ['réduis', 'plus petit', 'dézoome', 'smaller', 'zoom out'] },
+    expand: { label: 'Agrandir la zone', examples: ['agrandis', 'plein écran', 'plus grand', 'zoom avant', 'expand', 'zoom in'] },
+    shrink: { label: 'Réduire la zone', examples: ['réduis', 'quitte le plein écran', 'plus petit', 'dézoome', 'smaller', 'zoom out'] },
     textBigger: { label: 'Texte plus grand', examples: ['agrandis le texte', 'plus gros', 'bigger text'] },
     textSmaller: { label: 'Texte plus petit', examples: ['réduis le texte', 'texte plus petit', 'smaller text'] },
     close: { label: 'Fermer le contenu', examples: ['ferme', 'cache l’écran', 'close'] },
@@ -90,6 +93,68 @@
   });
   const wrap = body => new RegExp(`^(?:(${ADDRESS}) )?(?:${body})${POLITE}(?: (${NAME}))?${POLITE}$`);
   const PATTERNS = Object.entries(COMMANDS).map(([action, forms]) => [action, wrap(forms.join('|'))]);
+  const VIDEO_LIST = wrap('(?:retour|reviens|retourne) (?:a la liste(?: des videos)?|aux videos|aux resultats)|(?:back to|show) (?:the )?(?:list|results)');
+  const VIDEO_NUMBER = wrap('(?:(?:(joue(?: moi)?|fais jouer|lance|demarre|play)|ouvre|mets?|choisis|prends?|montre moi|je veux|open|select|show me) )?'
+    + '(?:(?:la|le|the) )?(?:video )?(?:(?:numero|number) )?([1-9](?:e|eme|ieme|ere|re|st|nd|rd|th)?|[a-z]+)'
+    + '(?: video| one)?( (?:en |in )?(?:plein ecran|full ?screen))?');
+  const NUMBERS = ['un une premier premiere one first', 'deux deuxieme seconde two second', 'trois troisieme three third',
+    'quatre quatrieme four fourth', 'cinq cinquieme five fifth'];
+  const FR_SOUND = 'le (?:son|volume)(?: de la video)?';
+  const EN_SOUND = '(?:the )?(?:video )?(?:volume|sound)';
+  const VIDEO_CONTROLS = Object.entries({
+    pause: wrap('pause(?: (?:la video|the video|it))?|mets?(?: la(?: video)?)? (?:en|sur) pause'),
+    resume: wrap('(?:continue|reprends?)(?: (?:la video|la lecture))?|(?:continue|resume)(?: (?:the video|playback))?'),
+    volumeUp: wrap(`(?:monte|augmente)(?: un peu)? ${FR_SOUND}(?: un peu)?`
+      + `|(?:turn up|raise|increase) ${EN_SOUND}|(?:turn )?${EN_SOUND} up`),
+    volumeDown: wrap(`(?:baisse|diminue|reduis)(?: un peu)? ${FR_SOUND}(?: un peu)?`
+      + `|(?:turn down|lower|decrease) ${EN_SOUND}|(?:turn )?${EN_SOUND} down`),
+    mute: wrap(`coupe ${FR_SOUND}|mets?(?: la video)? en sourdine|mute(?: (?:the video|it|${EN_SOUND}))?|turn off the sound`),
+    unmute: wrap(`(?:re)?mets? ${FR_SOUND}|enleve la sourdine|unmute(?: (?:the video|it|${EN_SOUND}))?|turn on the sound`)
+  });
+  const playerActions = Object.freeze(VIDEO_CONTROLS.map(([name]) => name));
+  const VIDEO_SEEK = wrap('(?:(recule|rewind|go back|skip back)|avance|skip forward|fast forward)(?: de)? '
+    + '(?:([1-9][0-9]{0,2}) ?|([a-z]+(?: [a-z]+){0,3}) )(?:s|secs?|secondes?|seconds?)');
+
+  // A recognizer can return either digits or the spoken number.
+  const spokenSeconds = new Map();
+  const spokenTime = typeof module === 'object' && module.exports
+    ? require('../../../public/js/voice/spoken-time') : root.AgentXSpokenTime;
+  const units = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+  const tens = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+  for (let n = 1; n < 100; n++) {
+    if (spokenTime) spokenSeconds.set(normalize(spokenTime.frenchNumber(n)).replace(/\bun$/, 'une'), n);
+    const english = n < 20 ? units[n] : tens[Math.floor(n / 10) - 2] + (n % 10 ? ' ' + units[n % 10] : '');
+    spokenSeconds.set(english, n);
+  }
+
+  // The workspace accepts these only for a visible list or mounted player.
+  // Ordinary utterances such as "two" or "continue" remain available elsewhere.
+  function videoCommand(text) {
+    const input = normalize(text);
+    if (!input || input.length > 80 || capture?.isStandbyControl?.(text)) return null;
+    const list = VIDEO_LIST.exec(input);
+    if (list) return { action: 'videoList', addressed: Boolean(list[1] || list[2]) };
+    for (const [control, pattern] of VIDEO_CONTROLS) {
+      const playback = pattern.exec(input);
+      if (!playback) continue;
+      // Normalization erases accents from the French request “résume”.
+      if (control === 'resume' && input.includes('resume') && !/\bresume\b/i.test(text)) return null;
+      return { action: 'videoControl', control, addressed: Boolean(playback[1] || playback[2]) };
+    }
+    const seek = VIDEO_SEEK.exec(input);
+    if (seek) {
+      const [, before, backward, digits, words, after] = seek;
+      const seconds = digits ? Number(digits) : spokenSeconds.get(words);
+      if (!seconds || /[+−-]\s*\d/u.test(text)) return null;
+      return { action: 'videoControl', control: 'seek', seconds: backward ? -seconds : seconds, addressed: Boolean(before || after) };
+    }
+    const match = VIDEO_NUMBER.exec(input);
+    if (!match) return null;
+    const [, before, play, choice, fullscreen, after] = match;
+    const number = Number.parseInt(choice, 10) || NUMBERS.findIndex(group => group.split(' ').includes(choice)) + 1;
+    return number ? { action: 'videoChoice', number, autoplay: Boolean(play),
+      fullscreen: Boolean(fullscreen), addressed: Boolean(before || after) } : null;
+  }
   const MAX_CUSTOM = 40, MAX_PHRASE = 40, MAX_WORDS = 5;
 
   function normalize(text) {
@@ -157,14 +222,35 @@
   // wake word is required and the conversation is on standby.
   function handler(screen, { phrases = () => [] } = {}) {
     return (text, { followup = true } = {}) => {
-      const command = parse(text, phrases());
+      const command = parse(text, phrases()) || videoCommand(text);
       if (!command || (!followup && !command.addressed) || typeof screen?.command !== 'function') return null;
-      const result = screen.command(command.action);
+      const result = screen.command(command.action, command);
       return result ? { ...result, addressed: command.addressed } : null;
     };
   }
 
-  const api = Object.freeze({ parse, validate, handler, normalize, ACTIONS, actions: Object.freeze(Object.keys(COMMANDS)), MAX_CUSTOM });
+  // Never execute text returned by the model. Revalidate the live selection,
+  // including a new video loaded in the same card while inference was running.
+  function applyEvent(board, event) {
+    if (event.type === 'youtube-play') return root.NestorYoutubePlayer?.playChoice(board, event);
+    if (event.type !== 'presentation-control') return;
+    const row = board.context()[0];
+    if (!row?.id || row.id !== event.id || !row.revision || row.revision !== event.revision
+      || row.partial || row.historical || row.kind === 'secret') return;
+    const { action, seconds } = event;
+    if (row.kind === 'video') {
+      if (!row.player || row.player !== event.player || row.titles) return;
+      if (action === 'videoList' && row.hasChoices) return board.command('videoList');
+      if (action === 'seek' && Number.isSafeInteger(seconds) && seconds && Math.abs(seconds) <= 3600)
+        return board.command('videoControl', { control: 'seek', seconds });
+      if (playerActions.includes(action))
+        return board.command('videoControl', { control: action });
+      if (!['expand', 'shrink', 'close'].includes(action)) return;
+    } else if (row.status !== 'visible' || event.player !== undefined) return;
+    if (Object.hasOwn(ACTIONS, action) && !['show', 'openTab'].includes(action)) return board.command(action);
+  }
+
+  const api = Object.freeze({ applyEvent, playerActions, parse, validate, handler, normalize, ACTIONS, actions: Object.freeze(Object.keys(COMMANDS)), MAX_CUSTOM });
   root.NestorScreenCommands = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 }(typeof window !== 'undefined' ? window : globalThis));

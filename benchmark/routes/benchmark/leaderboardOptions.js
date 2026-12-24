@@ -20,6 +20,7 @@ function generalistLeaderboardOptions(query) {
         challengeScope: ['advanced', 'foundation'].includes(challengeScope) ? challengeScope : 'all',
         residency: ['cpu', 'gpu'].includes(String(query.residency)) ? String(query.residency) : null,
         ...visibleTargets(query),
+        ...(query.evidence === 'generations' ? { evidence: 'generations' } : {}),
         ...(allSeries && query.includeUnavailableModels === undefined ? { includeUnavailableModels: true } : {}),
         ...(allSeries ? { series: 'all' } : {}),
         ...(reasoningMode ? { reasoningMode } : {})

@@ -364,6 +364,9 @@ def execute(r, args, progress):
     try:
         if progress.check_stop():
             raise RuntimeError('Operator stopped before preparation')
+        reviewed = coding_git.review_head(manifest, r.REPOSITORY, branch, r.BASE_BRANCH)
+        if reviewed and (not workspace.exists() or r.coding_harness.selected() != 'hermes'):
+            raise coding_git.GitRefusal('The original Hermes task workspace and harness are required')
         if manifest.get('continuationCheckpoint'):
             if (not workspace.exists() or r.git(workspace, 'branch', '--show-current') != branch
                     or r.git(workspace, 'rev-parse', 'HEAD') != manifest['continuationCheckpoint']
@@ -378,7 +381,8 @@ def execute(r, args, progress):
             if clone.returncode or progress.check_stop():
                 raise RuntimeError('Repository preparation stopped')
             r.git(workspace, 'checkout', '--quiet', '-b', branch)
-        prepared = coding_git.reconcile(r.git, workspace, branch, r.BASE_BRANCH, r.AUTHOR, r.coding_progress.artifact)
+        prepared = coding_git.reconcile(r.git, workspace, branch, r.BASE_BRANCH, r.AUTHOR, r.coding_progress.artifact,
+                                        reviewed=reviewed)
         progress.manual_head = prepared.get('manualHead')
         r.install_dependencies(workspace, progress)
         installed = r.dependency_state(workspace)
@@ -393,6 +397,8 @@ def execute(r, args, progress):
         r.MODEL = capacity_model
         progress.model_context_size = task['codingCapacity'].get('numCtx')
         if prepared['conflicts']:
+            if reviewed:
+                raise coding_git.GitRefusal('Resolve upstream conflicts before addressing Codex findings')
             if any(path not in manifest['scope'] for path in prepared['conflicts']):
                 reason = 'git_conflict_remaining'
                 raise coding_git.GitRefusal('Upstream conflicts exceed the authorized task scope')
@@ -432,7 +438,8 @@ def execute(r, args, progress):
         _validate_planned_targets(workspace, profile, ledger)
         _project(progress, ledger, budget)
         complete_pair = coding_direct_plan.build(workspace, manifest, capability) is not None
-        distributed = coding_distributed_root.execute(r, args, progress, endpoint, task, ledger)
+        # Only the original executor holds both the review and its guarded publication.
+        distributed = None if reviewed else coding_distributed_root.execute(r, args, progress, endpoint, task, ledger)
         if distributed is not None:
             return coding_distributed_root.finalize(r, args, progress, lease, distributed, native_verdict)
         worker_summaries = []
@@ -613,6 +620,7 @@ def execute(r, args, progress):
         body = coding_git.publication_body(r.git, workspace, f'origin/{r.BASE_BRANCH}', task_id, verification)
         identity = {'repository': r.REPOSITORY, 'branch': branch, 'base': r.BASE_BRANCH}
         intent = {**identity, 'identity': identity, 'requestId': key, 'pipelineId': task_id,
+                  'reviewedHead': reviewed,
                   'head': progress.checkpoint, 'expectedPR': manifest.get('pr'), 'body': body,
                   'title': f'Coding delivery (task {task_id})', 'stage': 'prepared',
                   'diffFingerprint': coding_git.diff_identity(r.git, workspace, f'origin/{r.BASE_BRANCH}'),

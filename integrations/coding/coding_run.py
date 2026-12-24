@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run one Pipeline task with the local coding worker and open a draft PR.
 
-The worker runs on the selectable coding harness, DSH or OpenCode. It gets a
+The worker runs on the selectable coding harness, DSH, OpenCode or Hermes. It gets a
 fresh clone on its own branch, a shell and the test tools inside a Bubblewrap
 sandbox: it sees that clone and nothing else of the host, no credentials, and
 it cannot push. It has no network: its only way out is one relay to Core's
@@ -355,7 +355,7 @@ def run_worker(workspace: Path, prompt: str, timeout_seconds: int, progress=None
                               **({"Authorization": f"Bearer {GATEWAY_TOKEN}"} if GATEWAY_TOKEN else {})},
                              drain_on_disconnect=bool(progress and (read_only or progress.cumulative_limits or getattr(progress, 'report_mode', False))),
                              budget_guidance=getattr(progress, "model_guidance", None), request_budget=progress.relay_call_budget() if progress else None,
-                             request_policy=policy)
+                             request_policy=policy, hermes_model=selected_model if harness == "hermes" else None)
     try:
         return coding_worker_prompt.run(SimpleNamespace(sandbox=sandbox, supervise=supervise,
             relay_port=RELAY_PORT, harness=coding_harness, dsh_root=DSH_ROOT), workspace, home, prompt, timeout_seconds, progress,

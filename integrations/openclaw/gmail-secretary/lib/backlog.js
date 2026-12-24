@@ -30,7 +30,10 @@ function nextMonth(value) {
 export function backlogQuery(start, end) {
   const after = Math.floor(start.getTime() / 1000) - 1;
   const before = Math.floor(end.getTime() / 1000);
-  return `${MAILBOX_BACKLOG_QUERY} after:${after} before:${before}`;
+  // Gmail can return an empty page for after:-1 or after:0 even with
+  // historical matches. The full-history fallback has no lower bound.
+  const lower = after > 0 ? ` after:${after}` : "";
+  return `${MAILBOX_BACKLOG_QUERY}${lower} before:${before}`;
 }
 
 async function readTriageState(config) {
@@ -74,7 +77,7 @@ async function selectBacklogMessage(config, mode, run) {
   };
   if (mode === "recent") {
     const response = await run(buildSearchCommand({
-      scope: "messages", query: 'in:inbox -in:spam -in:trash -label:"Secretary/Processed"', max: 1,
+      scope: "messages", query: 'in:inbox -in:spam -in:trash -in:drafts -in:sent -label:"Secretary/Processed"', max: 1,
     }, config), config);
     const matches = messageRows(response);
     if (!Array.isArray(matches)) throw new Error("Gmail recent search returned an invalid response");
@@ -92,8 +95,12 @@ async function selectBacklogMessage(config, mode, run) {
   };
   // A new mailbox scope starts before the old Inbox cursor. Recheck earlier
   // mail before reporting empty, including messages restored behind the cursor.
-  if (!(await search(start, lastMonth)).length) start = new Date(0);
-  if (!(await search(start, lastMonth)).length) {
+  let candidates = await search(start, lastMonth);
+  if (!candidates.length && start.getTime() > 0) {
+    start = new Date(0);
+    candidates = await search(start, lastMonth);
+  }
+  if (!candidates.length) {
     state.cursorMonth = monthKey(new Date());
     await writeTriageState(config, state);
     return { status: "empty", mode, cursorMonth: state.cursorMonth, message: null };
@@ -118,6 +125,13 @@ async function selectBacklogMessage(config, mode, run) {
 
 async function inspectBacklogMessage(selected, config, context, run) {
     const inspected = await run(buildBacklogReadCommand(selected, config), config);
+    if ((inspected?.id && inspected.id !== selected.id)
+        || (selected.threadId && inspected?.threadId && inspected.threadId !== selected.threadId)) {
+      throw new Error("The backlog read did not match the selected Gmail source");
+    }
+    // The evidence reader computes offsets in Unicode code points. Slicing by
+    // UTF-16 units would lose text across pages containing supplementary characters.
+    const chars = typeof inspected?.body === "string" ? Array.from(inspected.body) : [];
     return {
       status: "ready",
       ...context,
@@ -128,8 +142,8 @@ async function inspectBacklogMessage(selected, config, context, run) {
         date: inspected?.date || selected.date,
         from: inspected?.from || selected.from,
         subject: unwrapExternalText(inspected?.subject || selected.subject),
-        body: typeof inspected?.body === "string" ? inspected.body.slice(0, 20000) : "",
-        bodyTruncated: inspected?.bodyTruncated === true || (typeof inspected?.body === "string" && inspected.body.length > 20000),
+        body: chars.slice(0, BACKLOG_PAGE_CHARS).join(""),
+        bodyTruncated: inspected?.bodyTruncated === true || chars.length > BACKLOG_PAGE_CHARS,
         sourceHash: inspected?.sourceHash,
         nextOffset: inspected?.nextOffset,
         totalChars: inspected?.totalChars,
@@ -142,8 +156,8 @@ async function inspectBacklogMessage(selected, config, context, run) {
 // Owner rules classify matching senders without the model; the first message
 // no rule covers is read and returned. autoTriaged lists what rules handled.
 export async function nextBacklogMessage(config, mode = "oldest", run = runGog, deps = {}) {
-  const { rules = loadRules, triage = applyTriage, hit = reportRuleHit, onRule = async () => {}, now = Date.now } = deps;
-  const ruleSet = await rules(config);
+  const { scheduled = false, triage = applyTriage, hit = reportRuleHit, onRule = async () => {}, now = Date.now } = deps;
+  const ruleSet = deps.rules ? await deps.rules(config) : await loadRules(config, globalThis.fetch, { scheduled });
   const autoTriaged = [];
   const seen = new Set();
   const deadline = now() + RULE_TRIAGE_BUDGET_MS;
@@ -151,6 +165,8 @@ export async function nextBacklogMessage(config, mode = "oldest", run = runGog, 
     const picked = await selectBacklogMessage(config, mode, run);
     if (!picked.selected) return { ...picked, autoTriaged };
     const selected = picked.selected;
+    const stale = () => ({ status: autoTriaged.length ? "ruled" : "empty", mode, cursorMonth: picked.cursorMonth,
+      message: null, autoTriaged, skipped: "already-processed" });
     const from = unwrapExternalText(selected.from);
     const subject = unwrapExternalText(selected.subject);
     const rule = matchRule(ruleSet, { from, subject });
@@ -159,11 +175,15 @@ export async function nextBacklogMessage(config, mode = "oldest", run = runGog, 
     }
     if (!rule) {
       const value = await inspectBacklogMessage(selected, config, { mode, cursorMonth: picked.cursorMonth }, run);
+      // Search can lag a confirmed write. The evidence reader returns raw
+      // Gmail label IDs, so comparing just the display name is insufficient.
+      if (scheduled && processed(value.message.labels, await labelIdsByName(run, config))) return stale();
       await writeReading(config, readingFrom(value.message));
       return { ...value, autoTriaged };
     }
     seen.add(selected.id);
-    const receipt = await triage({ threadId: selected.threadId, messageId: selected.id, category: rule.category }, config, run);
+    const receipt = await triage({ threadId: selected.threadId, messageId: selected.id, category: rule.category }, config, run, { scheduled });
+    if (receipt.skipped) return stale();
     const entry = { messageId: selected.id, date: selected.date, from, subject, category: rule.category, ruleId: rule.id,
       classificationBasis: "sender_rule", bodyAnalysis: "not_read",
       archiveCandidate: receipt.archiveCandidate, archived: false };
@@ -209,14 +229,20 @@ async function labelIdsByName(run, config) {
   return new Map(labelRows.map((entry) => [unwrapExternalText(entry.name), entry.id]));
 }
 
-export async function applyTriage(params, config, run = runGog) {
+function processed(labels, ids) {
+  if (!Array.isArray(labels) || !labels.every(label => typeof label === "string")) throw new Error("Missing native Gmail label state");
+  return labels.includes("Secretary/Processed") || labels.includes(ids.get("Secretary/Processed"));
+}
+
+export async function applyTriage(params, config, run = runGog, { scheduled = false, beforeWrite } = {}) {
   const plan = buildTriageCommands(params, config, [...(await labelIdsByName(run, config)).keys()]);
   const stateCommand = { program: "python3", timeoutMs: 125000,
     args: [...evidenceArgs("thread_state", config), params.threadId] };
   const before = await run(stateCommand, config);
   const beforeMessages = before?.thread?.messages;
   if (!Array.isArray(beforeMessages) || !beforeMessages.length) throw new Error("Gmail thread state is unavailable before triage");
-  if (!beforeMessages.some(message => message.id === plan.messageId)) throw new Error("The selected message is not in this thread; no label changed");
+  const target = beforeMessages.find(message => message.id === plan.messageId);
+  if (!target) throw new Error("The selected message is not in this thread; no label changed");
   const stateBefore = new Map(beforeMessages.map(message => [message.id, {
     inbox: message.labelIds?.includes("INBOX") === true,
     unread: message.labelIds?.includes("UNREAD") === true,
@@ -224,6 +250,8 @@ export async function applyTriage(params, config, run = runGog) {
   }]));
   const results = [];
   const existing = await labelIdsByName(run, config);
+  if (scheduled && processed(target.labelIds, existing)) return { skipped: true };
+  await beforeWrite?.();
   for (const label of plan.labels.filter(label => !existing.has(label))) {
     results.push(await run(buildOrganizeCommand({ action: "create_label", label }, config), config));
   }

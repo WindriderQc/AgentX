@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Network Genius · AgentX</title>
+  <link rel="stylesheet" href="/assets/data-toolbox/network-genius.css?v=1">
+  <script defer src="/assets/data-toolbox/network-genius.js?v=1"></script>
+  <script defer src="/assets/data-toolbox/network-chat.js?v=1"></script>
+</head>
+<body class="ng">
+  <!-- product-navigation -->
+  <main class="ng-page">
+    <header class="ng-heading">
+      <div>
+        <h1>Network <span>Genius</span></h1>
+        <div class="ng-sub" id="freshness" role="status">Lecture des observations…</div>
+      </div>
+      <div class="ng-actions">
+        <a class="ng-btn chat-link" href="#chat"><i class="fa-solid fa-comment"></i> Chat</a>
+        <a class="ng-btn" href="/data-toolbox#network"><i class="fa-solid fa-toolbox"></i> Data Toolbox</a>
+        <button id="refresh" class="ng-btn"><i class="fa-solid fa-rotate"></i> Actualiser</button>
+      </div>
+    </header>
+    <div id="failure" role="alert" hidden></div>
+    <div class="ng-stage">
+      <section class="ng-pane overview" aria-label="Vue d’ensemble">
+        <div class="ng-stats" id="stats"></div>
+        <div class="ng-plot">
+          <div class="ng-map-title"><h2>Topologie</h2><small id="map-label"></small></div>
+          <div id="map" aria-label="Carte logique des observations"></div>
+          <div id="hover" hidden></div>
+        </div>
+        <div id="legend" aria-label="Filtrer les appareils"></div>
+        <details id="collectors"><summary>Collectors</summary><div id="sources"></div></details>
+      </section>
+      <aside class="ng-pane ng-chat" id="chat" aria-label="Discussion avec le spécialiste">
+        <div class="chat-head">
+          <i class="fa-solid fa-wand-magic-sparkles ng-symbol"></i>
+          <div><h2 id="reader">Network Genius</h2><small id="access">Vérification du spécialiste…</small></div>
+          <button class="ng-icon" id="new" title="Nouvelle discussion" aria-label="Nouvelle discussion"><i class="fa-solid fa-pen-to-square"></i></button>
+        </div>
+        <div id="messages" role="log" aria-live="polite"></div>
+        <form id="ask">
+          <button id="context" type="button" hidden></button>
+          <label class="ng-compose">
+            <textarea maxlength="2000" id="question" rows="2" aria-label="Question au spécialiste" placeholder="Poser une question…" disabled></textarea>
+            <button id="send" disabled aria-label="Envoyer"><i class="fa-solid fa-arrow-up"></i></button>
+          </label>
+          <div id="chat-state" role="status"></div>
+        </form>
+      </aside>
+    </div>
+    <section class="ng-pane ng-list" id="inventory">
+      <div class="ng-tools">
+        <nav id="tabs" aria-label="Exploration du réseau">
+          <button data-tab="devices" aria-pressed="true">Appareils</button>
+          <button data-tab="activity">Activité</button>
+          <button data-tab="alerts">Alertes</button>
+        </nav>
+        <label id="searchbox"><i class="fa-solid fa-magnifying-glass"></i><input id="search" type="search" placeholder="Nom, IP, MAC, fabricant…" aria-label="Rechercher un appareil"></label>
+        <select id="period" aria-label="Période d’activité" hidden>
+          <option value="1">24 heures</option><option value="7">7 jours</option><option value="30">30 jours</option><option value="all">Tout l’historique</option>
+        </select>
+      </div>
+      <div id="results"></div>
+    </section>
+    <dialog id="sheet" aria-label="Détails de l’appareil"><div id="detail"></div></dialog>
+  </main>
+</body>
+</html>

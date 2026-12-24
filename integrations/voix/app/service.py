@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import re
 import time
+import wave
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
@@ -25,7 +27,7 @@ from app.audio_upload import audio_form
 from app.config import TTS_PROVIDERS, settings
 from app.runtime import RuntimeConfig, static_settings
 from app.stt.whisper import RecognitionUnavailable
-from app.stt.requests import RecognitionBusy, RecognitionCancelled, cancellation
+from app.stt.requests import RecognitionBusy, RecognitionCancelled, cancellation, check_cancelled
 from app.stt.admission import recognition_lane
 from app.tts import preferences as speech_preferences
 from app.tts import provider as tts
@@ -220,7 +222,9 @@ async def _transcriptions(request: Request, admission) -> Response:
     selected_language = language or "auto"
     async with cancellation(request) as cancel:
         text, ms = await recognition_lane.run(partial(
-            _transcribe_bytes, raw, filename, selected_language, cancel=cancel),
+            _transcribe_bytes, raw, filename, selected_language, cancel=cancel,
+            video_actions=request.headers.get("X-AgentX-Video-Actions"),
+            video_vocabulary=request.headers.get("X-AgentX-Video-Vocabulary")),
             cancel=cancel, admission=admission, queue_timeout=settings.whisper_queue_timeout_seconds)
     # Operational timing has no transcript, filename or audio content.
     _LOG.info("Audio upload transcribed: recognition_id=%s bytes=%d stt_ms=%d", cancel.request_id, len(raw), round(ms))
@@ -399,19 +403,234 @@ def _audio_response(samples: np.ndarray, sample_rate: int, response_format: str 
     return Response(content=buffer.getvalue(), media_type=media_type)
 
 
-def _transcribe_bytes(raw: bytes, filename: str | None, language: str | None, *, cancel=None) -> tuple[str, float]:
+def _level_video_speech(raw: bytes, rate: int, samples: bytes) -> bytes:
+    """Lift a quiet, isolated utterance without cutting its consonants or bypassing VAD."""
+    pcm = np.frombuffer(samples, dtype="<i2").astype(np.float32) / 32768
+    peak = np.max(np.abs(pcm))
+    if not .05 <= peak < .4:
+        return raw
+    # Require at least 100 ms of signal above a distinctly quieter background.
+    width = rate // 100
+    frames = pcm[:len(pcm) // width * width].reshape(-1, width)
+    if len(frames) < 12:
+        return raw
+    level = np.std(frames, axis=1)
+    if np.count_nonzero(level >= max(.01, np.percentile(level, 10) * 5)) < 10:
+        return raw
+
+    out = io.BytesIO()
+    with wave.open(out, "wb") as audio:
+        audio.setparams((1, 2, rate, 0, "NONE", ""))
+        audio.writeframes(np.rint(pcm * (.8 * 32768 / peak)).astype("<i2").tobytes())
+    return out.getvalue()
+
+
+def _video_input(raw: bytes, actions: str | None) -> tuple[bytes, str | None]:
+    """Only a brief mono PCM turn gets Core's playback capability names."""
+    if not actions or len(actions) > 160 or not re.fullmatch(r"[a-z][a-zA-Z]{0,23}(?:,[a-z][a-zA-Z]{0,23}){0,11}", actions):
+        return raw, None
+    from app.stt.french_review import pcm_clip
+
+    clip = pcm_clip(raw)
+    if clip is None or len(clip[1]) > 2.4 * clip[0] * 2:
+        return raw, None
+    names = [re.sub(r"([A-Z])", r" \1", name).lower() for name in actions.split(",")]
+    return _level_video_speech(raw, *clip), "Video player: " + ", ".join(names) + "."
+
+
+def _detector_input(leveled, *, slower=False):
+    """Only the speech detector needs the lead-in. Keep both dictation inputs aligned."""
+    from app.stt.french_review import pcm_clip
+    rate, samples = pcm_clip(leveled)
+    if slower:
+        rate = round(rate / 1.2)
+    out = io.BytesIO()
+    with wave.open(out, "wb") as audio:
+        audio.setparams((1, 2, rate, 0, "NONE", ""))
+        audio.writeframes(bytes(2 * round(rate * .025)) + samples)
+    return out.getvalue()
+
+
+def _video_words(vocabulary):
+    if not vocabulary or len(vocabulary) > 419 or not re.fullmatch(r"[a-z]{2,20}(?:,[a-z]{2,20}){0,19}", vocabulary):
+        return set()
+    return set(vocabulary.split(","))
+
+
+def _video_guide_echo(text, vocabulary, raw):
+    """A single short burst can make the decoder recite two adjacent guide terms."""
+    evidence = getattr(text, "evidence", {})
+    if (getattr(text, "language", None) != "fr" or evidence.get("segments") != 1
+            or evidence.get("avgLogProbability", 0) > -.5):
+        return None
+    pair = re.fullmatch(r"([a-z]+), +([a-z]+)", text.casefold().strip(" .!?"))
+    if not pair or f",{pair[1]},{pair[2]}," not in f",{vocabulary},":
+        return None
+
+    # Leave a real sequence of instructions intact. Examine the signal
+    # span rather than upload length, which includes the end-of-turn wait.
+    from app.stt.french_review import pcm_clip
+    rate, samples = pcm_clip(raw)
+    width = rate // 100
+    pcm = np.frombuffer(samples, dtype="<i2").astype(np.float32)
+    frames = pcm[:len(pcm) // width * width].reshape(-1, width)
+    levels = np.std(frames, axis=1)
+    active = np.flatnonzero(levels > levels.max() * .1)
+    # In 10 ms frames require 100–450 ms of speech with no extended gap.
+    if len(active) >= 10 and active[-1] - active[0] < 45 and np.diff(active).max() <= 8:
+        return pair[1]
+    return None
+
+
+def _batch_video_words(recordings, words, guide, evidence, cancel):
+    from difflib import SequenceMatcher
+    from app.stt.whisper import review_video
+
+    started = time.perf_counter()
+    try:
+        alternatives = review_video(recordings, cancel)
+    finally:
+        evidence["videoReviewMs"] = round((time.perf_counter() - started) * 1000)
+    check_cancelled(cancel)
+    if len(alternatives) != len(recordings):
+        return None
+    readings = [re.findall(r"\w+", phrase.casefold()) for phrase in alternatives]
+    candidate = readings[0]
+    if len(candidate) != len(words) or not set(candidate) <= guide or candidate != readings[-1]:
+        return None
+    # Unlike the independent CPU recognizer, these views share the primary
+    # model. Require matching context and only repair a single non-guide word.
+    changed = [(a, b) for a, b in zip(words, candidate) if a != b]
+    if len(changed) != 1:
+        return None
+    source, replacement = changed[0]
+    if source in guide or min(len(source), len(replacement)) < 4:
+        return None
+    # Acoustic agreement alone must not replace a completely different word.
+    if SequenceMatcher(None, source, replacement).ratio() < .65:
+        return None
+    return candidate
+
+
+def _review_video(raw, text, vocabulary, cancel, *, original=None):
+    """Compare uncertain short dictation with unprompted French speech recognition."""
+    review = getattr(app.state, "french_dictation_review", None)
+    evidence = getattr(text, "evidence", {})
+    guide = _video_words(vocabulary)
+    if not guide or not review or evidence.get("segments") != 1 or evidence.get("avgLogProbability", 0) > -.5:
+        return text
+
+    words = re.findall(r"\w+", text.casefold())
+    if not 2 <= len(words) <= 4 or set(words) <= guide:
+        return text
+
+    from app.stt.french_review import open_words, pcm_clip
+    clip = pcm_clip(raw)
+    if not clip:
+        return text
+    # Both passes use open dictation. Never offer command alternatives.
+    # An isolated low-level turn can use agreement at two different gains
+    # instead of relying on the score at a single gain.
+    other = pcm_clip(original) if original is not None and original != raw else None
+    paired = other is not None and other != clip
+    candidate = None
+    try:
+        if evidence.get("device") == "cuda":
+            # A busy or inconclusive batch must not start a second CPU review.
+            recordings = (raw, original) if paired else (raw,)
+            candidate = _batch_video_words(recordings, words, guide, evidence, cancel)
+            if not candidate:
+                return text
+        else:
+            for view in ([clip, other] if paired else [clip]):
+                check_cancelled(cancel)
+                heard = open_words(review.model, review.factory, *view)
+                check_cancelled(cancel)
+                if len(heard) != len(words) or not all(row.get("conf", 0) >= (.55 if paired else .9) for row in heard):
+                    return text
+                current = [row["word"] for row in heard]
+                if not set(current) <= guide or (candidate is not None and current != candidate):
+                    return text
+                candidate = current
+    except RecognitionCancelled:
+        raise
+    except RuntimeError:
+        check_cancelled(cancel)
+        return text
+
+    # Never reverse an already recognized player term. Only paired evidence
+    # can resolve disagreement on short function words in the French guide.
+    if any(a in guide and a != b and (not paired or len(a) > 2 or len(b) > 2)
+           for a, b in zip(words, candidate)):
+        return text
+    value = " ".join(candidate)
+    result = type(text)(value)
+    result.__dict__.update(vars(text))
+    result.evidence = dict(evidence, normalizationChanged=True, videoAcousticReview=True)
+    if len(getattr(text, "segments", [])) == 1:
+        result.segments = [{**text.segments[0], "text": value}]
+    return result
+
+
+def _transcribe_bytes(raw: bytes, filename: str | None, language: str | None, *, cancel=None,
+                      video_actions: str | None = None, video_vocabulary: str | None = None) -> tuple[str, float]:
     """Decode and transcribe an upload in memory; it never reaches the disk."""
     from app.stt import whisper as stt
 
     # Whisper takes a language code. The HTTP response keeps the caller's locale.
     if language and language.strip().lower().replace("_", "-") == "fr-ca":
         language = "fr"
-    def decode(payload):
+    original = raw
+    options = {"cancel": cancel} if cancel is not None else {}
+    guide = _video_words(video_vocabulary)
+    if language in {"fr", "en", "fr-en"} and video_actions:
+        raw, prompt = _video_input(raw, video_actions)
+        if prompt:
+            # English action identifiers can prime an English answer even
+            # with French selected. Preserve the order of Core's validated
+            # guide words. This is context for open dictation, not a grammar.
+            if language == "fr" and guide:
+                prompt = "Lecteur vidéo. " + video_vocabulary.replace(",", ", ").capitalize() + "."
+            options["video_prompt"] = prompt
+
+    def decode(payload, **overrides):
         with io.BytesIO(payload) as audio:
-            return stt.transcribe_path(audio, language=language, **({"cancel": cancel} if cancel is not None else {}))
+            return stt.transcribe_path(audio, language=language, **{**options, **overrides})
 
     start = time.perf_counter()
-    text, ms = decode(raw)
+    leveled = raw is not original
+    payload = _detector_input(raw) if leveled else raw
+    text, ms = decode(payload)
+    echo = None
+    if text and leveled and language == "fr" and guide:
+        echo = _video_guide_echo(text, video_vocabulary, raw)
+    if echo or (not text and leveled and language in {"fr", "fr-en"} and guide):
+        # For an echo, vary only the order of the context terms and require
+        # the first word alone. For missed speech, keep the context and
+        # slow the signal. Both retries still use open dictation and VAD.
+        check_cancelled(cancel)
+        try:
+            if echo:
+                terms = sorted(guide, key=lambda word: (-len(word), word))
+                alternate = "Lecteur vidéo. " + ", ".join(terms).capitalize() + "."
+                retry, _ = decode(payload, video_prompt=alternate)
+            else:
+                retry, _ = decode(_detector_input(raw, slower=True))
+        except RecognitionCancelled:
+            raise
+        except RuntimeError:
+            check_cancelled(cancel)
+        else:
+            check_cancelled(cancel)
+            if (getattr(retry, "language", None) == "fr" and retry.evidence.get("segments") == 1
+                    and retry.evidence.get("avgLogProbability", -100) >= (-.45 if echo else -.65)
+                    and retry.casefold().strip(" .!?") in ({echo} if echo else guide)):
+                text = retry
+        ms = (time.perf_counter() - start) * 1000
+    if (text and guide and "video_prompt" in options
+            and language in {"fr", "fr-en"} and getattr(text, "language", None) == "fr"):
+        text = _review_video(raw, text, video_vocabulary, cancel, original=original)
+        ms = (time.perf_counter() - start) * 1000
     review = getattr(app.state, "french_dictation_review", None)
     if not review or language != "fr" or not text:
         return text, ms

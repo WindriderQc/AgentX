@@ -104,11 +104,33 @@ test('private reads enforce the operation before invoking Core', async () => {
   });
   assert.equal(personalReads(family, {}), null);
   const filters = { timeMin: '2030-01-01T01:00:00Z', timeMax: '2030-01-02T01:00:00Z' };
-  for (const [name, args] of [['personal_calendar', { ...filters, action: 'create' }], ['other', {}]]) {
+  for (const [name, args] of [['personal_calendar', { ...filters, action: 'create' }],
+    ['personal_calendar', JSON.stringify({ ...filters, action: 'create' })],
+    ['list_personal_tasks', '{'], ['list_personal_tasks', 'null'], ['list_personal_tasks', ''], ['other', {}]]) {
     assert.equal((await tools.execute({ function: { name, arguments: args } })).receipt.status, 'refused');
   }
-  assert.equal((await tools.execute({ function: { name: 'personal_calendar', arguments: filters } })).receipt.status, 'completed');
-  assert.equal(invoked, 1);
+  for (const args of [filters, JSON.stringify(filters)]) {
+    assert.equal((await tools.execute({ function: { name: 'personal_calendar', arguments: args } })).receipt.status, 'completed');
+  }
+  assert.equal(invoked, 2);
+});
+
+test('the spoken decision learns about available reads, the timer and the active player without an utterance filter', () => {
+  const req = { ...request(), session: personal, pack: { ...pack, id: personal.packId, childSafe: false } };
+  const prompt = () => spoken.messagesFor(req)[0].content;
+  assert.doesNotMatch(prompt(), /agenda|minuterie|contrôler la vidéo/);
+  req.spoken.personalReads = personalReads(personal, {});
+  req.localTimer = { names: ['family_kitchen_timer'] };
+  req.youtube = { names: ['youtube_search'] };
+  assert.match(prompt(), /agenda.*tâches personnelles.*consulter/);
+  assert.match(prompt(), /minuterie.*consulter/);
+  assert.doesNotMatch(prompt(), /contrôler la vidéo/);
+  req.youtube.names = ['control_presentation'];
+  assert.match(prompt(), /contrôler la vidéo.*consulter/);
+  assert.doesNotMatch(prompt(), /YouTube/);
+  req.youtube.names = ['youtube_play'];
+  assert.match(prompt(), /jouer une vidéo YouTube.*consulter/);
+  assert.doesNotMatch(prompt(), /trouver ou montrer/);
 });
 
 test('only a pending consulted turn detaches and its original id owns the worker', async () => {
@@ -165,6 +187,7 @@ test('the principal handles scoped speech and the admitted guardian reply keeps 
         calls.push(body);
         assert.equal(body.model, 'agentx-primary'); assert.equal(body.think, false);
         assert.equal(options.requireOccupied, true); assert.equal(options.relayHostKey, 'guardian');
+        assert.equal(options.directRelay, true);
         assert.equal(Boolean(options.familyInstructions), session === family);
         assert.deepEqual(body.format.properties.mode.enum, ['parler', 'consulter']);
         assert.equal(options.relayRequest.format, undefined);
@@ -172,15 +195,44 @@ test('the principal handles scoped speech and the admitted guardian reply keeps 
         if (!relay) return result('principal', '{"mode":"parler","texte":"Bonjour !"}');
         const reply = result('backup', 'À toi de deviner !');
         reply.metadata.conversationContinuity = { state: 'backup', hostKey: 'guardian', model: 'backup' };
+        // Even a stale adapter's notice must stay out of the Household speech stream.
         reply.conversationNotice = 'Voici le gardien.';
         return reply;
       } };
+      const deltas = [];
+      req.onDelta = text => deltas.push(text);
       const reply = await runLocalConversation({ request: req, prepared: [], inference, consumerContract: 'test',
         env: { ...env, HOUSEHOLD_SPOKEN_HOST: 'agentx-primary', HOUSEHOLD_CONVERSATION_RELAY_ENABLED: 'true', HOUSEHOLD_SPOKEN_RELAY_HOST: 'guardian' } });
       assert.equal(calls.length, 1);
-      assert.equal(reply.text, relay ? 'Voici le gardien.\n\nÀ toi de deviner !' : 'Bonjour !');
+      assert.equal(reply.text, relay ? 'À toi de deviner !' : 'Bonjour !');
+      assert.equal(deltas.join(''), reply.text);
       if (relay) assert.equal(reply.tools.conversationRelay.completed, true);
       else assert.equal(reply.tools.spokenDialogue, 'direct');
     }
   }
+});
+
+test('personal voice can consult for a freely phrased video choice without replacing scoped reads', async t => {
+  t.mock.method(spoken, 'pinned', target);
+  const req = { ...request(), session: personal, pack: { ...pack, id: personal.packId, childSafe: false },
+    text: 'Je prendrais celle avec le planeur, fais partir ça en grand.' };
+  const entry = { abort: new AbortController(), attachments: [] };
+  const events = [];
+  const row = { contract: 'agentx.presentation/v1', id: 'list', revision: 'r', kind: 'video',
+    status: 'external', observation: 'metadata_only', titles: ['Acrobatie', 'Planeur'] };
+  req.youtube = require('../video-tools').bind({ ownerScreen: true, session: personal, backend: 'agentx', entry,
+    body: { stream: true, screen: [row] }, env: { SEARXNG_URL: 'https://search.invalid' }, event: (...e) => events.push(e) });
+  req.spoken.personalReads = personalReads(personal, { personalTasks: { list() {} } });
+  const reply = await run(req, async body => {
+    if (body.model === 'speaker') {
+      assert.match(body.messages[0].content, /YouTube.*consulter/);
+      return result('speaker', '{"mode":"consulter","texte":""}');
+    }
+    if (body.messages.at(-1).role === 'tool') return result('worker', 'Le planeur.');
+    const names = body.tools.map(d => d.function.name);
+    assert.ok(names.includes('youtube_play') && names.includes('youtube_search') && names.includes('list_personal_tasks'));
+    return result('worker', '', { message: { tool_calls: [{ function: { name: 'youtube_play', arguments: { number: 2, fullscreen: true } } }] } });
+  });
+  req.youtube.complete(reply, []);
+  assert.deepEqual(events, [['youtube-play', { id: 'list', revision: 'r', number: 2, fullscreen: true }]]);
 });

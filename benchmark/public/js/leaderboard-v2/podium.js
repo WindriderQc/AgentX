@@ -56,7 +56,7 @@ function categoryHighlights(entry) {
  *   laneMax / laneAvg — per category (drive the leader tick + pack ghost bar)
  *   genMax            — best generalist score (drives the gauge headroom tick)
  */
-function fieldStats(entries) {
+export function fieldStats(entries) {
     const laneMax = {}, laneAvg = {}, laneSum = {}, laneCount = {};
     CATEGORIES.forEach(cat => { laneMax[cat] = null; laneSum[cat] = 0; laneCount[cat] = 0; });
     let genMax = null, ttftBest = null;
@@ -117,7 +117,7 @@ function speedFactor(ttft) {
 }
 
 /** Radial score gauge with a headroom tick at the podium-leading generalist score. */
-function scoreGauge(score, color, genMax) {
+export function scoreGauge(score, color, genMax) {
     const r = 42, C = 2 * Math.PI * r;
     const frac = Math.max(0, Math.min(1, score / 10));
     const off = (C * (1 - frac)).toFixed(1);
@@ -146,7 +146,7 @@ function scoreGauge(score, color, genMax) {
 }
 
 /** The 7-lane bar strip: bar = score, ghost = pack average, tick = podium leader. */
-function laneStrip(entry, field) {
+export function laneStrip(entry, field) {
     const lanes = laneScores(entry);
     const bars = CATEGORIES.map((cat, idx) => {
         const s = lanes[cat];
@@ -201,7 +201,7 @@ function speedLane(entry, field) {
 }
 
 /** Named best/weak lane chips + a sub-100% success flag when relevant. */
-function laneChips(entry) {
+export function laneChips(entry) {
     const { best, watch } = categoryHighlights(entry);
     const success = entry.successRate != null ? Number(entry.successRate) : null;
     const chips = [];

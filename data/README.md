@@ -503,6 +503,57 @@ that does not parse is refused with HTTP 400 and changes no device. With
 says so in `pruneSkipped`. The collector gives up on a Data request after
 `NETWORK_AGENT_HTTP_TIMEOUT_MS` (default 15000).
 
+### Network identity, coverage and history
+
+Data matches MACs case-insensitively across colon and hyphen spellings.
+New MACs use uppercase with colons. An existing row keeps its original
+spelling, ID, first sighting, owner fields, hardware and extensions. Multiple
+existing rows matching one MAC are flagged for review and kept separately.
+A MAC-less report cannot take over a MAC's alias. Use a record ID for edits.
+
+Each row retains sightings per collector. The top-level scanSource remains
+the most recent reporter for older clients. A successful scheduled sweep
+carries sweepStartedAt (Unix milliseconds) and the collector's IPv4 CIDR.
+Data ignores a repeated or older sweep from the same collector. Keep collector
+clocks synchronized and configure distinct stable scanner IDs. A single Data
+process serializes ingests per database. Do not run multiple ingestion writers.
+
+Set NETWORK_AGENT_PRUNE=true on a collector to count missing devices. A
+departure requires two consecutive eligible misses from the same collector
+and no fresh positive sighting elsewhere. An address visibly reassigned to
+another MAC retires that source's old claim immediately. A full sweep needs
+a nonempty, valid, unambiguous report within the declared CIDR. Native XML
+must also show successful completion and matching address and live-host
+counts. Empty, rejected, manual and unversioned results never count as misses.
+A partial read can still contribute positive evidence. A silent collector
+does not generate mass departures. The existing observation windows still
+age the last sighting. The API distinguishes online from confirmed for alerts.
+
+GET /api/v1/network/devices/:id/history uses the retained Mongo record ID.
+Core relays it at /api/data-toolbox/network/devices/:id/history. Optional
+limit is 1–200 (default 50). Pass the returned next ID as before to continue
+from newest to oldest. The network_device_history collection has no TTL.
+The matching activity entries use the ordinary activity retention window.
+Data commits pending transitions on the device before writing history. A
+later nonempty ingest retries interrupted history writes by immutable ID.
+History starts when observations arrive. No earlier events are invented.
+
+GET /api/v1/network/changes merges first inventory records and retained
+transitions in descending time order. Supply since (inclusive Unix milliseconds),
+limit (1–20, default 10) and the returned next token as before, keeping since
+fixed. Two bounded indexed reads use time, ID and record kind to break ties.
+A first record can coincide with an IP reassignment or identity conflict.
+For legacy records the original source and address can be unknown. Do not use
+the latest sighting to fill them in. GET /api/v1/network/agents supplies
+collector states and coverage independently of the device list.
+
+Before rollout, take and verify a private database backup. Deploy Data first,
+then the native collectors and Core. Existing rows are adapted on observation.
+No rewrite, deletion or index replacement is needed for this change. Keep
+network_device_history and network_sweep_state in backups. Before rolling
+back, pause ingestion and check pendingNetworkEvents. Preserve both new
+collections and the device fields even when running the previous version.
+
 A finished scan removes the index rows it did not see, one root at a time. A
 root where the scan indexed no file keeps its rows and the scan ends `partial`
 with the reason in `last_error`: an unmounted or emptied mountpoint walks as a
@@ -1024,6 +1075,11 @@ field, a message over 300 characters or a `meta` over 4 KiB are refused.
 | `collector.back` | a collector reported silent reports again | info |
 | `gpu.host_stale` | a GPU host that was sampled has had no successful sample for 5 minutes; `meta.lastError` says why when the collector reported an error | warning |
 | `gpu.host_recovered` | a stale GPU host is sampled again | info |
+| `network.device_ip_changed` | a stable MAC moves to a different IP, with previousIp | info |
+| `network.ip_reassigned` | a known address has a new MAC owner, with previousMac | info |
+| `network.device_offline` | a confirmed departure or address reassignment leaves no fresh observer | info |
+| `network.device_returned` | an offline identity is seen again | info |
+| `network.device_identity_conflict` | contradictory sightings or ambiguous historical identities need review | warning |
 | `network.device_first_seen` | a sweep inserts a device the inventory did not hold (`meta.ip`, `meta.mac`, `meta.vendor`, `meta.hostname`); more than 25 new devices in one sweep make one summary event with `meta.count` | info |
 | `janitor.run_finished` | a janitor profile run ends; `meta.status` is `complete` or `failed` | info, error |
 | `livedata.feed_failing` | a live feed fails three runs in a row (one run for a feed fetched less often than every 5 minutes) | warning |

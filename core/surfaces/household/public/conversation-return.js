@@ -115,6 +115,10 @@
         card.querySelector('.muted').textContent = '· ' + (minutes < 60 ? minutes + ' min ago' : Math.round(minutes / 60) + ' h ago');
         card.querySelector('.conversation-resume-preview').textContent = latest.lastTurn?.inputPreview || latest.lastTurn?.replyPreview || '';
         const [resume, dismiss] = card.querySelectorAll('button');
+        if (latest.readOnly) {
+          card.querySelector('strong').textContent = 'OpenCode · Lecture seule';
+          resume.textContent = 'Consulter';
+        }
         resume.onclick = () => resumeSession(latest, resume);
         dismiss.onclick = reset;
         card.hidden = false;

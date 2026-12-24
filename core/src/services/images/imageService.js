@@ -9,9 +9,10 @@ const { retainReferences, loadReferences } = require('./referenceStorage');
 const { loadConfig } = require('./config');
 const { workerFor } = require('./workers');
 const { chooseWorker } = require('./workerSelection');
-const { createComfyClient } = require('./comfyClient');
+const { createComfyExecution } = require('./comfyExecution');
+const { publicArtifact } = require('./operationEvidence');
 const { reserve } = require('./gpuReservation');
-const { requestedRecipe, assertRecipe, buildExecution } = require('./recipeExecution');
+const { requestedRecipe, assertRecipe } = require('./recipeExecution');
 const { qualified, MAX_OUTPUT_PIXELS } = require('./sizes');
 const logger = require('../../../config/logger');
 const expertProvenance = require('./expertProvenance');
@@ -69,9 +70,7 @@ function publicOperation(op) {
     createdAt: op.createdAt, updatedAt: op.updatedAt, runtimeRestored: op.runtimeRestored,
     cancelRequested: op.cancelRequested, error: op.error || null, timings: op.timings || null, resources: op.resources || null,
     ...(op.expert && { expert: op.expert }),
-    ...(op.artifact && (!op.illustration || op.illustration.keep?.state === 'completed'
-      || op.illustration.contentRetained === true && op.illustration.expiresAt > new Date().toISOString()) && { artifact: { sha256: op.artifact.sha256, mimeType: op.artifact.mimeType,
-      width: op.artifact.width, height: op.artifact.height, url: `/api/images/operations/${op._id}/image` } }) };
+    ...publicArtifact(op) };
 }
 async function save(id, changes, unset = {}) {
   const updated = ImageOperation.findByIdAndUpdate(id, { $set: changes, ...(Object.keys(unset).length && { $unset: unset }) },
@@ -166,9 +165,8 @@ async function prepareImage(body, { conversation, signal, opportunisticWorkerId 
     throw Object.assign(error, { code: 'IMAGE_WORKER_INELIGIBLE' });
   }
   const worker = choice.worker;
-  const client = createComfyClient(worker.workerUrl);
   signal?.throwIfAborted();
-  return { worker, client, input, prepared, referenceStorage, expert, conversation, illustration, opportunisticWorkerId, receipt };
+  return { worker, input, prepared, referenceStorage, expert, conversation, illustration, opportunisticWorkerId, receipt };
 }
 async function accept(body, options) {
   // A refusal is definitive only before the operation write starts. Once a write
@@ -178,7 +176,7 @@ async function accept(body, options) {
     throw error;
   });
   if (submission.prior) return submission.prior;
-  const { worker, client, input, prepared, referenceStorage, expert, conversation, illustration, opportunisticWorkerId, receipt } = submission;
+  const { worker, input, prepared, referenceStorage, expert, conversation, illustration, opportunisticWorkerId, receipt } = submission;
   const id = crypto.randomUUID();
   let op;
   try {
@@ -203,9 +201,7 @@ async function accept(body, options) {
     const job = await workQueue.enroll(op, worker, body);
     op.queueRequestId = job.id;
     if (body.queueDispatchId) op.queueDispatchId = body.queueDispatchId;
-    await workQueue.dispatch(op, accepted => setImmediate(() => execute(accepted, worker, client)
-      .catch(error => logger.error('Local image operation failed', { id, error: error.message }))),
-      { immediateAttempt: opportunisticWorkerId !== null });
+    await workQueue.dispatch(op, launchOn(worker), { immediateAttempt: opportunisticWorkerId !== null });
   } catch (error) {
     await save(id, { state: 'unknown', error: 'Queue registration uncertain. Check the same receipt before any retry.' });
     throw error;
@@ -232,7 +228,8 @@ async function dispatchQueued() {
     output: { $exists: true }, state: { $in: ['completed', 'failed', 'cancelled', 'archive_failed'] } })
     .select('+workerUrl +output').sort({ 'illustration.workerRemovalAttemptAt': 1 }).limit(20).lean();
   for (const op of removals) {
-    if (workerFor(config, op.workerUrl)) await illustrations.discardWorkerOutput(op, createComfyClient(op.workerUrl));
+    const worker = workerFor(config, op.workerUrl);
+    if (worker) await illustrations.discardWorkerOutput(op, createComfyExecution(worker));
   }
   const pending = await ImageOperation.find({ state: 'queued' }).sort({ createdAt: 1 }).select('+workerUrl').limit(20).lean();
   for (const op of pending) {
@@ -243,28 +240,32 @@ async function dispatchQueued() {
     const worker = workerFor(config, op.workerUrl);
     if (!worker) continue;
     try {
-      await workQueue.dispatch(op, accepted => setImmediate(() => execute(accepted, worker, createComfyClient(worker.workerUrl))
-        .catch(error => logger.error('Queued image operation failed', { id: op._id, error: error.message }))));
+      await workQueue.dispatch(op, launchOn(worker));
     } catch (error) { logger.warn('Image queue awaits admission', { id: op._id, code: error.code || 'QUEUE_UNAVAILABLE' }); }
   }
 }
-async function archive(id, client, output, temporary = false) {
-  const bytes = await client.read(output);
+async function archive(id, engine, output, temporary = false) {
+  const bytes = await engine.read(output);
   if (temporary) return illustrations.retain(id, bytes);
   const decoded = decode(bytes, MAX_OUTPUT_PIXELS);
   const receipt = await defaultArchive().store({ bytes, name: `${id}.png`, origin: 'generated', context: {} });
   if (!receipt) throw new Error('Image archive is disabled');
   return { ...receipt, width: decoded.width, height: decoded.height };
 }
-async function execute(op, config, client) {
-  const controller = new AbortController();
-  try { await runOperation(op, config, client, controller.signal); }
-  finally {
-    controller.abort();
-    livePreviews.finish(op._id);
-  }
+// Both immediate and delayed dispatch inject the same integrated adapter.
+// Only the queue's CAS winner invokes this callback.
+function launchOn(worker) {
+  return op => setImmediate(async () => {
+    const controller = new AbortController();
+    try { await runOperation(op, worker, createComfyExecution(worker), controller.signal); }
+    catch (error) { logger.error('Local image operation failed', { id: op._id, error: error.message }); }
+    finally {
+      controller.abort();
+      livePreviews.finish(op._id);
+    }
+  });
 }
-async function runOperation(op, config, client, previewSignal) {
+async function runOperation(op, config, engine, previewSignal) {
   const start = Date.now();
   const waitMs = start - op.createdAt?.getTime?.();
   let reservation, terminal = true, output, artifact, generationError, resources;
@@ -280,16 +281,15 @@ async function runOperation(op, config, client, previewSignal) {
     const references = await loadReferences(stored);
     enter('reserving'); await persist({ state: 'reserving' });
     reservation = await reserve(config, op, persist, cancelled);
-    if (op.admissionPolicy === 'opportunistic') await client.ready(op.profile, { requireQueueProof: true, ...(op.illustration && { requireOutputRemoval: true }) });
-    else await client.ready(op.profile);
-    const stats = await client.json('/system_stats');
-    if (stats.devices?.[0]?.vram_free < stats.devices?.[0]?.vram_total * (config.minFreeVramRatio ?? 0.75)) throw new Error('GPU used by another application. New request required.');
-    const refs = [];
-    for (let i = 0; i < references.length; i++) {
-      await reservation.assertOwned(); refs.push(await client.upload(references[i], `agentx-${op._id}-${i}.png`));
-    }
-    if (await cancelled()) throw Object.assign(new Error('Image request cancelled'), { cancelled: true });
-    const execution = buildExecution(op.profile, op.request, refs, op._id);
+    const plan = await engine.prepare({
+      operationId: op._id, jobId: op.jobId, profile: op.profile, request: op.request, references,
+      opportunistic: op.admissionPolicy === 'opportunistic', temporary: Boolean(op.illustration)
+    }, {
+      assertOwned: reservation.assertOwned, cancelled,
+      onPreviews: livePreviews.eligible(op) ? read => livePreviews.relay(op._id, previewSignal, read,
+        () => logger.debug('Image preview stream interrupted', { id: op._id })) : null
+    });
+    const { execution } = plan;
     enter('generating'); const changes = { state: 'generating', execution, dispatchStarted: true };
     const recorded = op.illustration ? await illustrations.persistExecution(op, changes) : await persist(changes);
     if (!recorded?.execution?.graph || recorded.execution.graphSha256 !== execution.graphSha256
@@ -300,25 +300,19 @@ async function runOperation(op, config, client, previewSignal) {
     const submit = async () => {
       await reservation.assertOwned();
       terminal = false;
-      const previews = livePreviews.eligible(op) && stats.previews?.contract === livePreviews.CONTRACT;
-      const response = await client.submit(op.jobId, execution.graph, { previews });
-      if (previews && response?.agentxPreview === true) {
-        livePreviews.relay(op._id, previewSignal, options => client.readPreviews(op.jobId, options),
-          () => logger.debug('Image preview stream interrupted', { id: op._id }));
-      }
+      await plan.submit();
     };
     if (op.illustration) await illustrations.submit({ ...op, executionSha256: execution.graphSha256 }, submit); else await submit();
-    output = await client.observe(op.jobId, { timeoutMs: config.timeoutMs, cancelled,
-      assertOwned: reservation.assertOwned, onTerminal: async () => { terminal = true; } });
+    output = await plan.observe(async () => { terminal = true; });
     enter('archiving'); await persist({ state: 'archiving', output });
-    artifact = await archive(op._id, client, output, Boolean(op.illustration));
+    artifact = await archive(op._id, engine, output, Boolean(op.illustration));
     await persist({ artifact });
   } catch (error) { if (error.notSubmitted) terminal = true; else if (error.runtimeUnknown) terminal = false; generationError = error; }
   if (reservation && terminal) {
     try {
       enter('restoring'); await persist({ state: 'restoring' });
       await reservation.verified({ jobTerminal: true, dispatched: op.dispatchStarted, hasOutput: Boolean(output) });
-      await client.free(reservation.assertOwned, true, config.releasedVramRatio ?? 0.85,
+      await engine.release(reservation.assertOwned,
         released => { resources = resourceReceipt.normalize(released, op.jobId); });
       await reservation.restore();
       await persist({ runtimeRestored: true });
@@ -336,7 +330,7 @@ async function runOperation(op, config, client, previewSignal) {
     await require('../heavyWorkQueueNotifications').publishJobs([await require('../heavyWorkQueueService').get(op.queueRequestId)]);
   } catch (error) { logger.warn('Image queue awaits terminal receipt', { id: op._id, code: error.code || 'EVIDENCE_UNAVAILABLE' }); }
   if (op.illustration) {
-    await illustrations.discardWorkerOutput({ ...op, state, output, artifact }, client);
+    await illustrations.discardWorkerOutput({ ...op, state, output, artifact }, engine);
     await illustrations.expireDue();
   }
 }
@@ -432,9 +426,10 @@ async function retryArchive(id) {
   if (op?.state !== 'archive_failed' || !op.runtimeRestored) throw fail('This operation does not allow an archive retry.', 409);
   const worker = workerFor(loadConfig(), op.workerUrl);
   if (!worker) throw fail('The original worker must be configured to recover this image.', 409);
-  const artifact = await archive(id, createComfyClient(worker.workerUrl), op.output, Boolean(op.illustration));
+  const engine = createComfyExecution(worker);
+  const artifact = await archive(id, engine, op.output, Boolean(op.illustration));
   const result = await save(id, { artifact, state: 'completed', error: null });
-  await illustrations.discardWorkerOutput({ ...result, output: op.output }, createComfyClient(worker.workerUrl));
+  await illustrations.discardWorkerOutput({ ...result, output: op.output }, engine);
   await illustrations.expireDue();
   return publicOperation(result);
 }
@@ -446,11 +441,11 @@ async function recover(id) {
   if (!config) throw fail('Image worker configuration is required', 503);
   const worker = workerFor(config, op.workerUrl);
   if (!worker) throw fail('The original worker must be configured to recover this image.', 409);
-  const client = createComfyClient(worker.workerUrl);
-  const result = await require('./imageRecovery').recoverOperation(op, client,
-    (changes, unset) => save(id, changes, unset), output => archive(id, client, output, Boolean(op.illustration)));
+  const engine = createComfyExecution(worker);
+  const result = await require('./imageRecovery').recoverOperation(op, engine.recovery,
+    (changes, unset) => save(id, changes, unset), output => archive(id, engine, output, Boolean(op.illustration)));
   const recovered = await ImageOperation.findById(id).select('+output').lean();
-  await illustrations.discardWorkerOutput(recovered, client); await illustrations.expireDue();
+  await illustrations.discardWorkerOutput(recovered, engine); await illustrations.expireDue();
   return publicOperation(result);
 }
 function illustrationOptions(space) {

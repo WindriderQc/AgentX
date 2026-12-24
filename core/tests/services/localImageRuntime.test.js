@@ -17,6 +17,7 @@ const { fetchRunningModelInfosStrict } = require('../../src/services/hostPinPrim
 const { warmDefaultModel, unloadModel } = require('../../src/services/hostModelRuntime');
 const { captureBenchmarkRuntime, benchmarkRuntimeSnapshotIdentity } = require('../../src/services/benchmarkRuntimeSnapshot');
 const { reserve, restoreSnapshots } = require('../../src/services/images/gpuReservation');
+const { createComfyExecution } = require('../../src/services/images/comfyExecution');
 const { recoverOperation } = require('../../src/services/images/imageRecovery');
 const host = 'http://127.0.0.1:11434';
 const resident = (model, contextLength) => ({ model, digest: `digest-${model}`, artifactSize: 1000,
@@ -252,7 +253,7 @@ describe('image GPU handoff and original-job recovery', () => {
       expect(persist).toHaveBeenCalledWith({ admission: { phase: 'acquiring', hosts: [host] } });
       expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(alreadyReleased ? 0 : 1);
       const client = { submit: jest.fn(), json: jest.fn() };
-      expect(await recoverOperation(op, client, persist, jest.fn())).toMatchObject({ state: 'failed', runtimeRestored: true });
+      expect(await recoverOperation(op, createComfyExecution({}, client).recovery, persist, jest.fn())).toMatchObject({ state: 'failed', runtimeRestored: true });
       expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(0);
       expect(unloadModel).not.toHaveBeenCalled();
       expect(client.submit).not.toHaveBeenCalled(); expect(client.json).not.toHaveBeenCalled();
@@ -385,7 +386,7 @@ describe('image GPU handoff and original-job recovery', () => {
     const { op, persist, reservation } = await heldOperation('image-missing');
     await reservation.quarantine('lost dispatch response');
     const client = { json: jest.fn().mockResolvedValue({}), free: jest.fn() };
-    await expect(recoverOperation(op, client, persist, jest.fn())).rejects.toMatchObject({ statusCode: 409 });
+    await expect(recoverOperation(op, createComfyExecution({}, client).recovery, persist, jest.fn())).rejects.toMatchObject({ statusCode: 409 });
     expect(client.free).not.toHaveBeenCalled();
     expect(warmDefaultModel).not.toHaveBeenCalled();
   });
@@ -397,7 +398,7 @@ describe('image GPU handoff and original-job recovery', () => {
       status: { status_str: 'success', completed: true }, outputs: { save: { images: [output] } }
     } }), free: jest.fn().mockResolvedValue({}), submit: jest.fn() };
     const archive = jest.fn().mockResolvedValue({ sha256: 'original-artifact' });
-    expect(await recoverOperation(op, client, persist, archive)).toMatchObject({ state: 'completed', runtimeRestored: true });
+    expect(await recoverOperation(op, createComfyExecution({}, client).recovery, persist, archive)).toMatchObject({ state: 'completed', runtimeRestored: true });
     expect(archive).toHaveBeenCalledWith(output);
     expect(client.submit).not.toHaveBeenCalled();
     expect(client.free).toHaveBeenCalledWith(expect.any(Function), false);
@@ -415,11 +416,11 @@ describe('image GPU handoff and original-job recovery', () => {
       status: { status_str: 'success', completed: true }, outputs: { save: { images: [{ filename: 'original.png' }] } }
     } }), free: jest.fn().mockResolvedValue({}), submit: jest.fn() };
     const archive = jest.fn();
-    await expect(recoverOperation(op, client, persist, archive)).rejects.toThrow('original workload owner remains live');
+    await expect(recoverOperation(op, createComfyExecution({}, client).recovery, persist, archive)).rejects.toThrow('original workload owner remains live');
     jest.useFakeTimers({ now: Date.now() + 121000, doNotFake: ['hrtime', 'nextTick', 'performance',
       'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
     try {
-      await expect(recoverOperation(op, client, persist, archive)).resolves.toMatchObject({
+      await expect(recoverOperation(op, createComfyExecution({}, client).recovery, persist, archive)).resolves.toMatchObject({
         state: 'completed', runtimeRestored: true, artifact: { sha256: 'original-artifact' }
       });
     } finally { jest.useRealTimers(); }

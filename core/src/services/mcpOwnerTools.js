@@ -17,7 +17,12 @@ function personalMemoryTool(familyRead) {
   { action: { type: 'string', enum: actions }, id: string(24), text: string(4000), query: string(4000),
     kind: { type: 'string', enum: ['fact', 'preference', 'decision'] }, expiresAt: string(40), limit: integer(50), offset: integer(10000, 0), includeHistory: { type: 'boolean' } }, ['action'], false);
 }
+const { describeRoutes } = require('./agentConsultationRoutes');
 const TOOLS = [
+  require('./pipelineBriefTool'),
+  ...require('./youtubeTools').definitions,
+  require('./presentationControl').definition(),
+  tool('model_status', 'Read the current model configured for the personal Nestor Hermes profile. Ask this tool when the speaker wants to know which model powers that assistant. Resolves local aliases from Core. It cannot identify the provider that served a past turn or a different assistant.', {}),
   tool('pipeline_executors', 'Read the current Pipeline dispatch registry and its configured admission flags. Filter by work profile (code, report or autonomous). An enabled executor with acceptNewWork accepts that profile by configuration. This read does not probe capacity or start work.',
     { profile: { type: 'string', enum: ['code', 'report', 'autonomous'] } }),
   tool('task_route', 'Read the effective Core router configuration for one exact task type such as ops_watch. Returns the configured model and host identity, registered CPU/GPU residency, or a role resolved at dispatch. No inference or host probe.',
@@ -90,9 +95,9 @@ const TOOLS = [
       reference: object({ kind: { type: 'string', enum: ['github_issue', 'conversation', 'pipeline_task'] }, repository: string(201),
         number: integer(Number.MAX_SAFE_INTEGER), runtime: { type: 'string', enum: ['agentx', 'codex', 'claude', 'openclaw', 'hermes', 'chatgpt'] },
         namespace: string(80), id: string(160), pipelineId: string(4) }, ['kind']) }, ['action']),
-  tool('consult_team', 'Consult an installed native collaborator with its tools and permissions. secretary: live Gmail/actions; comptable: ledger/budgets/alerts; leadx: Pipeline; cloudx: approved heavy reasoning; main: existing SuperDad workflows including Web reading and coding delegation. Use direct Core tools when sufficient. request starts one async run; status reads its result. Generate one UUID requestId per authorized request and retain it across all retries. Poll status; dispatch/running/uncertain is NOT completion. Never replace an uncertain request. Include the full owner request and relevant context. Mail sending and destructive actions require explicit owner authorization; existing specialist approvals and heavy-work admission remain in force.',
+  tool('consult_team', 'Consult an installed collaborator with its own tools and permissions. Ask secretary about current mail, comptable about the ledger, budgets and alerts, leadx about Pipeline, and cloudx for approved heavy reasoning. Use direct Core tools when sufficient. Generate one UUID requestId per authorized request and retain it across all retries. request starts one async run. Poll status with the same requestId. Only completed confirms a result. Never replace an uncertain request. Include the full owner request and relevant context. Mail sending and destructive actions require explicit owner authorization. Existing specialist approvals and heavy-work admission remain in force.',
     { action: { type: 'string', enum: ['request', 'status'] }, requestId: { type: 'string', format: 'uuid' },
-      member: { type: 'string', enum: ['secretary', 'comptable', 'leadx', 'cloudx', 'main'] }, question: string(8000) }, ['action', 'requestId'], false),
+      member: { type: 'string', pattern: '^[a-z][a-z0-9_-]{2,39}$' }, question: string(8000) }, ['action', 'requestId'], false),
 ];
 const bad = message => Object.assign(new Error(message), { code: 'INVALID_ARGUMENTS' });
 const bounded = (value, max, fallback) => value === undefined ? fallback : Number.isInteger(value) && value >= 1 && value <= max ? value : (() => { throw bad('Invalid limit'); })();
@@ -122,6 +127,10 @@ function homeAssistant({ action, device, room, command, brightness }) {
   throw bad('Choose list, a read of one device or room, or one command for one device.');
 }
 const HANDLERS = {
+  pipeline_brief: input => require('./pipelineBrief').operate(input),
+  ...require('./youtubeTools').handlers,
+  control_presentation: require('./presentationControl').issue,
+  model_status: () => require('./conversations/hermesModelStatus').ownerModelStatus(),
   pipeline_executors: input => require('./pipelineCodingAutonomyService').readExecutorRegistry(input),
   task_route: input => require('./routing/readTaskRoute')(input),
   home_assistant_plug: ({ device }) => require('./homeAssistantPlug').readPlug({ device }),
@@ -170,6 +179,28 @@ const HANDLERS = {
   },
 };
 
+function consultationDescription(description, routes) {
+  if (!routes.length) return 'Consultations unavailable. Only poll status of existing requests.';
+  const main = routes.find(row => row.member === 'main');
+  const readers = routes.filter(row => row.access === 'read').map(row => row.member);
+  if (main?.runtime === 'openclaw' && main.configured) {
+    description += ' When available, main supports SuperDad workflows including Web reading and coding delegation.';
+  } else if (main?.configured) {
+    description += ' Ask main to assess the supplied context using its available tools.';
+  }
+  if (routes.some(row => row.member === 'reviewer')) {
+    description += ' Ask reviewer for an independent technical review of the supplied text or diff.';
+  }
+  for (const route of routes.filter(row => row.names)) {
+    description += ' Ask ' + route.member + ' (' + route.names.join(', ') + ') about ' + route.expertise + '.';
+  }
+  if (readers.length) {
+    description += ' Read-only consultations for ' + readers.join(', ')
+      + '. Use these for information only. Keep edits, sends, approvals and task assignments in their authorized workflows.';
+  }
+  return description;
+}
+
 async function handleOwnerMcp(message, deps = {}) {
   const id = message?.id ?? null;
   const reply = result => ({ jsonrpc: '2.0', id, result });
@@ -180,7 +211,18 @@ async function handleOwnerMcp(message, deps = {}) {
   if (message.method === 'ping') return reply({});
   const tools = personalCanReadFamily()
     ? TOOLS.map(item => item.name === 'personal_memory' ? personalMemoryTool(true) : item) : TOOLS;
-  if (message.method === 'tools/list') return reply({ tools });
+  if (message.method === 'tools/list') {
+    const routes = describeRoutes();
+    const members = routes.map(row => row.member);
+    return reply({ tools: tools.map(item => {
+      if (item.name !== 'consult_team') return item;
+      const schema = item.inputSchema;
+      return { ...item,
+        description: consultationDescription(item.description, routes),
+        inputSchema: { ...schema, properties: { ...schema.properties,
+          member: members.length ? { type: 'string', enum: members } : { type: 'string', maxLength: 0 } } } };
+    }) });
+  }
   if (message.method !== 'tools/call') return error(-32601, 'Method not found');
   const { name, arguments: input = {} } = message.params || {};
   const definition = tools.find(tool => tool.name === name);

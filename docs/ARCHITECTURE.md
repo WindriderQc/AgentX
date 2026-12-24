@@ -46,8 +46,9 @@ coverage and explicit continuation independently of producer update schedules.
 
 Native operational jobs use one server supervisor for recurrence and effect
 receipts. Core provides bounded status and controls through its existing SSH
-bridge. The Automations catalogue reads each native scheduler directly; its Calendar
-view reuses Cluster Schedule and the existing resource projections.
+bridge. The Automations catalogue combines supervisor observations and declarations
+with the Core backup schedule. The orbit view projects enabled jobs from this
+catalogue. The Calendar view reuses Cluster Schedule and its resource projections.
 Calendar recurrence is a read-only projection of its native owner. Local collectors and
 verified off-host transfers execute beside their data. A lost launch/result
 retains its identity and blocks replacement. See [operational jobs](OPERATIONS_JOBS.md).
@@ -88,7 +89,9 @@ agentx skill and qualification of existing API/MCP connections.
 Personal Nestor can also select the optional Hermes native runtime while keeping
 the same local voice and avatar surface. Core retains its session dispatch fence,
 visible transcript and terminal receipts; Hermes retains its native execution
-session. Family does not select this backend. See [Hermes conversation](HERMES_CONVERSATION.md).
+session. Family can select its own Hermes API and turn-bound local provider.
+Core keeps the family context, grants, guardian and tool execution. See
+[Hermes conversation](HERMES_CONVERSATION.md#dedicated-local-family-profile).
 
 A capability (ledger, mail triage rules, tasks) lives in Core. An agent is an
 isolation boundary in the harness: its own tools and permissions, memory,
@@ -128,7 +131,7 @@ has request-scoped admission; Coding Team freezes the native capacity model
 for each attempt. See [Studio setup](DSH_RESUMPTION.md).
 
 The Coding Team uses a Core-owned executor registry rather than treating its
-harness as the scheduler. Executors may use DSH or OpenCode behind the same
+harness as the scheduler. Executors may use DSH, Hermes or OpenCode behind the same
 host-control protocol; request receipts bind every follow-up to the original
 executor. For an approved autonomous task, Core persists a dependency-aware
 code-step DAG, fans independent non-overlapping steps out to other executors,
@@ -557,6 +560,14 @@ enforces it after computing the effective sharing set. Existing admissions
 remain recoverable and release through their original owners. This setting
 does not stop a running batch or change a pin.
 
+The default `AGENTX_BENCHMARK_PROTECTED_MODE=pinned-judge` allows this
+sharing. For devices that also run real-time services such as speech,
+set `AGENTX_BENCHMARK_PROTECTED_MODE=reserved` in both services. New
+batches and grading replays must select other endpoints even when the
+judge matches the pin. Core includes shared endpoints in the physical
+resource check and applies this policy to separate judge workloads too.
+This keeps a gap between spoken questions from admitting a long generation.
+
 Content writes and erasure share a durable Mongo owner fence, including across
 Core workers. Erasure closes admission before waiting for an existing writer,
 then deletes the owner's pages, payload chunks and exchange packets. It leaves
@@ -838,7 +849,9 @@ Private native Household creates use the same binding. ComfyUI only executes
 bounded server-owned graphs; callers cannot submit arbitrary workflows.
 
 The Atelier's optional imageX surface delegates bounded text advice and planning
-to Hermes through a gateway-authenticated OpenClaw plugin route. Core stores
+to Hermes through the private studio socket or a configured legacy relay.
+Core inspects explicitly selected references locally through the same pinned
+vision capability that supplies descriptions for text-only gateway models. Core stores
 sessions, transcript and operational evidence in its canonical Conversation
 capability under `image-workshop`; the harness is an execution adapter. The UI
 applies a validated proposal explicitly before normal image creation. Core

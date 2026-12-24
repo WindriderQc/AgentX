@@ -71,10 +71,13 @@ Unavailable means the provider could not return the source; it does not certify
 preservation, analysis or eligibility for mailbox cleanup.
 
 `openclaw_gmail_secretary_watchdog.py` retains the stale-review, resumable
-mailbox and auto-disabled-job handling. It requires explicit `--account`,
-`--triage-job-id` and `--watchdog-job-id`; executable, audit/keyring paths and
-cadences are configurable. It can edit those selected native schedules, so it is
-not launched automatically by AgentX. Preserve deliberate owner pauses.
+mailbox and auto-disabled-job handling. It requires explicit `--account` and
+`--triage-job-id`. Choose one owner. The native OpenClaw cron command uses
+`--watchdog-job-id`. The [Operations worker](../../docs/OPERATIONS_JOBS.md#secretary-health)
+uses `--operations-legacy-id` to verify that the former watchdog is paused
+and idle before probing Gmail or adjusting triage. Operations records each
+failure and does not need OpenClaw's periodic non-error exit. Preserve
+deliberate owner pauses.
 
 No old installer containing private job IDs, contact prompts, or account paths is
 shipped. Configure the existing native job after reviewing its current state,
@@ -152,9 +155,12 @@ next try. See [personal dossier review](../../docs/SECRETARY_DOSSIER_REVIEW.md).
 Dad's desk shows the job's progress from `secretary_mail_desk.py
 catchup` (counts only). `--instructions-file` adds private
 owner instructions kept outside Git (for example which correspondence matters).
-While `catchup.lock` is fresh, `native_next` only collects new mail and returns
-`empty`, and the watchdog no longer holds triage at catch-up cadence for deep
-review. `--status` prints `catchup-status.json`: phase, per-lane counts,
+While `catchup.lock` is fresh, `native_next` leaves review to the catch-up job.
+During its single verified live dispatch, the cursor returns `empty` with
+`catchup: true` and pending counts without collecting or issuing another page.
+The original request stays fenced. An unconfirmed response, stale owner or
+mismatched dispatch still blocks review. The watchdog no longer holds triage
+at catch-up cadence for deep review. `--status` prints `catchup-status.json`: phase, per-lane counts,
 proposals, pages per hour, ETA, pause reason and last error, never content.
 
 ```bash
@@ -1177,15 +1183,19 @@ without a message selection is refused and must refresh. The native `gog`
 installation must support `gmail messages search` with `nextPageToken` and
 `gmail batch modify`; there is no whole-thread mutation fallback.
 
-Use the same external `GMAIL_SECRETARY_ACCOUNT`, `GMAIL_SECRETARY_GOG` and
-`GMAIL_SECRETARY_KEYRING_FILE` settings as the evidence collector, or explicit
-CLI options. `GMAIL_SECRETARY_TIMEZONE` defaults to UTC. When no CLI or environment override is supplied, the helper reads the existing
-`gmail-secretary` plugin settings from `~/.openclaw/openclaw.json` (or
-`OPENCLAW_CONFIG_PATH`) on its native host. The OpenClaw profile remains the
-account/keyring authority; Core does not copy credentials into SSH commands.
+Install the sibling `integrations/google/agentx_google.py` with the desk
+helper. The [shared Google connection](../../docs/PERSONAL_CALENDAR.md#shared-google-connection)
+in `~/.config/agentx/google.json` supplies the credential host's settings.
+Explicit CLI options take precedence over `GMAIL_SECRETARY_ACCOUNT`,
+`GMAIL_SECRETARY_GOG`, `GMAIL_SECRETARY_KEYRING_FILE`, `GMAIL_SECRETARY_TIMEZONE`
+and `GMAIL_SECRETARY_ROOT`, which override the file. An invalid file
+refuses the request. Only when it is absent does the desk consult the
+`gmail-secretary` plugin settings in `~/.openclaw/openclaw.json` or
+`OPENCLAW_CONFIG_PATH`. Core keeps credentials out of SSH commands.
 
-Core uses `OPENCLAW_INVENTORY_SSH_TARGET` and an explicit
-`SECRETARY_MAIL_REMOTE_ROOT` (falling back to `CODING_DISPATCHER_REMOTE_ROOT`).
+Core uses `SECRETARY_MAIL_SSH_TARGET` and `SECRETARY_MAIL_REMOTE_ROOT`.
+The respective legacy defaults are `OPENCLAW_INVENTORY_SSH_TARGET` and
+`CODING_DISPATCHER_REMOTE_ROOT`.
 The root must be the canonical checkout on that host. With no native settings,
 mail actions report unavailable while the rest of the desk remains usable.
 Personal Secretary routes are accessible through the private LAN without a

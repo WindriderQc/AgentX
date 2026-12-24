@@ -42,6 +42,24 @@ describe('protected benchmark hosts at Core admission', () => {
     await expect(service.acquireWorkload({ ...request, hosts: [cpu] })).resolves.toMatchObject({ acquired: true });
   });
 
+  test.each([
+    ['shared pin', shared],
+    ['second reserved endpoint', { ...request, hosts: ['http://voice:11434'] }],
+    ['shared alias', { ...shared, hosts: [alias], sharedHosts: [alias], judges: [{ ...judge, host: alias }] }],
+    ['secondary judge', { ...request, hosts: [cpu], judges: [judge] }],
+    ['judge workload', { ...request, kind: 'judge' }],
+    ['recovery with a new identity', { ...request, kind: 'judge-recovery' }],
+    ['qualification', { ...request, kind: 'tool-capability-qualification' }]
+  ])('reserved mode keeps %s off the conversation and speech GPUs', async (_case, input) => {
+    process.env.AGENTX_BENCHMARK_PROTECTED_HOSTS += ',http://voice:11434';
+    process.env.AGENTX_BENCHMARK_PROTECTED_MODE = 'reserved';
+    await expect(service.acquireWorkload(input)).resolves.toMatchObject(blocked);
+    expect(await RuntimeCoordination.countDocuments({ 'workloads.0': { $exists: true } })).toBe(0);
+    await expect(service.acquireWorkload({ ...request, hosts: [cpu] })).resolves.toMatchObject({ acquired: true });
+    await expect(service.acquireInference({ principal: 'conversation', requestId: 'voice-turn', host,
+      model: judge.model, runtimeOptions: { num_ctx: judge.numCtx } })).resolves.toMatchObject({ acquired: true });
+  });
+
   test('an exact shared judge can coexist with a normal turn but cannot claim the host', async () => {
     const receipt = await service.acquireWorkload(shared);
     expect(receipt).toMatchObject({ acquired: true, sharedHosts: [host] });

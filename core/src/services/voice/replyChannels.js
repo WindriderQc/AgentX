@@ -108,7 +108,7 @@ function spokenTable(lines) {
   return lines.map(row => row.replace(/^\s*\||\|\s*$/g, '').split('|').map(cell => cell.trim()).filter(Boolean).join('. ')).join('\n');
 }
 
-function createReplyChannels({ allowSecrets = false, allowMath = false, allowPages = false, canonicalPageTitles = false, pageTarget = null, pageCatalog = screenPages, reservedViews = null, answerForPage = null, projectCompletedSpeech = null, language = 'fr', readAloud = false, allowLegacyReport = false, onSay = () => {}, onShowStart, onShow = () => {}, onWritten = () => {}, onConsult = () => {} } = {}) {
+function createReplyChannels({ allowSecrets = false, allowMath = false, allowPages = false, canonicalPageTitles = false, pageTarget = null, pageCatalog = screenPages, reservedViews = null, answerForPage = null, projectCompletedSpeech = null, language = 'fr', readAloud = false, speakFullLists = false, allowLegacyReport = false, onSay = () => {}, onShowStart, onShow = () => {}, onWritten = () => {}, onConsult = () => {} } = {}) {
   const lang = languageOf(language);
   const display = [];
   // Ordered, safe presentation evidence. Raw model protocol and hidden reasoning
@@ -244,6 +244,9 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
       speakProse(spokenTable(lines.filter(spokenPresentation.hasSafetyContent)) + '\n', false); return;
     }
     if (kind === 'list') {
+      // Keep the same written card and token filtering. A deferred reader can
+      // distinguish prose bullets from patch lines only before summarization.
+      if (speakFullLists) { speakProse(body + '\n', false); return; }
       say(listSummary(lines, lang), false);
       if (shown) say((lang === 'en' ? 'The full list is on screen.' : 'La liste complète est à l’écran.') + '\n', false);
     } else if (shown) say(screenCue(true) + '\n', false);
@@ -423,6 +426,8 @@ function storedDisplay(display = []) {
   return display.map(block => block.kind === 'secret'
     ? { id: block.id, kind: 'secret', title: block.title, body: '', redacted: true }
     : { id: block.id, kind: block.kind, title: block.title, body: block.body,
+      ...(block.kind === 'video' && Array.isArray(block.choices)
+        ? { choices: block.choices.slice(0, 5).map(({ id, title }) => ({ id, title })) } : {}),
       ...(block.partial ? { partial: true } : {}),
       ...(block.key && (block.kind === 'text' || block.source === 'family-task') ? { key: block.key } : {}),
       ...(block.kind === 'image' ? { source: block.source || '', status: block.status || 'missing', image: block.image || null,

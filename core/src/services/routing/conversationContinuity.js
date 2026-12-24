@@ -11,7 +11,7 @@ const familyActivity = require('./familyActivity');
 const familyPreference = require('./familyPrimaryPreference');
 const familyHandoff = require('../conversations/familyHandoff');
 const { remoteModel } = require('./localToolOffer');
-const { activeRun, sameActiveRun, interactiveRequest } = require('./conversationIntent');
+const { activeRun, sameActiveRun, interactiveRequest, nativeRelayLimit } = require('./conversationIntent');
 
 const ENV = 'AGENTX_CONVERSATION_CONTINUITY_JSON';
 const SAFE_REFUSALS = new Set(['PRINCIPAL_MODEL_UNAVAILABLE', 'BENCHMARK_CLAIM_ACTIVE',
@@ -40,6 +40,12 @@ function safeRefusal(error) {
   return SAFE_REFUSALS.has(error?.code) || error?.ollamaRequestNotSent === true || error?.cause?.ollamaRequestNotSent === true;
 }
 
+function imageReservation(error) {
+  const failure = error.failure;
+  return error.code === 'RUNTIME_INFERENCE_ADMISSION_DENIED' && failure?.cause === 'workload_reserved'
+    && familyHandoff.categoryFor({ occupied: safeOccupation(failure), cause: failure.cause, holder: failure.holder }) === 'image_reserved';
+}
+
 function requireResult(result) {
   if (!result || typeof result.ok !== 'boolean') throw Object.assign(new Error('Native inference result is unverified'),
     { code: 'INFERENCE_UPSTREAM_UNAVAILABLE', statusCode: 502 });
@@ -64,6 +70,10 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       || options.contentRetention === 'ephemeral' || request.exclusiveHost || options.exclusiveHost) return null;
     const signal = options.signal;
     const family = Boolean(options.requireOccupied && options.familyInstructions && !options.observeOccupation);
+    // Household shows attribution separately. External gateways still need the fallback notice.
+    const directReply = family || options.directRelay === true;
+    const textGuardian = family && options.familyDialogue && options.dialogueChannel === 'text'
+      && options.taskRoute && options.allowUnavailable && !options.requiresFamilyPrimary;
     function unavailable(detail, reason, refusal, category) {
       return statusResult(request, detail, reason, refusal,
         family ? familyHandoff.limitation(reason, category, options.speechLanguage) : null, category);
@@ -130,8 +140,10 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
           ...(options.dialogueHistory && { dialogueHistory: { ...options.dialogueHistory, laneContext: target.topology?.laneContext } }),
           requireIdleHost: Boolean(options.requireOccupied && !options.observeOccupation),
           ...(target.topology && { topology: target.topology }),
-          // A scoped voice guardian can answer a proven workload reservation immediately.
-          retry: { enabled: false, ...(options.requireOccupied && options.relayHostKey && { skipInteractiveWait: true }), ...extraRetry },
+          // Voice has a scoped guardian. Family text only skips the yield wait
+          // for a verified image reservation on this turn's principal.
+          retry: { enabled: false, ...(options.requireOccupied && options.relayHostKey && { skipInteractiveWait: true }),
+            ...(textGuardian && { skipWorkloadWait: imageReservation }), ...extraRetry },
           conversationContinuity: { state: 'primary', reason: null, limited: false, contextReduced: false }
         });
         return requireResult(await executePrimary());
@@ -166,6 +178,10 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
         && options.familyInstructions && options.busyWeatherReply) {
       signal?.throwIfAborted();
       return statusResult(request, '', 'family_weather', primaryRefusal, options.busyWeatherReply);
+    }
+    if (occupation && options.directRelay === true) {
+      const limit = nativeRelayLimit(dialogue.messages);
+      if (limit) return statusResult(request, limit.text, limit.reason, null, limit.text);
     }
     const reason = occupation ? (occupation.authority === 'hermes' ? 'hermes_active' : 'native_active') : reasonOf(failure);
     let familyCategory = family
@@ -213,12 +229,9 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
         if (!resident || resident.remote_model || resident.remote_host || remoteModel(resident.name || resident.model)
             || Number(resident.context_length) !== Number(pin.contextSize)) continue;
       } catch { if (signal?.aborted) signal.throwIfAborted(); continue; }
-      const notice = family ? '' : options.requireOccupied
-        ? [options.relayGreeting, options.speechLanguage === 'en'
-          ? `The guardian is answering while Nestor is ${occupied ? 'busy' : 'unavailable'}.`
-          : `Le gardien prend le relais. Nestor est ${occupied ? 'occupé' : 'indisponible'}.`].filter(Boolean).join(' ')
+      const notice = directReply ? ''
         : `Message automatique d’AgentX — Petit contretemps : Nestor passe en mode de secours local avec son gardien, avec un contexte récent réduit et sans outils d’action. ${status}`;
-      const reduced = reducedRequest(dialogue, { ...policy, model: pin.model,
+      const reduced = reducedRequest(dialogue, { ...policy, model: pin.model, directReply,
         contextSize: Number(pin.contextSize), status: familyCategory === 'unknown' ? '' : status, presentation: options.relayPresentation, familyInstructions: options.familyInstructions,
         familyDialogue: options.familyDialogue, relayTools: options.relayTools });
       // A later resident pin can have a larger window. No call has been sent.
@@ -241,7 +254,7 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
           retry: { enabled: false } });
         const received = decorate(requireResult(result), { notice, continuity });
         if (options.relayTools && reduced.messages && options.requireOccupied) received.relayContinuation = require('./conversationRelayContinuation').createRelayContinuation({
-          reduced, target, execute, options, hostUrl, routing, continuity, maxInputChars: policy.maxInputChars, observeFamilyOccupation, occupation, signal, notice,
+          reduced, target, execute, options, hostUrl, routing, continuity, maxInputChars: policy.maxInputChars, observeFamilyOccupation, occupation, signal,
           requireOccupation: occupied });
         return received;
       } catch (error) {

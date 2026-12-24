@@ -183,11 +183,21 @@ in the run's overall figures but not in the judge's validation for its
 category. Changing the set changes its fingerprint, so every judge has to be
 calibrated again before its grades qualify.
 
-A judge **qualifies** on ordering, because the product ranks models: ordering
-with ties at half ≥ 85 %, MAE ≤ 1.5, every reference answer at full marks, and
-no failed attention probe. Absolute agreement and correlation are diagnostics;
-on the authored set, the judge with the best absolute agreement was the worst at
-ordering. The response names the criteria and which ones a run failed.
+A judge **qualifies** after scoring every reference with ordering accuracy
+of at least 85 % (half credit for ties), MAE at most 1.5 and no failed
+attention probe. A response identical to its expected answer must also
+receive 10 within the case tolerance. The default tolerance is one point,
+so 9 passes and 8.9 fails. Absolute agreement and correlation are diagnostics.
+The response names the criteria and which ones a run failed.
+
+New runs compare the limits before rounding the displayed averages.
+The report and the saved metrics include `qualification_counts`. Error is
+summed in tenths of a point, the precision of the per-case grades. An
+ordered pair earns two half-points and a tie earns one. For example,
+64.6 points of error over 43 cases exceeds 1.5, even though the displayed
+MAE is 1.50. Category validation uses the same precision. Prior records
+without these counts keep their original decisions, including when
+recovering a lost publication acknowledgement.
 
 ## Grader qualification and the qualification card
 
@@ -231,6 +241,230 @@ thresholds are to be confirmed on human-graded references. A calibration item wi
 `reference_tests` is executed like any coding prompt; without a runner it is
 reported as incomplete, never silently judged.
 
+### Resumable accuracy calibration
+
+For a shared host, an operator can run the complete accuracy calibration
+in slices of one to four references. The server scores the next contiguous
+range of the authored suite. Earlier diagnostics cannot enter the series.
+A missing grade or a failed attention check stays in the final report.
+The ordinary calibration and the series share the same case scorer,
+ordering calculation, thresholds and qualification registry.
+
+Use a separate Core operator dispatch for each slice, with a stable series
+ID and a fresh request ID. Both identifiers use a lowercase alphanumeric
+or hyphen prefix of up to 48 characters, a hyphen and 32 lowercase hex
+digits. The diagnostic queue request uses the request ID as its key,
+the exact judge endpoint as its only host and a title starting with
+`Calibration ` followed by the SHA-256 digest of the compact, recursively
+key-sorted JSON object containing `seriesId`, `requestId`, `offset`, `count`
+and `judge`. The judge requires explicit `host`, `model`, `num_ctx`,
+`num_predict`, `timeout`, `temperature`, `seed`, `think`, `max_retries`
+and a single vote with `voting_count` set to 1.
+
+To evaluate the revised instructions before adopting them, an operator may
+include `judge.scorerVersion` with the exact value `2.25.0-rc.2` on every
+slice of a new series. Omitting the field selects the active scorer. Core's
+intent hash covers the choice. The series, its receipts and its qualification
+record keep that version. The model's execution settings stay identical.
+A candidate record cannot replace a current qualification, authorize a replay
+or change the leaderboard. Read the verdict by its qualification ID.
+
+The second candidate places the evaluation question before the material
+to assess on every binary call. Each question retains the same task,
+reference, response, answer options and retry rules. Both known-answer
+probes still run. A valid wrong verdict remains a failed check.
+
+For a diagnostic before a full run, select `diagnosticSuite: "transfer-v1"`
+with the candidate version on every slice. The optional selector belongs
+in `judge` for a single series or in **both** judges' `settings` when
+planning a pair. This fixed set contains twelve synthetic cases across
+agent tasks, reasoning and translation. Its prompts and answers are
+distinct from the official references. Its target scores are authored
+expectations, not independent human ratings. Keep the set fixed for both
+judges. Once the cases have informed a change, use a new held-out set to
+measure transfer again.
+
+Read the completed series by ID. Its `diagnostic` includes the summary,
+`qualificationFailures` under the same thresholds, and per-case scores
+and probe verdicts without response text. The diagnostic always has a
+null qualification ID. It cannot authorize regrading or blind controls.
+Start the official run with a separate campaign ID and omit
+`diagnosticSuite`. The official run uses the original reference set only.
+
+After a successful candidate run that validates math, the operator can
+submit the existing blind controls with that exact candidate version,
+qualification and temporary judge profile. The control request requires
+an empty source list. Its receipt under `GET /api/benchmark/grade-replays/:requestId`
+reports the eight readings and verdict. Its suite fingerprint includes the
+candidate version. This diagnostic cannot satisfy the active blind check.
+
+Both versions use the same references, criteria, weights, caps and qualification
+thresholds. The candidate asks the judge to assess one property at a time.
+Conditional checks first test whether their condition holds. Counted checks
+count only the requested units. The same instructions and evidence accompany
+ordinary questions and known-answer probes. An ambiguous binary answer gets
+one constrained retry. A missing probe answer leaves that reading incomplete.
+Checks against a reference require evidence in the submitted answer. A
+diagnosis alone earns no credit for implementing a fix. Omitting a fact can
+lose coverage credit but only incompatible claims constitute a contradiction.
+
+After Core dispatch, add `queueRequestId` and `dispatchId` to that object
+and POST it to `/api/benchmark/judge/calibration-series`. The first offset
+is zero. Poll `GET /api/benchmark/judge/calibration-series/:seriesId`.
+An accepted worker continues after the HTTP response. Only the cursor
+and receipts are public to the operator during the series. Wait for the
+native release, restore the original host state and finish the Core job
+before planning the next slice at the returned offset.
+
+A retry with the same identities reads the existing operation. A confirmed
+refusal before scoring allows a new dispatch at the same offset. Changed
+settings, judge artifacts, runtimes, reference sets or scorers cannot enter
+a running series. Failed slices stop advancement. A judge execution
+contract mismatch discards the entire slice. Once the running series
+already has a frozen contract, a new dispatch may resume at that same
+offset after both native release and the original Core queue termination
+receipt are verified. The failed attempt stays in the series. Existing
+case scores, including failed attention controls, are immutable.
+Reconcile a lost reply by series and request ID. Never replace a running
+or uncertain request.
+
+If a judge connection closed with `JUDGE_INFERENCE_TERMINALITY_UNKNOWN`,
+finish native recovery and close the original failed queue dispatch first.
+Send the original slice body to
+`POST /api/benchmark/judge/calibration-series/reconcile`. This operation
+requires a matching resolved workload journal, restored Core admission
+and terminal queue receipt for the exact dispatch. It only settles an empty
+last slice after a verified prefix. It preserves the error and records
+the admission ID and receipt digest. It cannot generate a verdict, change
+the cursor or start inference. Read the series after a lost reply. A repeated
+reconciliation returns the settled series. Resume with a new queue dispatch
+at the unchanged offset once the step is failed with a verified settlement.
+Use the same judge settings and reference set. The first dispatch after
+settlement warms a cold judge under its own admission before the verdict
+timer starts. It keeps existing residents, uses the frozen context and
+does not add a score. Include this warmup in the reserved window.
+
+If publication was interrupted after the final
+release, repeating the identical final POST recovers the preallocated
+record ID. Only a completed series produces a qualification record, which
+can report either success or failure. The ordinary category, independence
+and blind reasoning requirements still apply.
+
+### Place two calibration series
+
+An operator can ask Benchmark to place two explicit judges on a set of
+approved hosts. Both planning calls below are read-only. They leave the
+existing calibration routes and manually scheduled series available.
+Deploy the matching Core and Benchmark versions together before using
+a resident judge. Core preserves the pin's load options on all judge
+calls, including the three reference checks.
+
+1. POST to `/api/benchmark/judge/calibration-series/plan` with these four fields.
+
+   | Field | Meaning |
+   | --- | --- |
+   | `campaignId` | A new stable identifier in the series ID format above. Its prefix is also the prefix of the operator request keys. |
+   | `hostIds` | One to eight distinct configured host IDs, in preference order. Include only machines assigned to this work. |
+   | `judges` | Two objects, each with `digest` (64 lowercase hex digits, different artifacts) and `settings` (the explicit judge fields above except `host`). Use the same scorer selector for both. |
+   | `estimatedMinutes` | Integer from 1 to 30 per slice, including load and restoration. |
+
+   Benchmark checks fresh Core status, the queue, protected devices, current
+   residents, installed artifact digests and execution contracts. It considers
+   both assignments before choosing the hosts. An eligible CPU can have one
+   temporary slot beside a permanent pin, a single empty dedicated slot or
+   the exact pinned judge. A mapped GPU requires the exact resident judge
+   entirely in VRAM. A second GPU resident must match its permanent pin too.
+   An idle CPU with all slots assigned to other models stays unavailable.
+
+2. Check `data.mode` and per-host `diagnostics` in judge order. A blocked
+   result has no plan. Parallel placement requires distinct non-loopback
+   IPv4 machines and disjoint resources in Core. Use the same canonical
+   address for all services on a machine. Other compatible pairs alternate.
+   Save `data.plan` privately before any submission. It binds both assignments,
+   settings, devices, reference set, scorer, runtime contracts and pins.
+   This includes the thread and draft settings of every pin, including a
+   neighboring resident. A draft count of zero explicitly disables drafting.
+   Its fingerprint detects accidental changes. It grants no authority.
+
+3. POST that exact plan to `/api/benchmark/judge/calibration-series/next`.
+   This rechecks the chosen endpoints and reads each series. It returns
+   zero, one or two `intents`. Each has its own queue fields and slice body.
+   Each independent machine can advance while its peer is waiting. A shared
+   machine serves the less advanced series first. The first slice has one
+   reference and later slices have at most two. A machine rests for 125
+   seconds after the terminal Core receipt, including between judges.
+
+4. For every approved intent, supply its `queue` fields to the
+   [operator executor](../../docs/HEAVY_WORK_QUEUE.md#custom-coding-work)
+   with the coding source, allowed window and a separate private receipt
+   path. Check local maintenance ownership, machine headroom and other
+   service priorities. Keep separate operator state per series and request.
+   After native dispatch, add the two Core IDs to `body` and use the existing
+   series POST. Keep the returned `judge.placement` intact on every slice.
+   The intent hash covers this proof. A changed pin, device mapping or
+   execution contract can refuse even the first slice before inference.
+   A pinned judge remains loaded. Restore any temporary slot through the
+   native owner, verify the exact residents and close the original job.
+
+5. Repeat step 3 using the saved plan. After a lost reply, reconcile the
+   same request in Core and Benchmark. An open or uncertain dispatch never
+   authorizes a replacement. After a confirmed pre-scoring refusal or a
+   natively discarded empty attempt with a verified failed Core receipt,
+   the planner can propose up to two single-reference retries at that cursor.
+   `review` requires operator inspection. Never move a started series to a
+   different host. Read the final qualification by series ID. Replay and
+   blind-control eligibility remain independent checks.
+
+If a window expires before dispatch, inspect the original request in Core.
+An expired reservation or a terminal job without a matching series step
+returns `review` while visible in the queue. An archived key still belongs
+to its original job. Preserve the original IDs and use the native operator
+to cancel a missed, unstarted window. After confirming authorization for
+a new window, send the saved plan to `/next` with a top-level
+`expiredQueueIds` array alongside `manifest` and `planFingerprint`.
+Keep the same IDs on later calls, up to eight IDs per plan. Benchmark
+rereads Core by ID, including archives. Only a matching
+`window_expired_before_start` cancellation without dispatch or operation
+evidence yields a distinct stable request key for the same slice. This
+neither changes the series nor consumes a scoring attempt. The operator
+must still submit the new window and obtain admission.
+
+### Temporary CPU judge for stored answers
+
+Read `GET /api/benchmark/grade-replays/judge-profile/:seriesId` after the
+first released slice. This operation checks the frozen judge execution
+profile and the permanent pin on a two-slot CPU host. It performs no
+generation or reservation. Its fingerprint covers the series, judge
+contract, context, host and original pin including its digest. The slot
+may still be occupied by calibration. The fingerprint remains stable as
+the series advances. A ready profile grants no grading authority.
+
+For an eligible replay add `temporaryJudge` containing only `seriesId`
+and `profileFingerprint` to the usual grade replay body and its queue
+intent hash. The worker requires the completed series, its current
+successful qualification, applicable categories, an independent judge
+and a free second slot. Blind controls use the same admission protocol.
+The ordinary shared path stays unchanged when this field is absent.
+
+The worker takes exclusive workload admission and a native Benchmark
+host claim for one small batch. It checks the exact pre-claim resident,
+renews the claim during scoring and requires Core to restore that
+snapshot before releasing admission. Only jobs with both receipts can
+contribute grades or authorize blind reasoning. An uncertain outcome
+requires reconciliation by the original request ID.
+
+When recovery records the same Core release before the worker, the worker
+accepts the identical receipt for its own admission. For an older temporary
+judge replay left uncertain with `WORKLOAD_ADMISSION_RELEASE_RECONCILIATION_PENDING`,
+first verify termination and restoration and close the original queue
+dispatch as failed. Submit the original request body unchanged to
+`POST /api/benchmark/grade-replays/reconcile`. Benchmark checks the queue
+receipt and the resolved native workload journal independently. Only an
+empty grading attempt can release its source reservations. Its original
+error and finish time remain visible in storage. Repeating this call
+returns the same failed receipt. Grading requires a new queued request.
+Blind controls and reasoning-only reviews are ineligible.
+
 ### Native inference interruption
 
 A managed standalone calibration stops when its inference times out without a
@@ -240,7 +474,7 @@ inference admission. These failures propagate through binary votes, reference
 scoring, and calibration cases; they are not unreadable answers or host-busy
 retries. No partial calibration is published as a qualification.
 
-Disconnecting the calibration caller aborts its shared judge signal. The owner
+Disconnecting a synchronous calibration caller aborts its shared judge signal. The owner
 hands uncertain admission to durable recovery and drains its heartbeat rather
 than releasing the admission without proof. This handoff is not evidence that
 the native generation has stopped or that recovery has completed.

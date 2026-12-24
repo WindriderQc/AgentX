@@ -15,6 +15,11 @@ globalThis.AgentXImageExpert = { mount({ getContext, apply, restoreBrief, prepar
   const signature = () => { const { references, ...context } = getContext(); return JSON.stringify(context); };
   const uncertainInspection = turn => turn?.inspection?.state === 'unknown';
   const unresolvedInspection = () => sessionFence ? { inspection: sessionFence } : turns.find(uncertainInspection);
+  const canInspect = () => metadata?.available && metadata.referenceInspection?.available === true
+    && metadata.referenceInspection.source === 'agentx-vision';
+  const inspectionUnavailable = () => metadata?.available
+    ? 'AgentX reference inspection is unavailable. Your draft is kept and you can still ask Hermes for text advice.'
+    : 'Reference inspection requires a connection to Hermes.';
   const inspectionWarning = turn => {
     const fence = turn?.inspection;
     if (fence?.state === 'unavailable') return 'The recorded inspection state is unavailable. Another inspection stays disabled until the session can be checked.';
@@ -90,7 +95,8 @@ globalThis.AgentXImageExpert = { mount({ getContext, apply, restoreBrief, prepar
     const inspection = turn.inspection, receipt = $('imagex-inspection-receipt');
     if (receipt) {
       const states = { 'not-requested': 'Text-only advice: selected pixels were not inspected.', prepared: 'Selected references verified; inspection not yet completed.',
-        running: 'Reference inspection in progress.', completed: 'Reference inspection completed through Main; Hermes receives its advisory analysis.',
+        running: 'Reference inspection in progress.', completed: inspection?.nativeReceipt?.source === 'agentx'
+          ? 'AgentX inspected the selected references.' : 'Reference inspection completed.',
         unknown: 'Reference inspection outcome unknown. No replacement was launched.', failed: 'Reference inspection failed. No successful visual advice is claimed.',
         cancelled: 'Reference inspection cancellation requested. Native termination and release require their own receipt.' };
       const selected = (inspection?.references || []).map(value => `Image ${value.position + 1} · ${value.kind} · SHA-256 ${value.sha256}`);
@@ -191,8 +197,8 @@ globalThis.AgentXImageExpert = { mount({ getContext, apply, restoreBrief, prepar
     const current = getContext(), error = inputError(current, message), baseline = signature();
     if (error) { $('imagex-notice').textContent = error; return; }
     if (!current.ready || mode === 'plan' && !current.prompt.trim()) { $('imagex-notice').textContent = 'Write your brief and choose a recipe before asking for a proposal.'; return; }
-    if (inspectReferences && metadata.referenceInspection?.available === false) {
-      $('imagex-notice').textContent = 'The installed specialist needs its reference-inspection update. Your draft is kept; text-only advice remains available.'; return;
+    if (inspectReferences && !canInspect()) {
+      $('imagex-notice').textContent = inspectionUnavailable(); return;
     }
     if (inspectReferences && (!prepareReferences || current.referenceCount < 1 || current.referenceCount > 2 || current.locked)) {
       $('imagex-notice').textContent = 'Choose one or two references and finish the current render before inspecting them.'; return;
@@ -249,7 +255,8 @@ globalThis.AgentXImageExpert = { mount({ getContext, apply, restoreBrief, prepar
     const canRetry = terminal(last) && !uncertainInspection(last) && last.mode === 'plan'
       && !(last.context?.inspectReferences && unresolved);
     $('imagex-recovery').hidden = !canRetry;
-    $('imagex-retry').disabled = !canRetry || working || !ready || !!error || !context.prompt.trim();
+    $('imagex-retry').disabled = !canRetry || working || !ready || !!error || !context.prompt.trim()
+      || (last?.context?.inspectReferences === true && !canInspect());
     const canRestore = canRetry && !context.prompt.trim() && !!last.context?.prompt && !!restoreBrief;
     $('imagex-restore-brief').hidden = !canRestore;
     $('imagex-restore-brief').disabled = working || context.locked;
@@ -266,10 +273,10 @@ globalThis.AgentXImageExpert = { mount({ getContext, apply, restoreBrief, prepar
     $('imagex-send').disabled = working || !ready || !!chatError; $('imagex-plan').disabled = working || !ready || !!error || !context.prompt.trim();
     if ($('imagex-inspect-references')) $('imagex-inspect-references').disabled = working || !ready || !!error || !context.prompt.trim()
       || context.locked || context.referenceCount < 1 || context.referenceCount > 2 || !prepareReferences || !!unresolved
-      || metadata?.referenceInspection?.available === false;
+      || !canInspect();
     if ($('imagex-inspection-help')) $('imagex-inspection-help').textContent = unresolved
       ? inspectionWarning(unresolved)
-      : metadata?.referenceInspection?.available === false ? 'The installed specialist needs its reference-inspection update. Text-only advice remains available and your draft is kept.'
+      : !canInspect() ? inspectionUnavailable()
       : context.referenceCount > 2 ? 'Choose at most two references for inspection.'
       : !context.referenceCount ? 'Attach one or two references to inspect them before refining the brief.'
       : 'Inspect exactly these selected images, then review Hermes’s proposal. Send and Refine remain text-only; Apply and Create are separate actions.';
@@ -382,9 +389,8 @@ globalThis.AgentXImageExpert = { mount({ getContext, apply, restoreBrief, prepar
       if (metadata.dashboardUrl) { $('imagex-official-dashboard').href = metadata.dashboardUrl; $('imagex-official-dashboard').hidden = false; }
       const entries = [['Advice', metadata.routing?.model || 'Model not specified'], ['Route', metadata.routing?.provider || 'Not specified'],
         ['Pricing', metadata.routing?.freeOnly ? 'Free cloud models configured' : 'Per the configured provider'],
-        ['Configured fallback', metadata.routing?.fallbackModels?.join(', ') || 'Not specified'], ['Vision', metadata.referenceInspection?.available === false
-          ? 'Reference inspection unavailable in the installed specialist. Text-only advice remains available.'
-          : 'Optional selected-reference inspection through Main; each consultation records its outcome.']];
+        ['Configured fallback', metadata.routing?.fallbackModels?.join(', ') || 'Not specified'], ['Vision', canInspect()
+          ? 'AgentX can inspect selected images and share the analysis with Hermes.' : inspectionUnavailable()]];
       $('imagex-routing').replaceChildren(...entries.map(([label, value]) => { const row = node('div'); row.append(node('dt', label), node('dd', value)); return row; }));
       for (const file of metadata.resources || []) { const option = node('option', `${file.title}${file.available ? '' : ' · missing'}`); option.value = file.id; $('imagex-resource').append(option); }
       if (!metadata.available) $('imagex-notice').textContent = metadata.message || 'Hermes advice is unavailable. You can compose and generate directly.';

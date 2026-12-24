@@ -234,7 +234,8 @@ function verifyEnvelope(envelope, target, role, input) {
 function estimateReservation(target, request) {
   const turns = target.mode === 'native_agent' ? target.nativePolicy.maxTurns : 1;
   const maxTokens = Math.max(1, Number(request.parameters?.maxTokens) || 1) * turns;
-  const promptTokens = target.mode === 'native_agent' || target.api?.name === 'openclaw-model-sdk' ? target.contextWindow * turns
+  const promptTokens = target.mode === 'native_agent' || ['openclaw-model-sdk', 'hermes-codex-responses'].includes(target.api?.name)
+    ? target.contextWindow * turns
     : Math.max(1, Math.ceil(Buffer.byteLength(String(request.input?.prompt || ''), 'utf8') / 3));
   const pricing = target.pricing || {};
   const conservativeInputRate = Math.max(
@@ -392,7 +393,7 @@ async function runExecutor({ entry, request, signal }) {
       child.stdin.end(input);
     });
     if (outcome.code !== 0) {
-      const nativeFailure = /^OPENCLAW_[A-Z_]{1,80}$/.test(outcome.stderr.trim()) ? outcome.stderr.trim() : null;
+      const nativeFailure = /^(?:OPENCLAW|HERMES_SUBSCRIPTION|HERMES_NATIVE)_[A-Z_]{1,80}$/.test(outcome.stderr.trim()) ? outcome.stderr.trim() : null;
       throw publicError('EXECUTOR_FAILED', nativeFailure ? `executor failed: ${nativeFailure}` : `executor exited ${outcome.code}`, 502);
     }
     let result;
@@ -418,7 +419,11 @@ async function runExecutor({ entry, request, signal }) {
       || !safeEqual(actual.environmentFingerprint, entry.observedPins.profileFingerprint)) {
       fail('PIN_DRIFT', 'executor receipt does not match the broker-observed runtime/profile pins', 409);
     }
-    if (result.execution) actual.execution = require('../../shared/executionEvidence').normalizeExecutionEvidence(result.execution);
+    if (entry.target.adapter.name === 'hermes-subscription'
+      && (result.execution?.source !== 'hermes' || result.execution.targetFingerprint !== entry.target.catalogFingerprint)) {
+      fail('EXECUTOR_RESPONSE_MISMATCH', 'missing or mismatched Hermes subscription receipt', 409);
+    }
+    if (result.execution) actual.execution = require('../../shared/executionEvidence').normalizeExecutionEvidence(result.execution, entry.target);
     const output = String(result.output ?? '');
     if (Buffer.byteLength(output, 'utf8') > Number(request.envelope.policies.output.maxBytes)) {
       fail('OUTPUT_LIMIT_EXCEEDED', 'executor result exceeded the WorkerEnvelope output bound', 502);

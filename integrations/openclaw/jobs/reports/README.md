@@ -1,10 +1,10 @@
 # OpenClaw report jobs
 
-Native OpenClaw cron jobs run these scripts on the OpenClaw host and deliver
-their standard output as the scheduled message. Each script reads Core (or
+The configured scheduler runs these scripts and handles delivery of their
+standard output. Each script reads Core (or
 Leantime) over HTTP, prints a bounded plain-text report and exits `0`. Any
-missing credential, HTTP failure or invalid evidence prints one line on stderr
-and exits `1`, so the job fails visibly instead of posting a partial report.
+missing credential or invalid required evidence prints one line on stderr
+and exits `1`. Dark Squad also reports unavailable monitoring sources.
 They only read; none of them changes Core state except `reconcile`, which asks
 Core to refresh due Planning metrics.
 
@@ -20,7 +20,7 @@ outside Git. Core URLs default to the loopback Core (`http://127.0.0.1:3180`);
 | `agentx_planning_ops.py weekly-review` | `/api/reports/weekly-review`, `/api/budget/status` | `AGENTX_OPERATOR_TOKEN` |
 | `openclaw_personal_briefing.py` | loopback `POST /mcp` → `personal_briefing` | none, private owner destination only |
 | `openclaw_morning_briefing.py` | `/api/reports/morning-brief` | none |
-| `openclaw_dark_squad_report.py` | `/api/agent-ops`, `/api/openclaw/status`, `/api/budget/status` | none |
+| `openclaw_dark_squad_report.py` | `/api/agent-ops`, `/api/openclaw/status`, `/api/automations`, `/api/budget/status` | none |
 | `openclaw_leantime_idea_inbox.py` | Leantime JSON-RPC | Leantime API key file |
 
 ## Planning ops
@@ -58,11 +58,20 @@ overdue reconciliation. The report URL defaults to the Core URL plus
 ## Dark Squad supervision
 
 `openclaw_dark_squad_report.py [--base-url URL] [--host-label NAME]` summarises,
-in French, the pipeline counts, live OpenClaw automations, Agent Ops source
+in French, the pipeline counts, active OpenClaw jobs and AgentX reports, Agent Ops source
 health, local and cloud LLM usage, and the disk and memory of the host it runs
 on. The first line reads `ATTENTION` or `OK`. Redirects and routes outside the
 Core origin are refused. `--host-label` (or `AGENTX_REPORT_HOST_LABEL`) names
 the host on the resource line; without it the line reads `Hôte`.
+
+Agent Ops and the runtime status route share Core's native probe. The first
+read allows 45 seconds and subsequent reads allow 20 seconds each. A status
+timeout or an explicitly unavailable probe produces `ATTENTION` with unknown
+gateway and session evidence. Invalid runtime schemas still fail the report.
+An unavailable Operations inventory also produces `ATTENTION`. Only active
+`scheduled-report` jobs count on the AgentX line. A confirmed outcome requires
+the verified scheduled receipt for delivery or intentional silence. A preview
+never counts. The first pending occurrence and runs in progress appear separately.
 
 ## Leantime idea inbox
 

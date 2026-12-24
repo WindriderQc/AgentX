@@ -22,8 +22,8 @@ const SECRETARY_TOOLS = Object.freeze([
   Object.freeze({
     name: 'get_sound',
     title: 'Get Animal Sound Recording',
-    description: 'Return an existing local animal recording or labelled sound effect for a connected client to play. Use this for animal sounds, not text-to-speech. Required argument: query (string), a sound id or a French/English animal sound request, e.g. {"query":"elephant"}. The structured sound includes its URL, kind and playback gain; do not read its URL aloud or claim playback has happened.',
-    inputSchema: objectSchema({ query: { type: 'string', minLength: 1, maxLength: 500 } }, ['query']),
+    description: 'Return an existing local animal recording or labelled sound effect for a connected client to play. Set play=true only when the current user asks to hear the clip. Omit play for lookups, quotes or withdrawn requests. Required argument: query (string), a sound id or a French/English animal sound request, e.g. {"query":"elephant"}. The structured sound includes its URL, kind and playback gain; do not read its URL aloud or claim playback has happened.',
+    inputSchema: objectSchema({ query: { type: 'string', minLength: 1, maxLength: 500 }, play: { type: 'boolean' } }, ['query']),
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     _meta: SECRETARY_MCP_META
   }),
@@ -55,7 +55,7 @@ const SECRETARY_TOOLS = Object.freeze([
   Object.freeze({
     name: 'add_idea',
     title: 'Keep An Idea',
-    description: 'Keep one raw idea for Dad to sort later in the idea inbox. Real-life errand with an action → add_personal_task; specified platform or code work → create_todo; anything else, or any doubt → add_idea. Keep the person’s own words as text. One message may hold several ideas: call once per idea. Nothing is queued or executed until Dad reviews it.',
+    description: 'Keep one raw idea for Dad to sort later in the idea inbox. Real-life errand with an action → add_personal_task; specified platform or code work → pipeline_brief when available, otherwise create_todo; anything else, or any doubt → add_idea. Keep the person’s own words as text. One message may hold several ideas: call once per idea. Nothing is queued or executed until Dad reviews it.',
     inputSchema: objectSchema({
       text: { type: 'string', minLength: 1, maxLength: 2000, description: 'The idea in the person’s own words.' },
       tags: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 40 }, maxItems: 5, description: 'Optional areas, e.g. maison, voyage, agentx.' }
@@ -306,7 +306,8 @@ async function callSecretaryTool(name, args, deps) {
       const query = input.query.trim();
       const sound = deps.sounds?.get(query) || deps.sounds?.select(query, { explicitSoundIntent: true }) || null;
       return textResult({ status: sound ? 'available' : 'unavailable', sound,
-        playback: 'client_required', message: sound ? 'Introduce the actual recording or labelled effect briefly; the client plays the sound.' : 'No matching local recording is available. Do not replace it with a different animal or synthesized speech.' });
+        playback: 'client_required', ...(sound && input.play === true && { playbackRequested: true }),
+        message: sound ? 'The client can play the clip after a playback request. Playback is unconfirmed.' : 'No matching local recording is available. Do not replace it with a different animal or synthesized speech.' });
     }
     if (name === 'add_personal_task') return textResult(await deps.personalTasks.create({ ...input, source: 'nestor-secretary' }));
     if (name === 'complete_personal_task') return textResult(await deps.personalTasks.complete({ ...input, by: input.by || 'nestor-secretary' }));

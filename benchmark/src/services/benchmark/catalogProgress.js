@@ -1,7 +1,9 @@
 'use strict';
 
 const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
-const BenchmarkResult = require('../../../models/BenchmarkResult');
+const ranking = require('./currentGrades');
+const Result = require('../../../models/BenchmarkResult');
+const { SCORER_VERSION } = require('../scoring/scorerVersion');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
 const { qualityRankingMatch } = require('./leaderboardBudget');
 const { entryGroupId } = require('./leaderboardPerformance');
@@ -27,7 +29,7 @@ function qualityCoverageMatch(cohorts, catalog) {
 // A single snapshot for both counters. Repetitions do not grow coverage,
 // and any valid grade takes precedence over a zero from an exhausted budget.
 async function loadCoverageSets(cohorts, catalog) {
-    const rows = await BenchmarkResult.aggregate([
+    const rows = await ranking.aggregate([
         { $match: qualityCoverageMatch(cohorts, catalog) },
         { $group: {
             _id: entryGroupId(true),
@@ -93,8 +95,29 @@ async function annotateCatalogProgress(rows, scope) {
     }
     if (!partial.length) return;
     const { resumableCohorts } = require('./catalogCompletion');
-    const resumable = await resumableCohorts([...new Set(partial.map(row => row.qualityCohortFingerprint))]);
-    for (const row of partial) row.catalogProgress.canComplete = resumable.has(row.qualityCohortFingerprint);
+    // A quarantined verdict is a grading gap, not an invitation to generate
+    // the same answer again. Keep the raw evidence out of quality counts.
+    const candidates = [...new Set(partial.map(row => row.qualityCohortFingerprint))];
+    const [resumable, failed] = await Promise.all([
+        resumableCohorts(candidates),
+        Result.find({ ...qualityCoverageMatch(candidates, scope.catalog),
+            scorer_version: SCORER_VERSION, 'attention_check.passed': false },
+        'model host quality_cohort_fingerprint prompt_fingerprint').lean()
+    ]);
+    for (const row of partial) {
+        const co = row.qualityCohortFingerprint;
+        if (!resumable.has(co)) continue;
+        const generated = new Set(sets.get(co)?.get(`${row.model}@@${row.host}`)?.covered);
+        for (const key of ranking.pendingNumeric(row)) {
+            if (scope.catalog.has(key)) generated.add(key);
+        }
+        for (const entry of failed) {
+            if (entry.quality_cohort_fingerprint === co && entry.model === row.model && entry.host === row.host) {
+                generated.add(entry.prompt_fingerprint);
+            }
+        }
+        row.catalogProgress.canComplete = generated.size < scope.catalog.size;
+    }
 }
 
 module.exports = { qualityCoverageMatch, loadCoverageSets, catalogProgress, annotateCatalogProgress };

@@ -1,5 +1,7 @@
 'use strict';
 
+const { openClawRetired } = require('../../src/services/openClawRetirement');
+const { getHermesProfileEvidence } = require('./agent-ops/native-supervision');
 const { buildAgentOpsProjection } = require('./agent-ops/projection');
 const { createProductReads } = require('./agent-ops/product-reads');
 const { buildPipelineProjection } = require('./agent-ops/pipeline-projection');
@@ -59,8 +61,12 @@ function openClawCronProjection(evidence = {}) {
 
 function createAioOpsEvidenceService(options = {}) {
   const agentOpsBuilder = options.agentOpsBuilder || buildAgentOpsProjection;
-  const openClawProvider = options.openClawProvider || getOpenClawRuntimeEvidence;
-  const cronProvider = options.cronProvider || collectOpenClawCronEvidence;
+  const retired = openClawRetired(options.env);
+  const retiredEvidence = async () => ({ retired: true, unavailable: true, authority: 'agentx-operations' });
+  const openClawProvider = retired ? retiredEvidence : options.openClawProvider || getOpenClawRuntimeEvidence;
+  const cronProvider = retired ? retiredEvidence : options.cronProvider || collectOpenClawCronEvidence;
+  const profileProvider = cachedProvider(options.hermesProfileProvider || (() => getHermesProfileEvidence({ env: options.env })),
+    options.hermesTtlMs || 15_000);
   const hermesProvider = cachedProvider(options.hermesProvider || getHermesStatusEvidence, options.hermesTtlMs || 15_000);
   const cronTtlMs = options.cronTtlMs || 15_000;
   const activeCronProvider = cachedProvider(
@@ -99,7 +105,10 @@ function createAioOpsEvidenceService(options = {}) {
   }
 
   const agentOpsProvider = cachedProvider(
-    () => agentOpsBuilder({
+    (readOptions) => agentOpsBuilder({
+      env: options.env,
+      operationsSnapshot: options.operationsSnapshot,
+      getHermesProfileEvidence: () => profileProvider(readOptions),
       fetchJson: projectionFetch,
       getOpenClawRuntimeEvidence: openClawProvider
     }),
@@ -116,14 +125,17 @@ function createAioOpsEvidenceService(options = {}) {
       return (readOptions.mode === 'pipeline' ? pipelineProvider : agentOpsProvider)(readOptions);
     },
     getHermesStatusEvidence: hermesProvider,
+    getHermesProfileEvidence: profileProvider,
     getOpenClawRuntimeEvidence: openClawProvider,
     async getOpenClawCronEvidence({ includeDisabled = false, refresh = false } = {}) {
       return (includeDisabled ? disabledCronProvider : activeCronProvider)({ refresh });
     },
     async getOpenClawStatusProjection(options = {}) {
+      if (retired) return retiredEvidence();
       return openClawStatusProjection(await openClawProvider(options));
     },
     async getOpenClawCronProjection(options = {}) {
+      if (retired) return retiredEvidence();
       const provider = options.includeDisabled === true ? disabledCronProvider : activeCronProvider;
       return openClawCronProjection(await provider({ refresh: options.refresh === true }));
     }

@@ -85,6 +85,45 @@ test.each(['manual', 'scheduled'])('%s scan drains admission, work and release b
   expect(withAccess).toHaveBeenCalledTimes(1);
 });
 
+test('Operations replaces only the interval and follows singleton promotion, drain and reacquisition', async () => {
+  const requestId = 'ade14fd7-cdee-4757-9646-985b4f9501f6';
+  expect(service.start()).toBe(true);
+  await expect(service.scanForOperations(requestId)).resolves.toBeNull();
+  await service.stop();
+  service = createFinanceInbox({ env: {
+    FINANCE_INBOX_PATH: inbox, FINANCE_ARCHIVE_PATH: path.join(root, 'archive'), FINANCE_INBOX_SCHEDULE_ENABLED: 'false'
+  } });
+  await expect(service.scanForOperations(requestId)).resolves.toBeNull();
+  expect(service.start()).toBe(true);
+  expect(service.start()).toBe(false);
+  expect(service.status()).toMatchObject({ enabled: true, scheduled: false });
+  const release = Promise.withResolvers(), scanned = Promise.withResolvers();
+  withAccess.mockImplementationOnce(async operation => {
+    const results = await operation();
+    scanned.resolve();
+    await release.promise;
+    return results;
+  });
+  const receipt = jest.fn(), drained = jest.fn();
+  const scan = service.scanForOperations(requestId).then(receipt);
+  await scanned.promise;
+  await expect(service.scanOnce()).resolves.toEqual({ started: false, reason: 'scan_in_progress' });
+  await expect(service.scanForOperations(requestId)).resolves.toBeNull();
+  const shutdown = service.stop().then(drained);
+  expect(service.start()).toBe(false);
+  await expect(service.scanForOperations(requestId)).resolves.toBeNull();
+  expect(withAccess).toHaveBeenCalledTimes(1);
+  expect(receipt).not.toHaveBeenCalled();
+  expect(drained).not.toHaveBeenCalled();
+  release.resolve();
+  await Promise.all([scan, shutdown]);
+  expect(receipt).toHaveBeenCalledWith({ started: true, requestId, completedAt: expect.any(String) });
+  await expect(service.scanForOperations(requestId)).resolves.toBeNull();
+  expect(service.start()).toBe(true);
+  expect(service.status().scheduled).toBe(false);
+  await expect(service.scanForOperations(requestId)).resolves.toMatchObject({ started: true, requestId });
+});
+
 test('an absent primary directory rejects the scan without advertising a successful poll', async () => {
   await fs.rmdir(inbox);
   await expect(service.scanOnce()).rejects.toMatchObject({ code: 'ENOENT' });

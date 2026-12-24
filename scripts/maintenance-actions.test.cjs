@@ -41,6 +41,29 @@ test('a deploy labels its images with the commit it fast-forwarded to, not a sta
   assert.equal('AGENTX_BUILD_REVISION' in actions.launcherEnv(config), false);
 });
 
+test('deploy preview derives its scope, shares the Benchmark runner lock and never writes', async t => {
+  const env = { ...process.env };
+  const file = leadFile();
+  const receipts = path.join(path.dirname(file), 'receipts');
+  t.after(() => { process.env = env; fs.rmSync(path.dirname(file), { recursive: true, force: true }); });
+  Object.assign(process.env, { AGENTX_ENV_FILE: 'instance.env', AGENTX_PROJECT_NAME: 'synthetic',
+    AGENTX_LEAD_FILE: file, AGENTX_ACTION_RECEIPTS_DIR: receipts });
+  actions.acquireLead(file, 'batch', 'Prepare', new Date(), actions.automaticScope('benchmark-batch-start'));
+  const initial = fs.readFileSync(file, 'utf8');
+  const preview = ['deploy', '--services', 'benchmark-runner,benchmark,core,rag', '--dry-run'];
+  const { code, receipt } = await quietly(() => actions.main(preview));
+  assert.equal(code, 0);
+  assert.equal(receipt.result.available, false);
+  assert.deepEqual(receipt.result.resources, ['checkout:product', 'service:benchmark', 'service:core', 'service:rag']);
+  assert.deepEqual(receipt.result.blockers[0].conflicts, ['service:benchmark', 'service:core']);
+  assert.throws(() => actions.parseArgs([...preview, '--resources', 'telegram']), { exitCode: 2 });
+  assert.throws(() => actions.parseArgs(['deploy', '--services', 'core', '--resources', 'telegram']), { exitCode: 2 });
+  assert.equal((await quietly(() => actions.main([...preview, '--bogus', 'value']))).code, 2);
+  assert.equal(fs.existsSync(receipts), false);
+  assert.equal(fs.readFileSync(file, 'utf8'), initial);
+  assert.equal(actions.automaticScope('recover-quarantine'), undefined);
+});
+
 test('an action never guesses the instance: project, env file and lease file are required', () => {
   assert.throws(() => actions.instance({}, { mutating: false }), /AGENTX_ENV_FILE, AGENTX_PROJECT_NAME/);
   assert.throws(() => actions.instance({ AGENTX_ENV_FILE: 'x', AGENTX_PROJECT_NAME: 'p' }, { mutating: true }), /AGENTX_LEAD_FILE/);
@@ -258,7 +281,7 @@ test('a lease taken by another operator between the check and the claim is queue
 test('the queue stops at its deadline with the refusal that blocked it', async () => {
   const { now, pause } = clock();
   await assert.rejects(actions.deployTurn({ blocker: () => HELD, served: async () => null, acquire: () => 'x', deadline: 35_000, now, pause }), HELD);
-  assert.ok(now() < 35_000);
+  assert.equal(now(), 35_000);
 });
 
 test('an image is built from the paths its Dockerfile copies out of the repository', () => {

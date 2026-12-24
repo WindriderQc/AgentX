@@ -336,11 +336,55 @@ test('voice acknowledgment follows verified acceptance but precedes durable turn
   assert.equal((await pending).result.familyDrawing,true);
 });
 
-test('typing is not reclassified as a qualified voice drawing',async()=>{
+test('a standalone text drawing uses the principal once, without opening a view or re-admitting a duplicate',async()=>{
+  const drawInput = 'Dessine une patinoire sur un lac gelé en hiver, avec deux buts rouges, des sapins et un chalet, '
+    + 'des enfants qui jouent au hockey, des montagnes au loin et un ciel immense avec une aurore boréale. Style affiche de voyage, sans texte.';
+  assert.ok(drawInput.length>220);
+  const h = fixture({busy:false,drawInput});
+  const typed = await h.turn(drawInput,id(1),{channel:'text'});
+  assert.equal(typed.result?.familyDrawing,true);
+  assert.equal(typed.result.handoff,undefined);
+  assert.deepEqual(typed.result.display.map(b=>[b.kind,b.operation?.id]),[['image',opId]]);
+  assert.equal(typed.frames.filter(frame=>frame.type==='show').length,1);
+  assert.deepEqual(h.requests.map(x=>x.role),['primary']);
+  assert.ok(h.requests[0].system.includes(require('../family-picture-intent').qualifierInstruction));
+  await h.turn(drawInput,id(1),{channel:'text'});
+  assert.equal(h.admitted.length,1);
+  assert.equal(h.dispatches.length,1);
+});
+
+test('a busy principal cannot leave a typed creation to a relay that lacks drawing tools',async()=>{
+  const h=fixture({releaseAfter:-1,grace:400});
+  const typed=await h.turn(create,id(1),{channel:'text'});
+  assert.match(typed.result.reply.text,/pas pu lancer ton dessin/);
+  assert.deepEqual(h.requests.map(x=>x.role),['primary']);
+  assert.equal(h.admitted.length,0);
+  assert.equal(typed.frames.some(x=>x.type==='show'),false);
+});
+
+test('a typed drawing without a draw block cannot admit a picture',async()=>{
   const h=fixture({busy:false,pictureOutput:'Une réponse fictive sans demande de génération.'});
   const typed=await h.turn(create,id(1),{channel:'text'});
-  assert.notEqual(typed.result?.familyDrawing,true);
+  assert.equal(typed.result?.familyDrawing,true);
+  assert.match(typed.result.reply.text,/Aucune image/);
   assert.equal(h.admitted.length,0);
+});
+
+test('typed edits, lookups, mixed requests and untrusted inputs stay outside standalone drawing qualification',()=>{
+  const {explicitCreation}=require('../family-picture-intent');
+  const req={session:{packId:'kidx_nestor',scopeId:'family'},turnId:id(1),channel:'text',backend:'agentx',available:true,safety:{flagIds:[]}};
+  for(const text of ['Draw a red bird.', 'Dessine une patinoire en 3D.', 'Peux-tu me dessiner un chat ?', 'Crée une image de lapin.']){
+    assert.equal(explicitCreation({...req,text}),true,text);
+  }
+  for(const text of [ambiguous,'Montre la Terre en 3D.', 'Dessine un lapin et ouvre la Terre.',
+    'Dessine un ours. Explique les saisons.', 'Dessine le même ours.', 'Dessine un lapin sur la photo précédente.', 'Draw a bird on picture 4.', 'Draw a lake like the previous picture.',
+    'Dessine un hibou comme sur la photo.', 'Dessine un poisson sur la photo précédente.']){
+    assert.equal(explicitCreation({...req,text}),false,text);
+  }
+  for(const change of [{available:false},{turnId:null},{backend:'openclaw'},{safety:{flagIds:['boundary']}},
+    {session:{...req.session,ephemeral:true}},{session:{...req.session,scopeId:'personal'}}]){
+    assert.equal(explicitCreation({...req,text:create,...change}),false);
+  }
 });
 
 test('qualified drawing works while all irrelevant context dependencies reject', async ctx=>{

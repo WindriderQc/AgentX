@@ -55,6 +55,8 @@ function sendOperationError(res, error, context) {
   logger.error('Ollama model operation failed', { ...context, error: error.message });
   res.status(error.statusCode || (error.type === 'request-timeout' ? 504 : 502)).json({
     status: 'error',
+    // Only a lease refusal proves the unload never reached Ollama.
+    ...(context.action === 'stop' && error.code === 'RUNTIME_MUTATION_LEASE_DENIED' ? { code: error.code } : {}),
     message: error.message
   });
 }

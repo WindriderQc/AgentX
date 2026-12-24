@@ -222,8 +222,14 @@ function buildInferenceEvents(input = {}) {
   const transformations = budget.transformations || {};
   const contextTruncation = transformations.truncation?.applied === true
     || transformations.upstreamTruncationRisk === true;
-  const outcomeTruncation = outcome?.truncated === true || outcome?.completed === false;
-  const noVisibleFinal = status === 'success' && outcome?.visibleFinal === false;
+  // A completed, deliberately one-token Benchmark warm-up has no answer contract.
+  // Keep real context-loss and incomplete-response alerts even on that probe.
+  const expectedWarmupLength = input.warmupOutputTokens === 1
+    && !contextTruncation && status === 'success'
+    && outcome?.completed === true && outcome?.finishReason === 'length';
+  const outcomeTruncation = !expectedWarmupLength
+    && (outcome?.truncated === true || outcome?.completed === false);
+  const noVisibleFinal = !expectedWarmupLength && status === 'success' && outcome?.visibleFinal === false;
   const exempt = OUTPUT_CONTRACT_EXEMPT_CALLERS.has(input.callerDetail);
   if (!exempt && (contextTruncation || outcomeTruncation || noVisibleFinal)) {
     const failureKinds = [

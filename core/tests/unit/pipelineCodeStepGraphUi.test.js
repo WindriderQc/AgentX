@@ -48,6 +48,12 @@ test('opens only the exact Core-owned child identity and never guesses historica
   expect(html).toContain('data-native-step-request="11111111-2222-4333-8444-555555555555"');
   expect(html).toContain('Conversation OpenCode');
   expect(html).not.toContain('private@');
+  value.steps[0].executor = { ...executor, harness: 'hermes' };
+  expect(Graph.render(value)).toContain('data-native-step-harness="hermes"');
+  expect(Graph.render(value, { nativeSessionMode: 'pipeline' })).toContain('Conversation Hermes');
+  value.steps[0].executor.harness = 'dsh';
+  expect(Graph.render(value)).toContain('malformed evidence was not displayed');
+  value.steps[0].executor.harness = 'hermes';
   value.steps[0].nativeSession.executorId = 'different-worker';
   expect(Graph.render(value)).toContain('malformed evidence was not displayed');
 });

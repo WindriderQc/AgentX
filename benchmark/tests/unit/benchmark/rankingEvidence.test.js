@@ -53,13 +53,13 @@ test('equal levels distinguish missing difficulty from a missing question on a p
     expect(selectionFor(broad, { level: 'core' })).toMatchObject({ score: 3, complete: true });
 });
 
-test('a mode has its own coverage and order, partial scores never pass a complete result', () => {
+test('a mode has its own coverage and order, a short run never passes one that can take a place', () => {
     const off = [group('A', 'off', 8), group('B', 'off', 7), group('C', 'off', 10, 'abc'), group('D', 'off', 5, 'abd')];
     const on = [group('A', 'on', 1, 'abc'), group('B', 'on', 9), group('C', 'on', 8), group('D', 'on', 9)];
     const rows = comparisonRows([{ reasoningMode: 'off', groups: off }, { reasoningMode: 'on', groups: on }]);
     rankModels(rows, {});
     const order = sort => visibleRows(rows, { sort }).map(r => [r.model, r.modes[sort].selection.status]);
-    expect(order('off')).toEqual([['A','Protocol unknown'], ['B','Protocol unknown'], ['D',undefined], ['C',undefined]]);
+    expect(order('off')).toEqual([['A','Protocol unknown'], ['B','Protocol unknown'], ['C',undefined], ['D',undefined]]);
     expect(order('on')).toEqual([['B','Protocol unknown'], ['D','Protocol unknown'], ['C','Protocol unknown'], ['A',undefined]]);
     expect(visibleRows(rows, { query: 'B', sort: 'off' })[0].modes.off.selection.status).toBe('Protocol unknown');
     const [a] = visibleRows(rows, { sort: 'off' });

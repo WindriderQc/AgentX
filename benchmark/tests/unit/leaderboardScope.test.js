@@ -1,5 +1,6 @@
 /* Regression: the real service must keep score, speed and attempts on one scope. */
 const mongoose = require('mongoose');
+const { SCORER_VERSION } = require('../../src/services/scoring/scorerVersion');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const mongoOptions = require('../../../shared/testing/mongoOptions');
 
@@ -31,7 +32,7 @@ const row = (extra = {}) => ({
   model: 'model-a', host: HOST, batch_id: new mongoose.Types.ObjectId(),
   prompt: 'What is 2 + 2?', prompt_name: 'addition', prompt_category: 'math', prompt_level: 1,
   response: '4', success: true, quality_score: 8, composite_score: 80,
-  scorer_version: '2.21.0', quality_cohort_fingerprint: 'common', prompt_fingerprint: fingerprint,
+  scorer_version: SCORER_VERSION, quality_cohort_fingerprint: 'common', prompt_fingerprint: fingerprint,
   tokens: 100, latency: 5000, tokens_per_sec: 20, judge_model: 'judge-a',
   execution_settings: { num_ctx: 32768 }, timestamp: new Date('2026-09-24T00:00:00Z'), ...extra
 });
@@ -95,7 +96,7 @@ test('numeric revisions count scored results only in their original series', asy
   const common = series.find(s => s.qualityCohortFingerprint === 'common').groups;
   const revisedGroup = common.find(g => g.model === 'model-a');
   expect(revisedGroup.headline).toMatchObject({
-    totalTests: 3, scorerVersions: { '2.21.0': 3 }, numericScoreRevisions: { '2.24.0': 2 },
+    totalTests: 3, scorerVersions: { [SCORER_VERSION]: 3 }, numericScoreRevisions: { '2.24.0': 2 },
     performance: { score: { mean: 8 } }, catalogProgress: { covered: 1 }
   });
   expect(revisedGroup.comparable).toBe(true);
@@ -284,23 +285,28 @@ test('literal request modes are resolved only when consistent, and schema defaul
   expect(models('unknown')).toEqual(['contradiction', 'contradiction-2', 'default', 'harness']);
 });
 
-test('an isolated subscription needs a matching observed effort on every measured answer', async () => {
-  const adapter = { name: 'openclaw-subscription', version: '1' };
+test.each(['openclaw', 'hermes'])('an isolated %s subscription needs matching effort on every measured answer', async source => {
+  const adapter = { name: source + '-subscription', version: '1' };
+  const harness = source === 'hermes' ? { name: source } : undefined;
+  const api = { name: source === 'hermes' ? 'hermes-codex-responses' : 'openclaw-model-sdk' };
   const target = { executionKind: 'harness', mode: 'isolated_model', tier: 'free_cloud', billing: 'included',
-    adapter, api: { name: 'openclaw-model-sdk' }, available: true, catalogFingerprint: '1'.repeat(64), fingerprint: '2'.repeat(64) };
-  const execution = { source: 'openclaw', mode: 'model', modelCalls: 1, toolsExecuted: 0,
+    adapter, api, harness, available: true, catalogFingerprint: '1'.repeat(64), fingerprint: '2'.repeat(64) };
+  const execution = { source, mode: 'model', modelCalls: 1, toolsExecuted: 0,
     targetFingerprint: target.catalogFingerprint, reasoningEffort: 'low', outputLimitMode: 'verified-usage',
     providerMaxOutputTokens: 128000 };
-  const receipt = { schema: 'agentx.worker-receipt/v1', identity: { adapter }, executionProfile: 'portable',
+  const receipt = { schema: 'agentx.worker-receipt/v1', identity: { adapter, harness, api }, executionProfile: 'portable',
     result: { contractSatisfied: true }, finalState: 'succeeded', usage: { outputTokens: 200 },
     fingerprint: '3'.repeat(64), execution };
   const settings = { sampling_profile: 'production', think: true, think_mode: 'on', num_predict: 16384 };
-  const make = (model, overrides = {}) => row({ model, host: 'harness:openclaw',
+  const make = (model, overrides = {}) => row({ model, host: 'harness:' + source,
     execution_settings: settings, execution_target: target, execution_receipt: receipt, ...overrides });
-  const unverified = { execution_receipt: { ...receipt, execution: { source: 'openclaw' } } };
+  const unverified = { execution_receipt: { ...receipt, execution: { source } } };
+  const other = source === 'hermes' ? 'openclaw' : 'hermes';
   await BenchmarkResult.collection.insertMany([
     make('observed'), make('older-broker', unverified),
     make('other-adapter', { execution_target: { ...target, adapter: { name: 'openclaw-model' } } }),
+    make('source-drift', { execution_receipt: { ...receipt, execution: { ...execution, source: other } } }),
+    make('mixed-target', { execution_target: { ...target, harness: { name: other } } }),
     make('paid', { execution_target: { ...target, tier: 'paid_cloud', billing: 'paid' } }),
     make('drift', { execution_target: { ...target, catalogFingerprint: '4'.repeat(64) } }),
     make('conflict', { execution_settings: { ...settings, think: false, think_mode: 'off' } }),
@@ -313,7 +319,7 @@ test('an isolated subscription needs a matching observed effort on every measure
   const models = mode => series.find(s => s.reasoningMode === mode)?.groups.map(g => g.model).sort();
   expect(models('on')).toEqual(['observed']);
   expect(models('unknown')).toEqual([
-    'conflict', 'drift', 'lower-cap', 'mixed-evidence', 'older-broker', 'other-adapter', 'over-budget', 'paid'
+    'conflict', 'drift', 'lower-cap', 'mixed-evidence', 'mixed-target', 'older-broker', 'other-adapter', 'over-budget', 'paid', 'source-drift'
   ]);
   const verified = await service.getGeneralistLeaderboard({ ...options, reasoningMode: 'on' });
   expect(verified.series[0].groups[0].headline).toMatchObject({
@@ -369,7 +375,7 @@ test('a proven empty budget exhaustion costs zero on quality and closes the gap 
       budgetFailures: 1, totalTests: 2, weightedSum: 40, promptCoverage: { covered: 2 },
       executionBudget: { output: 2048, context: 8192 },
       catalogProgress: { covered: 2, graded: 1, budgetOnly: 1, total: 2, missing: 0, canComplete: false }, attempts: { attempts: 2, evaluated: 1 },
-      performance: { rows: 1 }, scorerVersions: { '2.21.0': 1 }
+      performance: { rows: 1 }, scorerVersions: { [SCORER_VERSION]: 1 }
     });
     expect(entry.rank).toBe(2);
     if (series) expect(groups.find(g => g.model === 'only-failures')).toMatchObject({
@@ -462,4 +468,87 @@ test('paired quality comparisons and uncertainty use the same failed attempts as
     budgetFailures: 1, totalTests: 32, weightedSum: 77.5,
     confidenceSampleSize: 32, pairedComparison: { prompts: 32, losses: 1, wins: 0, sameSeries: true }
   });
+});
+
+test('the current board replaces one old grade across every ranking query and leaves generation receipts alone', async () => {
+  const replay = require('../../src/services/benchmark/currentReplays');
+  const source = row({ _id: new mongoose.Types.ObjectId(), scorer_version: '2.23.0', quality_score: 1,
+    quality_cohort_fingerprint: 'old', execution_settings: { think_mode: 'off', think: false, num_ctx: 4096 } });
+  await BenchmarkResult.collection.insertMany([source, row({ ...source, _id: new mongoose.Types.ObjectId(), quality_score: 9 }),
+    row({ model: 'unversioned', scorer_version: null }), row({ model: 'native' })]);
+  const replacement = { quality_score: 7, scorer_version: SCORER_VERSION, quality_cohort_fingerprint: 'regraded' };
+  const spy = jest.spyOn(replay, 'currentReplays').mockResolvedValue([{ id: source._id, fields: replacement }]);
+  const options = { series: 'all', axis: 'quality', includeCloud: false };
+  const groups = board => board.series.flatMap(s => s.groups);
+  try {
+    const [current, ledger] = await Promise.all([
+      service.getGeneralistLeaderboard(options),
+      service.getGeneralistLeaderboard({ ...options, evidence: 'generations' })
+    ]);
+    expect(current.scorerVersion).toBe(SCORER_VERSION);
+    expect(groups(current).map(g => g.model).sort()).toEqual(['model-a', 'native']);
+    const entry = groups(current).find(g => g.model === source.model).headline;
+    expect(entry).toMatchObject({ totalTests: 1, qualityCohortFingerprint: 'regraded', reasoningMode: 'off',
+      catalogProgress: { graded: 1, covered: 1, canComplete: false }, attempts: { attempts: 1 },
+      scorerVersions: { [SCORER_VERSION]: 1 }, performance: { score: { mean: 7 }, rows: 1 },
+      rankingCells: [{ sum: 7, covered: 1 }] });
+    expect(groups(ledger).find(g => g.model === source.model).headline).toMatchObject({
+      qualityCohortFingerprint: 'old', totalTests: 2, performance: { score: { mean: 5 } }
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+    const selected = await service.getGeneralistLeaderboard({ axis: 'quality', reasoningMode: 'off' });
+    expect(selected.selectedQualityCohortFingerprint).not.toBe('old');
+    expect(await BenchmarkResult.findById(source._id).lean()).toMatchObject({ quality_score: 1, scorer_version: '2.23.0' });
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test('failed attention removes machine grades only and leaves immutable generation evidence visible', async () => {
+  const failed = { attention_check: { passed: false } };
+  await BenchmarkResult.collection.insertMany([
+    row({ ...failed, model: 'bad-high', quality_score: 10 }),
+    row({ ...failed, model: 'bad-low', quality_score: 0 }),
+    row({ ...failed, model: 'approved', quality_score: 5, human_score: 5, human_review_status: 'approved' }),
+    row({ ...failed, model: 'manual-zero', quality_score: 0, human_score: 0, judge_quality_score: 10, human_review_status: 'overridden' }),
+    row({ ...failed, model: 'rejected', human_review_status: 'rejected', excluded_from_leaderboard: true }),
+    row({ model: 'review-only', needs_review: true }),
+    row({ model: 'passed', attention_check: { passed: true }, needs_review: true })
+  ]);
+  const options = { series: 'all', axis: 'quality', includeCloud: false };
+  const groups = board => board.series.flatMap(s => s.groups);
+  const [current, ledger] = await Promise.all([service.getGeneralistLeaderboard(options),
+    service.getGeneralistLeaderboard({ ...options, evidence: 'generations' })]);
+  expect(groups(current).map(g => g.model).sort()).toEqual(['approved', 'manual-zero', 'passed', 'review-only']);
+  expect(groups(current).find(g => g.model === 'manual-zero').headline.performance.score.mean).toBe(0);
+  expect(groups(ledger).map(g => g.model)).toEqual(expect.arrayContaining(['bad-low', 'bad-high']));
+});
+
+test('native attention repair replaces one verdict, leaves no fallback on revocation and yields to human correction', async () => {
+  const replay = require('../../src/services/benchmark/currentReplays');
+  const source = row({ _id: new mongoose.Types.ObjectId(), attention_check: { passed: false }, quality_score: 10 });
+  await BenchmarkResult.collection.insertMany([source, row({ quality_score: 6 })]);
+  const replacement = { id: source._id, fields: { quality_score: 2, attention_check: { passed: true },
+    scorer_version: SCORER_VERSION, quality_cohort_fingerprint: 'common' } };
+  const spy = jest.spyOn(replay, 'currentReplays').mockResolvedValue([replacement]);
+  const options = { series: 'all', axis: 'quality', includeCloud: false };
+  const read = async extra => {
+    const board = await service.getGeneralistLeaderboard({ ...options, ...extra });
+    expect(board.series).toHaveLength(1);
+    return board.series[0].groups[0].headline;
+  };
+  try {
+    expect(await read()).toMatchObject({ totalTests: 2, qualityCohortFingerprint: 'common',
+      catalogProgress: { covered: 1, graded: 1 }, attempts: { attempts: 2 }, performance: { rows: 2, score: { mean: 4 } } });
+    expect(await read({ evidence: 'generations' })).toMatchObject({ totalTests: 2, performance: { score: { mean: 8 } } });
+    spy.mockResolvedValueOnce([]);
+    expect(await read()).toMatchObject({ totalTests: 1, attempts: { attempts: 1 }, performance: { rows: 1, score: { mean: 6 } } });
+    expect(await BenchmarkResult.findById(source._id).lean()).toMatchObject({ quality_score: 10, attention_check: { passed: false } });
+    await BenchmarkResult.collection.updateOne({ _id: source._id }, { $set: {
+      human_score: 0, quality_score: 0, human_review_status: 'overridden', judge_quality_score: 10
+    } });
+    expect(await read()).toMatchObject({ totalTests: 2, performance: { score: { mean: 3 } } });
+  } finally {
+    spy.mockRestore();
+  }
 });

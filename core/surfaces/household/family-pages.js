@@ -9,7 +9,7 @@ const NO_ISS_DISPLAY=/\b(?:ne (?:me |nous )?(?:veux|veut|montre|affiche|ouvre) p
 const KIDS_TOPIC = /\b(?:(?:taches?|routines?|missions?|corvees?) (?:des|de nos|de mes|pour (?:les|nos|mes)) enfants|(?:children|kids) (?:s )?(?:tasks?|chores?)|(?:tasks?|chores?) for (?:the )?(?:children|kids))\b/;
 const KIDS_ROOM = /\b(?:salle des enfants|kids room)\b/;
 const SCREEN_OPENING = new RegExp('\\bouvre\\s+(?:(?:moi|nous|aussi|le|la|les|l|un|une|cette|ce)\\s+)*'
-  + '(?:page|site|vue|ecran|iss|station spatiale|station internationale|kid|' + KIDS_TOPIC.source + '|' + KIDS_ROOM.source + ')\\b', 'g');
+  + '(?:page|site|vue|ecran|ecosysteme?|iss|station spatiale|station internationale|kid|' + KIDS_TOPIC.source + '|' + KIDS_ROOM.source + ')\\b', 'g');
 const CHORE_DATE = '(?: (?:pour )?(?:aujourd hui|demain|today|tomorrow))?';
 const COURTESY = '(?: s il te plait| svp| stp| please)?';
 const KID_SHORTCUT = new RegExp(NAV.source + ' (?:moi |me )?(?:la page |the page )?kid' + COURTESY + '$');
@@ -35,6 +35,16 @@ function requestTail(text){
  if(/^(?:(?:moi|nous|me|it|that)\s+)?(?:pas|jamais|not|never)\b/.test(segment.slice(command.index+command[0].length).trim()))return null;
  if(segment.slice(0,command.index).trim().split(' ').filter(Boolean).some(word=>!POLITE.has(word)))return null;
  return segments.slice(index).join(' ');
+}
+// Forge replaces the conversation. Only offer it when the speaker asks
+// to open the editor itself, never on the strength of a model selection.
+function requestsForge(text) {
+  if (/[«»"“”\x60]/.test(text)) return false;
+  const tail = requestTail(text);
+  if (!tail) return false;
+  const command = tail.match(NAV);
+  const target = tail.slice(command.index + command[0].length).trim();
+  return /^(?:(?:moi|nous|me|us) )?(?:(?:la|the) )?forge(?: 3 ?d)?(?:$| (?:et|and|pour|to|svp|stp|s il te plait|please|merci|now|maintenant)\b)/.test(target);
 }
 function direct(text){
  const value=fold(text).replace(/^(?:(?:non|stop)\s+)+/,'');
@@ -106,6 +116,8 @@ function safetyText(text){
  return fold(text).replace(SCREEN_OPENING,match=>match.replace(/^ouvre\b/,''));
 }
 async function forTurn(text,catalog,conversations,session,{companion=true,navigation}={}){
+ const page=require('./direct-screen-view').directScreenView(text,catalog,{family:companion});
+ if(page&&(companion||navigation?.has(page.id)))return page;
  const directIntent=direct(text);
  if(!companion&&!(directIntent?.standalone&&navigation?.has(directIntent.id)))return null;
  const rows=companion&&!directIntent&&CONTEXTUAL.test(fold(text))?await conversations.listTurns({sessionId:session.sessionId,packId:session.packId,scopeId:session.scopeId},{sort:{createdAt:-1},limit:2}):[];
@@ -125,6 +137,8 @@ function directive(intent,text='',{defaultInPolicy=false}={}){
  return intent.target?'The requested family destination is '+JSON.stringify(intent.target)+'. Its catalogue label is '+JSON.stringify(intent.title)+'. Present that destination only. Do not substitute an ecosystem tour, ask for another confirmation or describe a physical action. Answer any additional requested question normally. A page proposal is not proof of loading.':'No configured family destination matches this request. Say it is unavailable and open no other page. Never substitute the ecosystem tour.';
 }
 function openingText(intent,language='fr'){
+ if(intent.target&&intent.id==='ecosystem')return language==='en'?'I’ll open the ecosystem page.':'J’ouvre la page de l’écosystème.';
+ if(intent.target&&intent.id==='pipeline')return language==='en'?'I’ll open the Pipeline page.':'J’ouvre la page du Pipeline.';
  if(intent.id==='kids-tasks'&&intent.target)return language==='en'?'I’ll open the children’s tasks page.':'J’ouvre la page des tâches des enfants.';
  return intent.target?(language==='en'?'Opening ':'J’ouvre ')+intent.title+'.':language==='en'?'That page is not available in this space.':'Cette page n’est pas disponible dans cet espace.';
 }
@@ -138,4 +152,4 @@ function navigationSafety(text,safety,assess,{modelNavigation=false}={}){
  if(checked===fold(text)||assess(checked).flagIds.includes('home_action_requested'))return safety;
  return {...safety,flags:safety.flags.filter(flag=>flag.id!=='home_action_requested'),flagIds:safety.flagIds.filter(flag=>flag!=='home_action_requested')};
 }
-module.exports={declinedView,resolve,forTurn,kidsTasksView,directive,openingText,safetyText,hasScreenOpening,navigationSafety,issToolDisplay};
+module.exports={requestsForge,declinedView,resolve,forTurn,kidsTasksView,directive,openingText,safetyText,hasScreenOpening,navigationSafety,issToolDisplay};

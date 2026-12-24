@@ -46,28 +46,29 @@
   let currentPanel = [];
   let currentSynth = { model: '', systemPrompt: '' };
   let currentModelReadiness = null;
-  let openclawAgents = [];
-  // The household team at the table: each OpenClaw agent as itself. Nestor (main)
+  let teamAgents = [];
+  // Each installed member speaks as itself. The main agent
   // supervises the team, so he presides and gives the verdict instead of debating.
-  const CHAIR_PREFIX = 'openclaw/';
-  const chairAgent = () => openclawAgents.find((agent) => agent.id === 'main') || null;
+  let teamRuntime = 'openclaw';
+  const chairAgent = () => teamAgents.find((agent) => agent.id === 'main') || null;
   function teamPanel() {
-    return openclawAgents.filter((agent) => agent.id !== chairAgent()?.id).map((agent) => ({
-      agentId: agent.id, role: agent.name, runtime: 'openclaw', model: 'runtime-managed',
+    return teamAgents.filter((agent) => agent.id !== chairAgent()?.id).map((agent) => ({
+      agentId: agent.id, role: agent.name, runtime: teamRuntime, model: 'runtime-managed',
       systemPrompt: '', enableWebSearch: false
     }));
   }
-  // "openclaw/<agent id>" in the synthesizer field means that agent presides.
+  // A native chair uses a runtime-qualified identifier.
   function synthesizerFromForm() {
     const model = $('formSynthModel').value.trim(), systemPrompt = $('formSynthPrompt').value.trim();
-    return model.startsWith(CHAIR_PREFIX)
-      ? { runtime: 'openclaw', agentId: model.slice(CHAIR_PREFIX.length), systemPrompt }
+    const runtime = ['hermes', 'openclaw'].find(name => model.startsWith(name + '/'));
+    return runtime
+      ? { runtime, agentId: model.slice(runtime.length + 1), systemPrompt }
       : { model, systemPrompt };
   }
 
   function renderAgentCard(agent, index) {
     const runtime = agent.runtime || 'model';
-    const runtimeOptions = ['model', 'codex', 'openclaw']
+    const runtimeOptions = ['model', 'codex', ...(teamAgents.length ? [teamRuntime] : [])]
       .map((value) => `<option value="${value}" ${runtime === value ? 'selected' : ''}>${value}</option>`)
       .join('');
     const id = (field) => `agent-${index}-${field}`;
@@ -80,7 +81,7 @@
         </div>
         <div class="rt-agent-edit-row">
           <div><label class="rt-label" for="${id('runtime')}">Runtime</label><select class="rt-input" id="${id('runtime')}" data-field="runtime">${runtimeOptions}</select></div>
-          <div><label class="rt-label" for="${id('model')}">Model</label><input type="text" class="rt-input" id="${id('model')}" data-field="model" list="councilModelOptions" autocomplete="off" value="${escape(agent.model || '')}" placeholder="required for model runtime; openclaw: the agent's own"></div>
+          <div><label class="rt-label" for="${id('model')}">Model</label><input type="text" class="rt-input" id="${id('model')}" data-field="model" list="councilModelOptions" autocomplete="off" value="${escape(agent.model || '')}" placeholder="Required for model seats only"></div>
         </div>
         <div class="rt-agent-edit-row">
           <div><label class="rt-label" for="${id('sessionKey')}">Session key / ID</label><input type="text" class="rt-input" id="${id('sessionKey')}" data-runtime-field="sessionKey" value="${escape(agent.runtimeConfig?.sessionKey || agent.runtimeConfig?.sessionId || '')}" placeholder="optional dedicated runtime session"></div>
@@ -164,8 +165,10 @@
     try {
       const { data } = await jsonFetch('/api/roundtable/defaults');
       currentModelReadiness = data.readiness || { canStart: false };
-      openclawAgents = Array.isArray(data.openclawAgents) ? data.openclawAgents : [];
-      $('formTeamPanel').hidden = !openclawAgents.length;
+      teamRuntime = data.openclawRetired ? 'hermes' : 'openclaw';
+      const seats = teamRuntime === 'hermes' ? data.hermesAgents : data.openclawAgents;
+      teamAgents = Array.isArray(seats) ? seats : [];
+      $('formTeamPanel').hidden = !teamAgents.length;
       $('councilModelOptions').innerHTML = (data.models || [])
         .map((model) => `<option value="${escape(model)}"></option>`)
         .join('');
@@ -592,10 +595,30 @@
     if (!q) return;
     $('liveQuality').classList.remove('rt-hidden');
 
-    if (typeof q.agreementIndex === 'number') {
-      $('liveAgreement').innerHTML = `Agreement index: <strong>${(q.agreementIndex * 100).toFixed(0)}%</strong>`;
+    const agreement = q.agreement;
+    const host = $('liveAgreement');
+    const notes = {
+      single_participant: 'A single participant has no peer comparison.',
+      missing_answer: 'A final answer is missing. Panel agreement is unknown.',
+      panel_too_large: 'Pair comparisons are available for up to 12 participants.',
+      unavailable: 'The judge did not return a complete position comparison.'
+    };
+    if (q.version !== 2) {
+      host.textContent = 'Legacy scores. The judge did not compare positions or see the panel when scoring the synthesis.';
+    } else if (agreement?.pairs?.length) {
+      host.textContent = `Final position pairs (judge estimate) · Agree ${agreement.agree} · Disagree ${agreement.disagree} · Unclear ${agreement.unclear}`;
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Compare participants';
+      details.append(summary);
+      for (const { left, right, relation } of agreement.pairs) {
+        const row = document.createElement('div');
+        row.textContent = `${left} / ${right} — ${relation}`;
+        details.append(row);
+      }
+      host.append(details);
     } else {
-      $('liveAgreement').textContent = '';
+      host.textContent = notes[agreement?.status] || notes.unavailable;
     }
 
     const cards = [];
@@ -606,10 +629,11 @@
     ];
     Object.entries(q.agents || {}).forEach(([agentId, scores]) => {
       const role = scores.role || agentId;
-      const rows = dims.map((d) => scoreRow(d.label, scores[d.key])).join('');
+      const rows = scores.error ? '<span>Final answer or rating unavailable</span>'
+        : dims.map((d) => scoreRow(d.label, scores[d.key])).join('');
       cards.push(`
         <div class="rt-quality-card">
-          <div class="rt-quality-card-head"><strong>${escape(role)}</strong><span class="rt-quality-overall">${fmtNum(scores.overall, 1)}/10</span></div>
+          <div class="rt-quality-card-head"><strong>${escape(role)}</strong><span class="rt-quality-overall">${scores.error ? '—' : fmtNum(scores.overall, 1) + '/10'}</span></div>
           ${rows}
         </div>
       `);
@@ -620,10 +644,11 @@
         { key: 'fairness', label: 'Fairness' },
         { key: 'actionability', label: 'Actionable' }
       ];
-      const rows = sdims.map((d) => scoreRow(d.label, q.synthesis[d.key])).join('');
+      const rows = q.synthesis.error ? '<span>Synthesis rating unavailable</span>'
+        : sdims.map((d) => scoreRow(d.label, q.synthesis[d.key])).join('');
       cards.push(`
         <div class="rt-quality-card" style="border-color:rgba(124,240,255,0.3);">
-          <div class="rt-quality-card-head"><strong>Synthesizer</strong><span class="rt-quality-overall">${fmtNum(q.synthesis.overall, 1)}/10</span></div>
+          <div class="rt-quality-card-head"><strong>Synthesizer</strong><span class="rt-quality-overall">${q.synthesis.error ? '—' : fmtNum(q.synthesis.overall, 1) + '/10'}</span></div>
           ${rows}
         </div>
       `);
@@ -631,8 +656,8 @@
     $('liveQualityGrid').innerHTML = cards.join('');
   }
 
-  function scoreRow(label, value) {
-    const v = typeof value === 'number' ? value : 0;
+  function scoreRow(label, v) {
+    if (!Number.isFinite(v)) return `<div class="rt-dim-row"><span>${escape(label)}</span><span></span><span>—</span></div>`;
     const pct = Math.max(0, Math.min(100, v * 10));
     const color = pct >= 70 ? '#4db33d' : pct >= 40 ? '#f59e0b' : '#dc3545';
     return `
@@ -786,7 +811,7 @@
       host.innerHTML = data.map((d) => {
         const short = (d.question || '').substring(0, 120);
         const turns = (d.turns || []).length;
-        const quality = d.qualityScores?.synthesis?.overall;
+        const quality = d.qualityScores?.synthesis?.error ? null : d.qualityScores?.synthesis?.overall;
         const qualityStr = typeof quality === 'number' ? ` · 🏅 ${quality.toFixed(1)}/10` : '';
         return `
           <div class="rt-history-item" data-id="${escape(String(d._id))}" role="button" tabindex="0" aria-label="Open council: ${escape(short)}">
@@ -841,10 +866,10 @@
     $('formResetBtn').addEventListener('click', () => loadDefaults(true));
     $('formTeamPanel').addEventListener('click', () => {
       currentPanel = teamPanel();
-      if (chairAgent()) currentSynth = { ...currentSynth, model: CHAIR_PREFIX + chairAgent().id };
+      if (chairAgent()) currentSynth = { ...currentSynth, model: teamRuntime + '/' + chairAgent().id };
       $('formTurnOrder').value = 'conversation';
       renderPanel();
-      showToast(chairAgent() ? 'Team seated: Nestor presides and gives the verdict; the others debate.' : 'Team seated: each agent answers as itself.', 'info');
+      showToast(chairAgent() ? 'The main agent presides and gives the verdict.' : 'Each agent answers as itself.', 'info');
     });
     $('formAddAgent').addEventListener('click', () => {
       currentPanel = readPanelFromDOM({ complete: false });

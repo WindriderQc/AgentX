@@ -66,3 +66,27 @@ test('an unavailable Data service is an explicit tool error', async () => {
   assert.equal(result.isError, true);
   assert.equal(result.structuredContent.error, 'DATA_UNAVAILABLE');
 });
+
+test('a fresh scanner cannot silently hide a stale or missing vantage', () => {
+  const agentsBody = { scanners: [{ lastScanAt: now }, {}, { lastScanAt: '2026-01-10T01:00:00Z' }] };
+  const projection = projectInventory({ devicesBody, agentsBody, now });
+  assert.equal(projection.staleCollectors, 2);
+  assert.equal(projection.stale, false);
+  assert.match(projection.freshness, /Couverture partielle .*2\/3/);
+});
+
+test('retired sightings cannot make inventory fresh or degrade expected coverage', () => {
+  const retired = { state: 'retired', retiredAt: now, lastScanAt: now };
+  const coverage = { expected: 1, covered: 1, retired: 2, status: 'complete' };
+  const live = { state: 'covered', lastScanAt: '2026-01-10T11:56:00Z' };
+  const agentsBody = { scanners: [retired, { ...retired, lastScanAt: null }, live], coverage };
+  const result = projectInventory({ devicesBody, agentsBody, now });
+  assert.equal(result.staleCollectors, 0);
+  assert.equal(result.lastScanAt, '2026-01-10T11:56:00.000Z');
+  assert.match(result.freshness, /Couverture complète .*1\/1.*archivés.*2/);
+  assert.deepEqual(result.coverage, coverage);
+  const empty = projectInventory({ devicesBody, agentsBody: { scanners: [retired], coverage: { expected: 0, retired: 1 } }, now });
+  assert.equal(empty.stale, true);
+  assert.equal(empty.lastScanAt, null);
+  assert.match(empty.freshness, /Aucun collecteur attendu/);
+});

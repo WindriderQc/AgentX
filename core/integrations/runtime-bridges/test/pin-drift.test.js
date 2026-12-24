@@ -135,3 +135,17 @@ test('the watch alerts on drift and the interval is bounded', async () => {
   assert.equal(intervalMs({ PIN_DRIFT_CHECK_MS: '0' }), 0);
   assert.equal(intervalMs({ PIN_DRIFT_CHECK_MS: '1000' }), 60 * 1000);
 });
+
+test('retirement leaves the route and export pin watch active without any legacy config access', async () => {
+  const env = { AGENTX_OPENCLAW_RETIRED: 'true', OPENCLAW_INVENTORY_SSH_TARGET: 'test@host' };
+  const readConfig = () => { throw new Error('unexpected config read'); };
+  assert.equal(await readInstalledOpenClawConfig(env, { runSshJson: readConfig }), null);
+  const watch = createPinDriftWatch({ runtimeServices: aligned(), env });
+  assert.equal((await watch.run()).status, 'ok');
+  assert.deepEqual(watch.last().openclaw, { status: 'retired', drift: [] });
+  const runtimeServices = services({ daily_operator: task('daily_operator', 'wrong-model', false) });
+  const drift = await checkPinDrift({ runtimeServices, env, readConfig });
+  assert.equal(drift.status, 'drift');
+  assert.equal(drift.openclaw.status, 'retired');
+  assert.equal(drift.unpinnedRoutes.length, 1);
+});

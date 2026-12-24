@@ -61,22 +61,27 @@ async function configure(input) {
   if (!saved) throw policy.fail('The autonomy switch changed');
   return { ...saved, previousEnabled: current.enabled };
 }
-async function authorize(id, input) {
+function reviewedIntent(input, bounded) {
+  const { normalizePipelineAutomationIntent } = require('../../../shared/pipelineAutomationContract');
+  return normalizePipelineAutomationIntent({ schema: 'agentx.pipeline-automation/v1', mode: 'review_only',
+    policyRef: 'agentx.coding-autonomy/v1', dataClassification: 'public', operations: ['create', 'update', 'delete'],
+    scope: input.scope, sourceFiles: input.scope, lockKeys: input.scope.map(p => `file:${p}`),
+    executionProfile: 'coding-sandbox/v1', verificationProfile: input.verificationProfile,
+    budgets: { maxDurationMs: bounded.workSeconds * 1000, maxAttempts: bounded.maxResumes + 1 + (bounded.reviewResumes || 0), maxCostNanodollars: 0 },
+    humanGates: ['review', 'merge', 'deploy', 'protected_change'] });
+}
+async function authorize(id, input, bind) {
   const task = await readTask(id);
+  // The operator checks the exact plan on the same snapshot used by save's CAS.
+  const binding = bind ? bind(task) : {};
   if (input.confirm !== true || typeof input.authorized !== 'boolean') throw policy.fail('Explicit task authorization required', 'CODING_AUTONOMY_INVALID', 400);
-  const extra = {};
+  const extra = binding.extra || {};
   if (input.authorized && !task.automation && input.scope) {
     if (task.service !== 'agentx-coding' || !require('../helpers/workerTaskScope').contains(task)
       || task.assignee || task.automationAttemptCount || input.lowRisk !== true)
       throw policy.fail('Review the exact scope of an unowned low-risk engineering task');
     const bounded = policy.limits(input.limits);
-    const { normalizePipelineAutomationIntent } = require('../../../shared/pipelineAutomationContract');
-    task.automation = normalizePipelineAutomationIntent({ schema: 'agentx.pipeline-automation/v1', mode: 'review_only',
-      policyRef: 'agentx.coding-autonomy/v1', dataClassification: 'public', operations: ['create', 'update', 'delete'],
-      scope: input.scope, sourceFiles: input.scope, lockKeys: input.scope.map(p => `file:${p}`),
-      executionProfile: 'coding-sandbox/v1', verificationProfile: input.verificationProfile,
-      budgets: { maxDurationMs: bounded.workSeconds * 1000, maxAttempts: bounded.maxResumes + 1, maxCostNanodollars: 0 },
-      humanGates: ['review', 'merge', 'deploy', 'protected_change'] });
+    task.automation = reviewedIntent(input, bounded);
     task.risk = 'low';
     Object.assign(extra, { automation: task.automation, risk: task.risk });
   }
@@ -107,18 +112,26 @@ async function authorize(id, input) {
       throw policy.fail('The selected executor does not support autonomy', 'CODING_EXECUTOR_PROFILE_UNAVAILABLE');
     preferredExecutorId = executor.id;
   }
-  const qualification = input.authorized ? readiness.assertReady(task, policy.limits(input.limits), input.qualification) : null;
+  const limits = input.authorized ? policy.limits(input.limits) : null;
+  if (limits?.reviewResumes && (task.automationAttemptCount || 0) + 1 + limits.maxResumes + limits.reviewResumes > task.automation.budgets.maxAttempts)
+    throw policy.fail('The reviewed native attempt limit cannot cover the requested ordinary and reserved corrections');
+  const qualification = input.authorized ? readiness.assertReady(task, limits, input.qualification) : null;
   const state = existing || { schema: 'agentx.pipeline-coding-autonomy/v1', revision: 0, runs: [], spent: {},
     observations: [], seenDiagnostics: [], seenStates: [], seenTests: [], manualInterventions: [] };
   if (!input.authorized) state.spent = ciSpent(state);
   Object.assign(state, { authorized: input.authorized, authorizedAt: state.authorizedAt || new Date().toISOString(),
     state: input.authorized ? 'queued' : 'stopped', reason: input.authorized ? null : 'authorization_removed' });
-  if (input.authorized) Object.assign(state, { basis: policy.basis(task), limits: policy.limits(input.limits), queueRequestId: input.queueRequestId,
+  if (input.authorized) Object.assign(state, { basis: policy.basis(task), limits, queueRequestId: input.queueRequestId,
     qualification: { taskBasis: qualification.taskBasis, definition: qualification.definition } });
+  if (input.authorized) {
+    delete state.codexCriteriaSha256;
+    if (input.shareAcceptanceCriteria === true)
+      state.codexCriteriaSha256 = require('./pipelineCodingCodexReview').criteria(task, state).sha256;
+  }
   if (preferredExecutorId) state.preferredExecutorId = preferredExecutorId;
   // Removing authorization fences future resumes. An active worker is separately stopped.
   return projection(await save(task, state, extra, undefined,
-    input.authorized ? require('./taskIntakePolicy').guard({ updatedAt: task.updatedAt }, task) : { updatedAt: task.updatedAt }));
+    input.authorized ? require('./taskIntakePolicy').guard({ updatedAt: task.updatedAt, ...binding.guard }, task) : { updatedAt: task.updatedAt }));
 }
 function failedCIWatch(state) {
   return state.authorized && state.correction?.kind === 'failure'
@@ -164,18 +177,19 @@ function projection(task) {
     ciObservationActive: Boolean(state.pr && last?.finishedAt && !task.automationLease && !task.codingCapacity
       && ['review', 'blocked'].includes(task.status) && (state.state === 'waiting_ci' || failedCIWatch(state))),
     scope: task.automation.scope, verificationProfile: state.verificationProfile || task.automation.verificationProfile,
+    ...(state.codexCriteriaSha256 && { codexCriteriaSha256: state.codexCriteriaSha256 }),
     requiredRegressionTests: [...(state.qualification?.definition?.requiredRegressionTests || [])].sort(),
     readiness: readiness.assess(task, policy.totalLimits(state), state.qualification?.taskBasis === readiness.taskBasis(task) ? state.qualification.definition : null),
     queueRequestId: state.queueRequestId, limits: state.limits, totalLimits: policy.totalLimits(state), budgetGrants: state.budgetGrants || [],
     authorizationRevision: state.revision, authorized: state.authorized, state: state.state, reason: state.reason,
-    resumes: Math.max(0, state.runs.length - 1), remaining, pr: state.pr || null,
+    resumes: Math.max(0, state.runs.length - 1), remaining, reviewBudget: policy.reviewBudget(task, remaining), pr: state.pr || null,
     lastUsefulProgressAt: state.lastUsefulProgressAt || null, manualInterventions: state.manualInterventions,
     runs: state.runs.map(({ leaseId, pendingInferences, ...run }) => ({ ...run,
       ...(graphHistory.has(run.requestId) && { codeStepGraph: graphHistory.get(run.requestId) }),
       pendingInferenceCount: run.recovery?.state === 'confirmed' ? 0 : (pendingInferences || []).length,
       historicalPendingInferenceCount: (pendingInferences || []).length,
       unresolvedCallIds: run.recovery?.state === 'confirmed' ? [] : [...(pendingInferences || [])] })),
-    observations: state.observations.slice(-8),
+    observations: state.observations.slice(-8), codexReviews: state.codexReviews || [],
     nextAction: state.state === 'ready_for_review' ? 'Human review; merge, installation and product acceptance remain separate'
       : state.reason || (state.state === 'waiting_ci' ? 'Observe the exact published commit without calling a model' : state.state) };
 }
@@ -233,6 +247,17 @@ async function block(task, reason, guard = {}) {
   if (state.runs.at(-1)?.finishedAt) await clearActive(state.runs.at(-1).requestId);
   return saved;
 }
+async function codexCriteria(id, requestId) {
+  return require('./pipelineCodingCodexReview').forDispatch(await readTask(id), requestId, { campaign, settings, UUID });
+}
+async function recordCodexReview(id, input) {
+  const task = await readTask(id);
+  const next = await require('./pipelineCodingCodexReview').verify(task, input, { control, campaign, settings, UUID });
+  if (!next) return projection(task);
+  const guard = { updatedAt: task.updatedAt, status: 'review', assignee: task.assignee ?? null,
+    automationLease: null, codingCapacity: null, 'codingAutonomy.pr.head': task.codingAutonomy.pr.head };
+  return projection(await save(task, next, {}, undefined, guard));
+}
 async function recordReview(id, input) {
   let task = await readTask(id);
   const state = task.codingAutonomy;
@@ -241,6 +266,8 @@ async function recordReview(id, input) {
     || !state.runs.at(-1)?.finishedAt || task.automationLease || task.codingCapacity || !control
     || !['waiting_ci', 'ready_for_review'].includes(state.state) || !input.text?.trim() || input.text.length > 4000)
     throw policy.fail('Review feedback must name the current PR commit and a completed worker');
+  if (state.limits.reviewResumes && !policy.reviewBudget(task).regularRemaining)
+    throw policy.fail('Human feedback cannot use a correction reserved for a verified Codex review');
   let observation;
   const currentRun = state.runs.at(-1);
   try { observation = await control.observe({ pipelineId: id, requestId: currentRun.requestId, pr: state.pr,
@@ -294,9 +321,15 @@ async function select(config) {
     try { policy.assertTask(task); }
     catch { await block(task, 'scope_changed'); continue; }
     if (task.codingAutonomy.basis !== policy.basis(task)) { await block(task, 'task_changed'); continue; }
+    // A correction may remain queued across ticks while waiting for its executor.
+    const budget = task.codingAutonomy.runs.length ? policy.correctionBudget(task) : {};
+    if (budget.reason) { await block(task, budget.reason); continue; }
     if (task.codingAutonomy.state === 'correction') {
-      if (task.codingAutonomy.runs.length > policy.totalLimits(task.codingAutonomy).maxResumes) { await block(task, 'resume_limit'); continue; }
       if (!['review', 'blocked'].includes(task.status) || task.automationLease || task.codingCapacity) continue;
+      if (task.codingAutonomy.correction?.kind === 'codex_review') {
+        // Keep a reviewed PR in review if its campaign expired between ticks.
+        try { await campaign(task); } catch { continue; }
+      }
       const state = { ...task.codingAutonomy, spent: ciSpent(task.codingAutonomy), state: 'queued' };
       const exhausted = policy.exhausted({ ...task, codingAutonomy: state });
       if (exhausted) { await block(task, `cumulative_${exhausted}`); continue; }
@@ -314,6 +347,10 @@ async function select(config) {
     try { executor = typeof control.select === 'function' ? await control.select({ profile: 'autonomous',
       ...(previousExecutorId && { executorId: previousExecutorId }) }) : null; }
     catch { continue; }
+    if (task.codingAutonomy.correction?.kind === 'codex_review'
+      && (executor?.harness !== 'hermes' || executor.id !== previousExecutorId)) {
+      await block(task, 'codex_review_executor_changed'); continue;
+    }
     const requestId = randomUUID();
     const active = { pipelineId: task.pipelineId, requestId, selectedAt: new Date().toISOString(),
       ...(executor && { executorId: executor.id, harness: executor.harness }) };
@@ -321,7 +358,7 @@ async function select(config) {
       { $set: { active } }, { new: true, writeConcern: WC }).lean();
     if (!won) return;
     const state = { ...task.codingAutonomy, state: 'dispatching', reason: null,
-      runs: [...task.codingAutonomy.runs, { requestId, parentRequestId: task.codingAutonomy.runs.at(-1)?.requestId || null,
+      runs: [...task.codingAutonomy.runs, { requestId, ...budget, parentRequestId: task.codingAutonomy.runs.at(-1)?.requestId || null,
         startedAt: active.selectedAt, expectedAttemptCount: task.automationAttemptCount || 0, pendingInferences: [],
         ...(executor && { executorId: executor.id, harness: executor.harness }) }] };
     try { await save(task, state); }
@@ -353,7 +390,7 @@ async function dispatch(task, config) {
         ...(run.executorId && { executorId: run.executorId }) }); return;
     }
     await control.launch({ pipelineId: task.pipelineId, requestId: run.requestId,
-      expectedAttemptCount: run.expectedAttemptCount, confirm: true, autonomous: true,
+      expectedAttemptCount: run.expectedAttemptCount, confirm: true, autonomous: true, harness: run.harness,
       ...(run.executorId && { executorId: run.executorId }) });
     return;
   }
@@ -365,7 +402,7 @@ async function dispatch(task, config) {
       || task.automationLease?.dispatchRequestId !== run.requestId
       || task.codingCapacity?.requestId !== run.requestId) return block(task, 'runner_outcome_unknown');
     await control.launch({ pipelineId: task.pipelineId, requestId: run.requestId,
-      expectedAttemptCount: run.expectedAttemptCount, confirm: true, autonomous: true,
+      expectedAttemptCount: run.expectedAttemptCount, confirm: true, autonomous: true, harness: run.harness,
       ...(run.executorId && { executorId: run.executorId }) });
     return;
   }
@@ -544,8 +581,8 @@ async function tick() {
     if (config.enabled && !config.active) await select(config);
   } finally { ticking = false; }
 }
-module.exports = { configureControl, readExecutorRegistry, settings, configure, authorize, status, projection, workerManifest,
-  stop, recordReview, recover, continueRecovered, tick, campaign, save, readTask, assessReadiness, UUID,
+module.exports = { reviewedIntent, configureControl, readExecutorRegistry, settings, configure, authorize, status, projection, workerManifest,
+  stop, recordReview, recordCodexReview, codexCriteria, recover, continueRecovered, tick, campaign, save, readTask, assessReadiness, UUID,
   submitCodeStepPlan: codeDagCoordinator.submitPlan,
   storeCodeStepArtifact: codeDagCoordinator.storeArtifact,
   downloadCodeStepArtifact: codeDagCoordinator.downloadArtifact,

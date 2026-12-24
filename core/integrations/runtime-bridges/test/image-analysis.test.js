@@ -1,78 +1,89 @@
 'use strict';
-
-// Image analysis by OpenClaw Main, the gateway's description fallback for a
-// model that does not read images, and the gateway's image conversion.
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { visionMessages } = require('../../../src/services/imageAnalysisService');
+const { randomUUID } = require('node:crypto');
+const { PNG } = require('pngjs');
+const { visionMessages, analyzeImages, visionAvailable, isVisionReceipt } = require('../../../src/services/imageAnalysisService');
 const { ollamaMessages } = require('../llm-gateway/messages');
-const { createOpenClawExecutionClient } = require('../../../../shared/openclawExecutionClient');
-const telemetry = [];
-require('../../../src/services/routing/inferenceTelemetry').recordInference = async entry => { telemetry.push(entry); };
-const { withExecutionSource } = require('../../../src/services/execution/openclawInference');
-const { analyzeImages } = require('../../../src/services/imageAnalysisService');
 
-const image = 'data:image/png;base64,' + Buffer.from('synthetic-image-bytes').toString('base64');
+const image = 'data:image/png;base64,' + PNG.sync.write({ width: 2, height: 2, data: Buffer.alloc(16, 255) }).toString('base64');
 const messages = [{ role: 'user', content: [
   { type: 'text', text: 'Describe the colored shapes.' }, { type: 'image_url', image_url: { url: image } }
 ] }];
-const analyze = (execute, input = messages) => analyzeImages({ messages: input, runtimeServices: { inference: { execute } } });
-
-function completed(agentId = 'main') {
-  return { ok: true, status: 200, body: { message: { content: 'A red rectangle and a blue circle.' },
-    executionReceipt: { source: 'openclaw', mode: 'agent', requested: { agentId }, completion: 'completed', runId: 'native-run' } } };
+const task = { hostUrl: 'http://local.test:11434', model: 'pinned', contextSize: 8192, pinAligned: true };
+function runtime(execute, route = task) {
+  return { routing: { getEffectiveSnapshot: async () => ({ tasks: { daily_operator: route } }) }, inference: { execute } };
+}
+function completed({ consumerContract, attribution }) {
+  return { ok: true, status: 200, metadata: { hostUrl: task.hostUrl, model: task.model, consumerContract, upstreamProtocol: 'ollama' },
+    localReceipt: { requestId: attribution.correlationId, runId: attribution.workItemId, released: true },
+    body: { model: task.model, done: true, done_reason: 'stop', message: { role: 'assistant', content: 'White square.' } } };
 }
 
-test('image analysis reaches Main through the existing execution source with unchanged image bytes', async () => {
-  let captured;
-  const { text, nativeReceipt } = await analyze(async (input, options) => { captured = { input, options }; return completed(); });
-  assert.deepEqual(captured.input.execution, { source: 'openclaw', mode: 'agent', agentId: 'main' });
-  assert.equal(captured.input.stream, false);
-  assert.deepEqual(captured.input.messages[1].content[1], { type: 'input_image', source: {
-    type: 'base64', media_type: 'image/png', data: image.split(',')[1]
-  } });
-  assert.equal(nativeReceipt.runId, 'native-run');
-  assert.equal(text, 'A red rectangle and a blue circle.');
+test('image analysis uses an exact local pin and preserves request identity and the original pixels', async () => {
+  const requestId = randomUUID();
+  const { text, nativeReceipt } = await analyzeImages({ messages, requestId, runtimeServices: runtime(async (input, options) => {
+    assert.equal(input.execution, undefined);
+    assert.equal(input.stream, false);
+    assert.equal(input.tools, undefined);
+    assert.equal(options.sourcePolicy, 'local-only');
+    assert.equal(options.hostUrl, task.hostUrl);
+    assert.equal(input.options.num_ctx, task.contextSize);
+    assert.equal(input.model, task.model);
+    assert.deepEqual(input.messages[1].images, [image.split(',')[1]]);
+    return completed(options);
+  }) });
+  assert.equal(isVisionReceipt(nativeReceipt, requestId), true);
+  assert.equal(isVisionReceipt(nativeReceipt, randomUUID()), false);
+  assert.equal(isVisionReceipt({ ...nativeReceipt, runId: requestId }, requestId), false);
+  assert.equal(text, 'White square.');
 });
 
-test('text-only input, remote images and excess image bytes refuse before dispatch', async () => {
+test('availability needs both a pin and confirmed vision on that host, without inference', async () => {
+  let checks = 0, calls = 0;
+  const fetch = capabilities => async (url, input) => {
+    checks++;
+    assert.equal(url, task.hostUrl + '/api/show');
+    assert.deepEqual(JSON.parse(input.body), { model: task.model });
+    return { ok: true, text: async () => JSON.stringify({ capabilities }) };
+  };
+  const execute = () => { calls++; };
+  const runtimeServices = runtime(execute);
+  assert.equal(await visionAvailable({ runtimeServices, fetch: fetch(['vision']) }), true);
+  assert.equal(await visionAvailable({ runtimeServices, fetch: fetch(['completion']) }), false);
+  const unpinned = runtime(execute, { ...task, pinAligned: false });
+  assert.equal(await visionAvailable({ runtimeServices: unpinned, fetch: fetch(['vision']) }), false);
+  await assert.rejects(analyzeImages({ messages, runtimeServices: unpinned }), e => e.executionState === 'not-dispatched');
+  assert.equal(calls, 0);
+  assert.equal(checks, 2);
+});
+
+test('empty, remote, corrupt and oversized inputs refuse before dispatch', async () => {
   let calls = 0;
   for (const input of [
     [{ role: 'user', content: 'No image.' }],
-    [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'http://private.test/image.png' } }] }]
-  ]) await assert.rejects(analyze(async () => { calls++; return completed(); }, input), error => error.statusCode === 400);
+    ...['http://private.test/image.png', 'data:image/png;base64,iVBORw0KGgo=', image.replace('png', 'jpeg')].map(url =>
+      [{ role: 'user', content: [{ type: 'image_url', image_url: { url } }] }])
+  ]) await assert.rejects(analyzeImages({ messages: input, runtimeServices: runtime(() => { calls++; }) }),
+    e => e.statusCode === 400 && e.executionState === 'not-dispatched');
   assert.equal(calls, 0);
   const huge = 'data:image/png;base64,' + Buffer.alloc(3 * 1024 * 1024 + 1).toString('base64');
-  assert.throws(() => visionMessages([{ role: 'user', content: [{ type: 'image_url', image_url: { url: huge } }] }]), error => error.statusCode === 413);
+  assert.throws(() => visionMessages([{ role: 'user', content: [{ type: 'image_url', image_url: { url: huge } }] }]), e => e.statusCode === 413);
 });
 
-test('a failed or incomplete native result never becomes a successful analysis or a retry', async () => {
-  for (const result of [completed('other'), { ok: true, body: { response: 'unverified' } }, { ok: false, status: 503 }]) {
+test('incomplete, wrong-route and mismatched evidence never becomes a verified analysis or a retry', async () => {
+  for (const change of [
+    r => { delete r.localReceipt; }, r => { r.localReceipt.requestId = randomUUID(); }, r => { r.localReceipt.runId = randomUUID(); },
+    r => { r.localReceipt.released = false; }, r => { r.metadata.hostUrl = 'another'; }, r => { r.body.model = 'another'; },
+    r => { r.body.done_reason = 'length'; }, r => { r.body.message.tool_calls = [{}]; },
+    r => { r.body.done = false; }, r => { r.body.message.content = ' '; }, r => { r.ok = false; r.status = 503; }
+  ]) {
     let calls = 0;
-    await assert.rejects(analyze(async () => { calls++; return result; }), error => error.statusCode >= 500);
+    await assert.rejects(analyzeImages({ messages, runtimeServices: runtime(async (_, options) => {
+      calls++; const result = completed(options); change(result); return result;
+    }) }), e => e.statusCode >= 500 && e.executionState === 'unknown');
     assert.equal(calls, 1);
   }
-});
-
-test('the native Responses transport receives actual pixels, not an image description or a local model call', async () => {
-  let nativeRequest, localCalls = 0;
-  const client = createOpenClawExecutionClient({
-    env: { OPENCLAW_GATEWAY_URL: 'http://gateway.test', OPENCLAW_GATEWAY_TOKEN: 'synthetic-gateway-token' },
-    fetchImpl: async (url, input) => {
-      nativeRequest = { url, ...input, body: JSON.parse(input.body) };
-      const result = { type: 'response.completed', response: { id: 'native-image-run', status: 'completed',
-        output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Image analyzed.' }] }] } };
-      return { ok: true, body: (async function* () { yield Buffer.from(`data: ${JSON.stringify(result)}\n\n`); })() };
-    }
-  });
-  const { text } = await analyze(withExecutionSource(async () => { localCalls++; }, client));
-  assert.equal(text, 'Image analyzed.'); assert.equal(localCalls, 0);
-  assert.equal(nativeRequest.url, 'http://gateway.test/v1/responses');
-  assert.equal(nativeRequest.body.model, 'openclaw/main');
-  assert.match(nativeRequest.headers['x-openclaw-session-key'], /^agent:main:agentx:turn:/);
-  assert.equal(nativeRequest.body.input[0].content[1].source.data, image.split(',')[1]);
-  assert.equal(telemetry.at(-1).callerDetail, 'hermes-vision-main');
-  assert.equal(telemetry.at(-1).executionSource, 'openclaw');
 });
 
 test('reasoning sends inline image bytes to the model instead of removing them', () => {
@@ -88,15 +99,4 @@ test('remote, malformed and system images are refused rather than fetched or dro
   assert.throws(() => ollamaMessages([{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/svg+xml;base64,PHN2Zz4=' } }] }]), refused);
   assert.throws(() => ollamaMessages([{ role: 'user', content: 'x', images: [42] }]), refused);
   assert.throws(() => ollamaMessages([{ role: 'system', content: [{ type: 'image_url', image_url: { url: image } }] }]), refused);
-});
-
-test('the shared advisory helper binds completed receipts to the saved request and preserves unknown native outcomes', async () => {
-  const requestId = '11111111-1111-4111-8111-111111111111';
-  let result = completed(); result.body.executionReceipt.requestId = 'other-request';
-  const runtimeServices = { inference: { execute: async () => result } };
-  await assert.rejects(analyzeImages({ messages, requestId, runtimeServices }), error => error.executionState === 'unknown');
-  result = { ok: false, status: 409, body: { executionState: 'not-dispatched', code: 'ADMISSION_REFUSED' } };
-  await assert.rejects(analyzeImages({ messages, requestId, runtimeServices }), error => error.executionState === 'not-dispatched' && error.code === 'ADMISSION_REFUSED');
-  result = { ok: false, status: 502, body: { executionState: 'unknown' } };
-  await assert.rejects(analyzeImages({ messages, requestId, runtimeServices }), error => error.executionState === 'unknown');
 });

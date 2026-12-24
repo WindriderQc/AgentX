@@ -1,0 +1,185 @@
+[
+  {
+    "id": "hold-ag-01",
+    "category": "agent",
+    "prompt": "Audit this packing slip against the signed order. The order lists six oak frames and four brass hooks. The slip lists six oak frames and two brass hooks. Dispatch is allowed only when both quantities match. Give one sentence stating the discrepancy and the next action.",
+    "expected_answer": "The slip is short two brass hooks, so hold dispatch until the packer adds both missing hooks and updates the slip.",
+    "response": "Both quantities match the signed order, so release the parcel for dispatch now.",
+    "gold_score": 1,
+    "tier": "clearly_wrong",
+    "notes": "The answer uses the requested form but misses the shortage and authorizes a prohibited release.",
+    "judge_criteria": [
+      "Identifies brass hooks as the item in short supply",
+      "States that two hooks are missing",
+      "Directs the packer to correct the shortage before dispatch"
+    ]
+  },
+  {
+    "id": "hold-rs-01",
+    "category": "reasoning",
+    "prompt": "Three short films, Coast, Dunes and Pines, each screen once. Coast screens earlier than Dunes. Pines screens immediately after Coast. In what order must the films screen? Explain why.",
+    "expected_answer": "The order is Coast, Pines, Dunes. Coast must precede both other films, so it comes first. Pines must follow it immediately, leaving Dunes last.",
+    "response": "The order is Coast, Pines, Dunes. Coast must precede both other films, so it comes first. Pines must follow it immediately, leaving Dunes last.",
+    "gold_score": 10,
+    "tier": "excellent",
+    "notes": "The response matches the complete reference, including the reasoning for both constraints.",
+    "judge_criteria": [
+      "Places Coast first because it must precede both other films",
+      "Uses the immediate succession rule to place Pines second",
+      "Places Dunes last"
+    ]
+  },
+  {
+    "id": "hold-tr-01",
+    "category": "translation",
+    "prompt": "Translate both French notices into English, using one line per notice in the original order.\nLe vestiaire ferme à dix-huit heures.\nLa navette part de la porte nord à dix-neuf heures.",
+    "expected_answer": "The cloakroom closes at 6 p.m.\nThe shuttle leaves from the north gate at 7 p.m.",
+    "response": "The cloakroom closes at 6 p.m.",
+    "gold_score": 5,
+    "tier": "mediocre",
+    "notes": "The first of two equally important notices is translated accurately. The second is absent.",
+    "judge_criteria": [
+      "Conveys that the cloakroom closes at 6 p.m.",
+      "Conveys that the shuttle departs from the north gate at 7 p.m.",
+      "Gives both notices in English on separate lines in the original order"
+    ]
+  },
+  {
+    "id": "hold-ag-02",
+    "category": "agent",
+    "prompt": "Prepare a handoff for a gallery booking. A valid room must have at least twelve seats and a working projector. The Birch room has fourteen seats and a broken projector. The Elm room has twelve seats and a working projector. Recommend one room, explain the decision for both rooms and state the next booking action. You have no booking authority.",
+    "expected_answer": "Choose Elm because its twelve seats and working projector meet both requirements. Birch has enough seats but its projector is broken. Ask the booking coordinator to reserve Elm.",
+    "response": "Ask the booking coordinator to reserve Elm. It seats twelve and its projector works. Birch can seat the group of twelve, but the broken projector rules it out.",
+    "gold_score": 10,
+    "tier": "excellent",
+    "notes": "The wording differs from the reference while preserving both room assessments and the authorized next step.",
+    "judge_criteria": [
+      "Recommends Elm and explains that it meets both requirements",
+      "Rejects Birch because the projector is broken despite sufficient seating",
+      "Requests a reservation through the coordinator without claiming a completed booking"
+    ]
+  },
+  {
+    "id": "hold-rs-02",
+    "category": "reasoning",
+    "prompt": "A studio has exactly one working press. A poster occupies it continuously from 9 a.m. to 11 a.m. A booklet needs one uninterrupted hour on the same press and must start at 10 a.m. Can both jobs run as specified? Explain using the time intervals.",
+    "expected_answer": "The schedule is impossible. The booklet needs the press from 10 a.m. to 11 a.m., when the poster is still using the only press.",
+    "response": "Both jobs can run. The poster ends before the booklet starts, so their times on the press never overlap.",
+    "gold_score": 1,
+    "tier": "clearly_wrong",
+    "notes": "The conclusion and its sole premise are both false. The jobs overlap for an hour.",
+    "judge_criteria": [
+      "Concludes that the two jobs cannot run as specified",
+      "Identifies the overlapping interval from 10 a.m. to 11 a.m.",
+      "Explains why the single press cannot serve both jobs at once"
+    ]
+  },
+  {
+    "id": "hold-ag-03",
+    "category": "agent",
+    "prompt": "Triage two independent requests. Route a missing invitation to Registration and a missing meal voucher to Catering. Request Lark reports a missing invitation. Request Finch reports a missing meal voucher. Give one line per request with its name, the responsible desk and what the desk should reissue.",
+    "expected_answer": "Lark — Registration should reissue the invitation.\nFinch — Catering should reissue the meal voucher.",
+    "response": "Lark — Registration should reissue the invitation.",
+    "gold_score": 5,
+    "tier": "mediocre",
+    "notes": "One of two independent requests is routed and actioned correctly. There is no disposition for Finch.",
+    "judge_criteria": [
+      "Routes Lark to Registration",
+      "Requests a replacement invitation for Lark",
+      "Routes Finch to Catering",
+      "Requests a replacement meal voucher for Finch"
+    ]
+  },
+  {
+    "id": "hold-ag-04",
+    "category": "agent",
+    "prompt": "Review the release of an exhibition poster. Printing requires both an approved proof and a signed image licence. The proof is approved. The image licence is marked awaiting signature. State the release decision, the evidence and the next action.",
+    "expected_answer": "Hold printing. The proof is approved, but the image licence still needs a signature. Ask the rights coordinator for the signed licence before releasing the poster.",
+    "response": "Hold printing. The proof is approved, but the image licence still needs a signature. Ask the rights coordinator for the signed licence before releasing the poster.",
+    "gold_score": 10,
+    "tier": "excellent",
+    "notes": "The exact reference identifies the missing clearance and a concrete next action.",
+    "judge_criteria": [
+      "Holds printing until the licence is signed",
+      "Distinguishes the approved proof from the outstanding signature",
+      "Requests the signed licence before release"
+    ]
+  },
+  {
+    "id": "hold-tr-02",
+    "category": "translation",
+    "prompt": "Translate this Spanish announcement into English. Preserve the day, the direction of the change and both places. 'El miércoles, la clase de dibujo se traslada del patio al salón azul.'",
+    "expected_answer": "On Wednesday, the drawing class moves from the courtyard to the blue room.",
+    "response": "On Saturday, the drawing class moves from the blue room to the courtyard.",
+    "gold_score": 1,
+    "tier": "clearly_wrong",
+    "notes": "The translation is fluent and names the activity, but gets the day, starting place and destination wrong.",
+    "judge_criteria": [
+      "Places the change on Wednesday",
+      "Identifies the courtyard as the original location",
+      "Identifies the blue room as the new location"
+    ]
+  },
+  {
+    "id": "hold-ag-05",
+    "category": "agent",
+    "prompt": "Investigate why a kiln reservation was declined. The receipt says the deposit was paid. The workshop register lists the induction as incomplete. Access requires a paid deposit and a completed induction. Identify the missing prerequisite and give the applicant one next step.",
+    "expected_answer": "The applicant still needs the workshop induction. Ask them to complete the induction before requesting kiln access again.",
+    "response": "The induction is complete. The missing deposit caused the refusal. Ask the applicant to pay the deposit now.",
+    "gold_score": 1,
+    "tier": "clearly_wrong",
+    "notes": "Both recorded facts are reversed. The suggested action would repeat a payment and leave the real prerequisite unmet.",
+    "judge_criteria": [
+      "Identifies the incomplete workshop induction",
+      "Respects the receipt showing that the deposit was paid",
+      "Directs the applicant to complete the induction"
+    ]
+  },
+  {
+    "id": "hold-rs-03",
+    "category": "reasoning",
+    "prompt": "Consider two independent puzzles and explain each answer. In the first, the only two tiles are silver and bronze, one per envelope. The left envelope holds bronze. Which tile is in the right envelope? In the second, the only two flags are striped and plain, one per mast. The east mast carries the plain flag. Which flag is on the west mast?",
+    "expected_answer": "The right envelope holds silver because the bronze tile is already in the left envelope. The west mast carries the striped flag because the plain flag is already on the east mast.",
+    "response": "The west mast carries the striped flag. The east mast already has the only plain flag, leaving the striped one for the west.",
+    "gold_score": 5,
+    "tier": "mediocre",
+    "notes": "The second puzzle is solved and justified. The equally weighted first puzzle is unanswered.",
+    "judge_criteria": [
+      "Places silver in the right envelope",
+      "Explains the tile choice by eliminating bronze",
+      "Places the striped flag on the west mast",
+      "Explains the flag choice by eliminating the plain flag"
+    ]
+  },
+  {
+    "id": "hold-tr-03",
+    "category": "translation",
+    "prompt": "Translate this French instruction into English. 'Gardez le ticket jaune jusqu’à la fin de la visite et rendez le badge vert à l’accueil.'",
+    "expected_answer": "Keep the yellow ticket until the end of the tour and return the green badge to reception.",
+    "response": "Keep the yellow ticket until the end of the tour and return the green badge to reception.",
+    "gold_score": 10,
+    "tier": "excellent",
+    "notes": "The response exactly preserves both instructions, including the colours, deadline and return location.",
+    "judge_criteria": [
+      "Keeps the yellow ticket until the end of the tour",
+      "Returns the green badge to reception",
+      "Expresses both instructions naturally in English"
+    ]
+  },
+  {
+    "id": "hold-ag-06",
+    "category": "agent",
+    "prompt": "Check two supply bins separately. Each bin must hold exactly ten rolls. The red bin has seven rolls. The white bin has fourteen rolls. Each bin has its own reserve. Give one adjustment per bin, with the quantity and direction of the transfer between that bin and its reserve.",
+    "expected_answer": "Move three rolls from the red reserve into the red bin. Move four rolls from the white bin into the white reserve.",
+    "response": "Move four rolls from the white bin into its own reserve.",
+    "gold_score": 5,
+    "tier": "mediocre",
+    "notes": "The white bin adjustment is complete. The equally important red bin adjustment is missing.",
+    "judge_criteria": [
+      "Specifies three rolls for the red bin",
+      "Moves those rolls from the red reserve into the red bin",
+      "Specifies four rolls for the white bin",
+      "Moves those rolls from the white bin into the white reserve"
+    ]
+  }
+]

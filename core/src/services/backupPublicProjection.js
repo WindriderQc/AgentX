@@ -53,6 +53,7 @@ function safeName(value) {
 }
 
 function safeDate(value) {
+  if (typeof value !== 'string' && typeof value !== 'number' && !(value instanceof Date)) return null;
   const timestamp = new Date(value).getTime();
   return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
 }

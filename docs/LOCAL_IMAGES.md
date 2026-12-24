@@ -123,10 +123,13 @@ a verified archived parent. The composition sketch stays with creation reference
 Core retains the canonical `image-workshop` conversation and keeps gateway
 credentials server-side. Advice sends text and current recipe evidence. The
 explicit **Inspect selected references** action also resolves the displayed
-ordered set through Core, then requests one advisory analysis through the existing
-native OpenClaw Main vision path before Hermes advice. Main keeps its installed
-model, context and native tools. Hermes receives the verified analysis text and
-source hashes, never the image bytes. Image text remains untrusted evidence.
+ordered set through Core. AgentX checks vision support on the exact host
+and model behind `agentx-primary` and runs one admitted, tool-free analysis
+before Hermes advice. Hermes receives the verified analysis and source hashes.
+The pixels remain on the local vision path. Image text is untrusted evidence.
+Inspection availability requires a v2 reader and a pin that confirms vision.
+Capacity is checked at admission. A successful text consultation alone cannot
+confirm reference inspection.
 
 The set contains at most two images, ordered parent, uploaded working copies,
 then composition sketch. Uploads use one cached browser JPEG working copy for
@@ -137,11 +140,14 @@ human Atelier library, be completed/restored and pass the verified archive read.
 Inspection refuses more than 3 MiB in aggregate without resizing, dropping a
 reference or shortening the draft. Text-only advice remains an explicit choice.
 
-Core records the inspection request identity and native session key before
+Core records the inspection request identity and session key before
 analysis dispatch. The accepted turn and an absent-session-fence condition commit
 atomically; dispatch and clearing match the exact saved owner, request and stage,
-so concurrent Core acceptances and late responses cannot replace that fence. Completed native receipts attest execution, not perfect visual
-accuracy or a rendering-quality comparison. Cancellation alone proves no native
+so concurrent Core acceptances and late responses cannot replace that fence.
+Core validates the target, terminal answer and acknowledged release before
+issuing a v2 receipt. Its request and run IDs match the correlation and work
+item IDs in local inference telemetry. Old v1 evidence retains its original
+source. Cancellation alone proves no native
 termination or resource release. Lost responses and restarted in-flight analyses
 remain unknown and fenced against another inspection in that conversation until
 the native owner reconciles the saved identity. Retries with the same turn ID
@@ -795,6 +801,15 @@ quick conversation preset is still required. It handles changes to a picture
 and remains the default when this setting is absent. Private conversations
 and illustrated mode keep their own presets.
 
+With Family continuity enabled, a standalone text request such as “Dessine
+une patinoire sur un lac gelé. Style affiche de voyage.” goes to the local
+principal for a drawing description, including through the Family Hermes
+provider. This path accepts a single description and an optional style
+sentence up to 600 characters in total. Core offers no view selector for
+this turn. Only a validated drawing block can request an image, and only
+the image receipt confirms admission. Edits, references and mixed requests
+keep the normal conversation context.
+
 ### Immediate admission
 
 Server-side consumers can call `imageService.acceptOpportunistic(body,
@@ -993,6 +1008,48 @@ spoken/display channels, including after a conversation fallback or terminal
 model failure. The native attempt remains in the audit; its text cannot cancel
 an accepted image. This receipt observation neither generates another image nor
 grants tools to a fallback model. A later status reads the same verified artifact.
+
+### Integrated ImageX execution and restart checks
+
+Core runs the [ComfyUI adapter](../core/src/services/images/comfyExecution.js)
+in process. Both immediate and queued drawings enter through the same dispatch
+callback. Core grants the worker slot, owns the GPU lease and validates the
+stored references. The adapter checks the selected worker, uploads those
+references and builds a plan for the original job ID. Core saves the graph,
+verifies its digest and checks ownership before sending it. Each plan allows
+one submission, including when the acknowledgement is lost. Across restarts,
+the durable operation and queue records protect against replay.
+
+The [queue evidence reader](../core/src/services/images/operationEvidence.js)
+looks up a receipt by action key and the known operation ID. A manual dispatch
+whose reply was lost can discover its original ID by action key. Observing a
+receipt never starts a worker. The separate recovery interface can inspect
+the original history and release worker memory. It has no submission method.
+Core verifies resident restoration and the archived bytes before Family can
+download the result.
+
+A worker restart can leave the drawing unconfirmed while the conversation
+continues. Family retains the same card and session-scoped status link. A
+complete Core process restart can also disconnect a live client. Reopening a
+session reads the original receipt, without turning the drawing in history
+into another creation instruction.
+
+Run these checks from the repository root with Core dependencies and the
+disposable test MongoDB available.
+
+```sh
+npm test --prefix core -- --runInBand --runTestsByPath \
+  tests/unit/comfyExecution.test.js tests/unit/imageOperationEvidence.mongo.test.js \
+  tests/integration/imageExecutionRestart.process.test.js
+node --test core/surfaces/household/test/family-image-restart.test.js
+```
+
+The process test kills a disposable Core worker after the operation write,
+after GPU admission and after the loopback worker records the graph. It counts
+HTTP submissions, including duplicates with the same ID. A separate turn
+restarts the loopback worker during a Family text answer, then reads the PNG
+through the original card. The tests use synthetic chat replies, a fixed PNG
+and an empty resident inventory. They require no model or GPU.
 
 ## Historical recipe downloads
 

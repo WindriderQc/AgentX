@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { parse, runJob, main } = require('../heavy-work-queue.cjs');
+const { parse, runJob, main, finishOperator } = require('../heavy-work-queue.cjs');
 const job = { id: '00000000-0000-4000-8000-000000000001', revision: 2, kind: 'benchmark', executor: { plan: 'synthetic' } };
 
 test('photo controls use the owner API and the current revision without reserving or starting a job', async () => {
@@ -130,6 +130,110 @@ test('never calls the executor when the dispatch fence refuses', async () => {
   }), /Stale/);
   assert.equal(calls, 0);
 });
+
+// Exercise the actual plan, lease and replay code with synthetic HTTP replies.
+async function benchmarkFixture(t) {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const maintenance = require('../../../scripts/maintenance-actions.cjs');
+  const receiptsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-lease-'));
+  t.after(() => fs.rmSync(receiptsDir, { recursive: true, force: true }));
+  const leadFile = path.join(receiptsDir, 'LEAD.md');
+  fs.writeFileSync(leadFile, '---\nheld_by: none\nsince: \nnotes: \n---\n');
+  t.mock.method(maintenance, 'instance', () => ({ leadFile, receiptsDir }));
+  const request = { host: 'http://host.invalid', judgeHost: 'http://judge.invalid',
+    model: 'candidate', judgeModel: 'judge', categories: ['coding'], levels: [1] };
+  const batchId = 'a'.repeat(24), posts = [];
+  const ok = data => ({ ok: true, json: { status: 'success', data } });
+  t.mock.method(maintenance, 'http', async (url, options) => {
+    switch (new URL(url).pathname) {
+      case '/api/benchmark/judge/readiness': return ok({ hosts: [request.host, request.judgeHost].map(hostUrl => ({ hostUrl })) });
+      case '/api/tags': return { ok: true, json: { models: [{ name: request.model }, { name: request.judgeModel }] } };
+      case '/api/benchmark/prompts': return ok({ prompts: [{ _id: 'b'.repeat(24), level: 1, category: 'coding' }] });
+      case '/api/benchmark/preflight': return ok({ ready: true });
+      case '/api/benchmark/batch': posts.push(options.body); return ok({ batch_id: batchId });
+      default: throw new Error('Unexpected Benchmark request ' + url);
+    }
+  });
+  const deps = { actor: 'queue', benchmark: 'http://benchmark.invalid' };
+  const preparing = { ...job, executor: { prepare: true, request } };
+  const hold = () => maintenance.acquireLead(leadFile, 'other', 'Core deploy', new Date(), ['service:core']);
+  const owner = hold();
+  const prepared = await runJob(preparing, async (endpoint, body) => {
+    if (endpoint.endsWith('/begin')) return { ...preparing, dispatchId: 'prepare' };
+    if (endpoint.endsWith('/prepared')) return { state: 'completed', plan: body.plan };
+    assert.ok(endpoint.endsWith('/assert-dispatch'));
+  }, deps);
+  assert.equal(maintenance.releaseLead(leadFile, owner, 'Done'), true);
+  const start = { ...job, executor: { request, plan: prepared.plan } };
+  const events = [];
+  const grants = () => maintenance.readLead(leadFile).grants;
+  const client = async (endpoint, body) => {
+    events.push({ endpoint, body, grants: grants() });
+    if (endpoint.endsWith('/begin')) return { ...start, dispatchId: 'launch' };
+    if (endpoint.endsWith('/record')) return { state: body.state, operation: { id: body.operationId } };
+    assert.ok(endpoint.endsWith('/assert-dispatch'));
+  };
+  return { maintenance, leadFile, deps, start, client, events, posts, grants, hold, batchId };
+}
+
+test('Benchmark maintenance conflicts leave the queue untouched before begin', async t => {
+  const f = await benchmarkFixture(t);
+  const other = f.hold();
+  await assert.rejects(runJob(f.start, f.client, f.deps), { outcome: 'refused' });
+  await assert.rejects(runJob(f.start, f.client, { ...f.deps, actor: 'bad actor' }), /Invalid actor/);
+  assert.deepEqual(f.events, []);
+  assert.deepEqual(f.posts, []);
+  assert.deepEqual(f.grants(), [other]);
+});
+
+test('a refused queue begin releases the new grant and preserves the original refusal', async t => {
+  const f = await benchmarkFixture(t);
+  const refusal = new Error('Stale revision');
+  await assert.rejects(runJob(f.start, async () => { throw refusal; }, f.deps), e => e === refusal);
+  assert.deepEqual(f.grants(), []);
+  assert.deepEqual(f.posts, []);
+});
+
+test('losing ownership during preflight prevents launch and preserves the original error and replacement lease', async t => {
+  const f = await benchmarkFixture(t);
+  let old, replacement;
+  const client = async (endpoint, body) => {
+    if (endpoint.endsWith('/assert-dispatch')) {
+      old = f.grants()[0];
+      f.maintenance.releaseLead(f.leadFile, old, 'Synthetic early release');
+      replacement = f.hold();
+    }
+    if (endpoint === `/${job.id}`) return f.start;
+    return f.client(endpoint, body);
+  };
+  await assert.rejects(runJob(f.start, client, f.deps), error =>
+    error.outcome === 'uncertain' && error.message.includes('Benchmark maintenance lease ownership changed')
+      && error.leaseReleaseError === 'Lease ownership changed' && error.maintenance.leaseId === old.leaseId);
+  assert.deepEqual(f.posts, []);
+  assert.deepEqual(f.grants(), [replacement]);
+});
+
+for (const mode of ['throws', 'returns false']) test(`Benchmark identity survives when release ${mode}`, async t => {
+  const f = await benchmarkFixture(t);
+  t.mock.method(f.maintenance, 'releaseLead', () => {
+    if (mode === 'throws') throw new Error('Writer busy');
+    return false;
+  });
+  const saved = await runJob(f.start, f.client, f.deps);
+  assert.equal(saved.state, 'running');
+  assert.equal(saved.operation.id, f.batchId);
+  assert.equal(saved.leaseReleaseError, mode === 'throws' ? 'Writer busy' : 'Lease ownership changed');
+  assert.equal(saved.maintenance.leaseId, f.grants()[0].leaseId);
+  assert.deepEqual(f.events[0].grants[0].resources, ['service:benchmark', 'service:core']);
+  assert.deepEqual(f.events.map(e => e.endpoint), ['begin', 'assert-dispatch', 'record'].map(e => `/${job.id}/${e}`));
+  assert.deepEqual(f.events.at(-1).body, { state: 'running', operationId: f.batchId, dispatchId: 'launch' });
+  // An already marked plan replays the same native receipt even while held.
+  const replay = await runJob(f.start, f.client, f.deps);
+  assert.equal(replay.operation.id, f.batchId);
+  assert.equal(replay.leaseReleaseError, undefined);
+  assert.equal(f.posts.length, 1);
+});
+
 test('retains uncertainty on lost launch and lost final writes without a retry', async () => {
   let launches = 0;
   const recorded = [];
@@ -279,4 +383,43 @@ test('a retained preparation plan does not report success while native release r
     error => error.outcome === 'uncertain' && /release still needs reconciliation/.test(error.message));
   assert.equal(launches, 1);
   assert.equal(events.filter(([endpoint]) => endpoint.endsWith('/prepared')).length, 1);
+});
+
+test('operator finish retries the same receipt only after the matching native authority releases', async () => {
+  const calls = [];
+  const b = { dispatchId: 'same-dispatch', expectedRevision: 3, receiptSha256: 'f'.repeat(64) };
+  const error = Object.assign(new Error('Native runtime authority remains held; reconcile it through its owner first'), { status: 409 });
+  let writes = 0, reads = 0;
+  const client = async (route, body) => {
+    calls.push({ route, body });
+    if (body) {
+      if (!writes++) throw error;
+      return { state: 'completed' };
+    }
+    return { contract: 'agentx.operator-release/v1', authority: 'core.runtime-coordination',
+      queueRequestId: job.id, dispatchId: b.dispatchId, runtimeReleased: ++reads === 2 };
+  };
+  assert.deepEqual(await finishOperator(client, job.id, b, async () => {}), { state: 'completed' });
+  assert.deepEqual(calls.map(x => x.body), [b, undefined, undefined, b]);
+});
+
+test('operator finish never resends on a different conflict or missing matching release', async () => {
+  const b = { dispatchId: 'same-dispatch' };
+  const held = 'Native runtime authority remains held; reconcile it through its owner first';
+  for (const [message, probe, expectedReads] of [
+    ['Request changed', null, 0],
+    [held, { contract: 'agentx.operator-release/v1', authority: 'core.runtime-coordination',
+      queueRequestId: job.id, dispatchId: 'different', runtimeReleased: true }, 1],
+    [held, { contract: 'agentx.operator-release/v1', authority: 'core.runtime-coordination',
+      queueRequestId: job.id, dispatchId: b.dispatchId, runtimeReleased: false }, 3],
+  ]) {
+    const original = Object.assign(new Error(message), { status: 409 });
+    let writes = 0, reads = 0;
+    await assert.rejects(finishOperator(async (_route, body) => {
+      if (body) { writes++; throw original; }
+      reads++; return probe;
+    }, job.id, b, async () => {}), err => err === original);
+    assert.equal(writes, 1);
+    assert.equal(reads, expectedReads);
+  }
 });

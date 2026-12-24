@@ -60,6 +60,31 @@ def make_language_router(models, states, default_language):
     return generate
 
 
+def voice_presets(entries, languages, references, catalog):
+    """Only a known, built-in voice may replace a reference for one language."""
+    presets = {}
+    for entry in entries:
+        code, _, mapping = entry.partition(":")
+        voice, _, preset = mapping.partition("=")
+        language = CODE_TO_LANGUAGE.get(code)
+        if language not in languages or voice not in references or preset not in catalog:
+            raise ValueError("Expected an enabled language, configured voice id and built-in preset")
+        key = (language, voice)
+        if key in presets:
+            raise ValueError("Repeated preset for the same language and voice")
+        presets[key] = preset
+    return presets
+
+
+def prepare_states(model, language, references, presets):
+    return {
+        voice: model.get_state_for_audio_prompt(
+            presets.get((language, voice), reference["options"]["reference_wav_path"])
+        )
+        for voice, reference in references.items()
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--voices-dir", required=True,
@@ -67,6 +92,8 @@ def main():
     parser.add_argument("--voice", default="nestor-a", help="default voice id among the references")
     parser.add_argument("--language", default="french", choices=("french", "english", "both"),
                         help="Pocket TTS language model (default: french; 'both' serves fr and en)")
+    parser.add_argument("--preset", action="append", default=[], metavar="CODE:ID=NAME",
+                        help="use a built-in Pocket voice for one language and voice id (repeatable)")
     parser.add_argument("--eos-threshold", type=float, default=EOS_THRESHOLD,
                         help=f"end-of-speech threshold (default: {EOS_THRESHOLD})")
     parser.add_argument("--bind", default="127.0.0.1")
@@ -82,14 +109,25 @@ def main():
 
     from pocket_tts import TTSModel
     requested = ("french", "english") if args.language == "both" else (args.language,)
+    presets = {}
+    if args.preset:
+        # Use the same catalog as the pinned Pocket library. Other strings
+        # could be interpreted by get_state_for_audio_prompt as paths or URLs.
+        from pocket_tts.utils.utils import _ORIGINS_OF_PREDEFINED_VOICES
+        try:
+            presets = voice_presets(args.preset, requested, references, _ORIGINS_OF_PREDEFINED_VOICES)
+        except ValueError as error:
+            parser.error(str(error))
     models = {}
     states = {}
     # Reading a reference takes seconds; do it once per voice and language, before accepting speech.
     for name in requested:
         model = TTSModel.load_model(language=name, eos_threshold=args.eos_threshold)
         models[name] = model
-        states[name] = {voice: model.get_state_for_audio_prompt(value["options"]["reference_wav_path"])
-                        for voice, value in references.items()}
+        states[name] = prepare_states(model, name, references, presets)
+        for (language, voice), preset in presets.items():
+            if language == name:
+                print(f"[pocket] language={LANGUAGE_CODES[name]} voice={voice} preset={preset}", flush=True)
     rates = {int(model.sample_rate) for model in models.values()}
     if len(rates) > 1:
         raise SystemExit("pocket: the requested languages load models at different sample rates")

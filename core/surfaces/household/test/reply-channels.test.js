@@ -258,8 +258,8 @@ test('speech guidance conditions brevity on a complete written answer without ad
   const instructions = contract();
   assert.match(instructions, /complete written answer is also supplied for display/);
   assert.match(instructions, /Never shorten the written answer to fit speech/);
-  assert.match(instructions, /speech brevity is not a limit on the answer/);
-  assert.match(instructions, /Explicit reading: full content/);
+  assert.match(instructions, /Without a written counterpart, speak the whole answer/);
+  assert.match(instructions, /Read the full text or story when asked/);
   assert.match(instructions, /Preserve all necessary crisis resources/);
 });
 
@@ -278,6 +278,14 @@ test('the prompt contract offers secrets only outside Famille', () => {
   assert.match(contract(), /kind="secret"/);
   assert.doesNotMatch(contract({ family: true }), /\|secret/);
   assert.match(contract({ family: true }), /Never show passwords/);
+});
+
+test('only the personal player prompt explains YouTube without offering a model-generated video block', () => {
+  const prompt = contract({ personalVideo: true });
+  assert.match(prompt, /YouTube.*waits for the user’s choice.*video tools/);
+  assert.doesNotMatch(prompt, /<show kind="video"/);
+  assert.doesNotMatch(contract({ pages: true }), /YouTube/);
+  assert.doesNotMatch(contract({ family: true, personalVideo: true }), /YouTube/);
 });
 
 test('plainReply keeps its previous behaviour', () => {
@@ -489,4 +497,52 @@ test('compact family speech keeps the drawing, math, reading and privacy contrac
   }
   assert.match(full, /kind="page"/);
   assert.doesNotMatch(compact, /kind="page"/);
+});
+
+test('shared voice guidance stays within the capability of each surface', () => {
+  const { VOICE_PRESENTATION_INSTRUCTION: base } = require('../../../src/services/voice/presentation');
+  const { directHermesBody } = require('../../../src/services/conversations/protectedSources');
+  const { instructions: native } = directHermesBody('private request', 'voice');
+  const family = contract({ family: true, compact: true, math: true, imageSources: ['photos'] });
+  const reader = contract({ family: true });
+  for (const instruction of [native, family, reader, contract({ pages: true })]) {
+    assert.equal(instruction.split(base).length, 2);
+    assert.match(instruction, /one or two useful findings/);
+    assert.match(instruction, /explanations, jokes and stories in full/);
+    assert.match(instruction, /current screen receipt/);
+  }
+  assert.doesNotMatch(base, /kind="(?:math|image|page|secret)"/);
+  assert.doesNotMatch(reader, /kind="(?:math|image|page|secret)"/);
+  assert.match(family, /kind="image" source="photos"/);
+  assert.doesNotMatch(family, /source="web"|kind="(?:secret|page)"/);
+  assert.doesNotMatch(native, /private request|pipeline|catalogue|photos|media|kind="secret"|source="(?:scene|draw)"/);
+  assert.equal(directHermesBody('another request', 'voice').instructions, native);
+  assert.equal(directHermesBody('private request', 'text').instructions, '');
+});
+
+test('fixed Hermes examples are valid streamed blocks and leave only the conclusion in speech', () => {
+  const { HERMES_VOICE_STYLE } = require('../../../src/services/conversations/protectedSources');
+  const examples = HERMES_VOICE_STYLE.match(/<show [^>]+>.*?<\/show>/gs);
+  const prose = 'La première option est la plus rapide.';
+  const reply = prose + examples.join('').replace('destination-id', 'pipeline');
+  const result = run(chunks(reply, 1), { allowPages: true, allowMath: true });
+  assert.equal(result.streamed, prose);
+  assert.deepEqual(result.display.map(block => block.kind), ['text', 'list', 'page', 'image', 'math']);
+  assert.equal(result.display.find(block => block.kind === 'image').source, 'web');
+  const restricted = run(chunks(reply, 3));
+  assert.equal(restricted.streamed, prose);
+  assert.ok(!restricted.display.some(block => ['page', 'math'].includes(block.kind)));
+});
+
+test('reserved views also disappear from examples and focus options', () => {
+  const pageCatalog = require('../../../public/js/screen-pages').createCatalog([
+    { id: 'pipeline', label: 'Pipeline', href: '/pipeline', mode: 'frame' },
+    { id: 'analytics', label: 'Analytics', href: '/analytics', mode: 'frame' }
+  ]);
+  const reservedViews = new Set(['pipeline']);
+  const available = contract({ pages: true, pageCatalog, reservedViews });
+  assert.match(available, /analytics overview\|trend/);
+  assert.doesNotMatch(available, /pipeline|profiler|cluster-schedule/i);
+  reservedViews.add('analytics');
+  assert.doesNotMatch(contract({ pages: true, pageCatalog, reservedViews }), /kind="page"|section=<token>/);
 });

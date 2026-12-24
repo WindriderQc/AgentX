@@ -25,6 +25,7 @@ const MIN_INTERVAL_MS = 60 * 1000;
 const FIRST_DELAY_MS = 60 * 1000;
 const MAC_PATTERN = /^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/;
 const GUESS_TIMEOUT_MS = 3 * 60 * 1000;
+const CLAIM_MS = GUESS_TIMEOUT_MS + 2 * 60 * 1000;
 const NO_GUESS = 'No guess of what it is.';
 const GUESS_SYSTEM = 'You help name devices on a home network. From the vendor, hostname and address, say what kind of device this most likely is and suggest a short name. Reply with JSON only: {"kind": "<a few words>", "name": "<short-name>"}. If the clues are too weak, use "unknown" for kind.';
 
@@ -107,7 +108,12 @@ function createNetworkDeviceWatch(deps = {}) {
     const byMac = new Map();
     for (const device of await loadDevices()) {
       const mac = normalizeMac(device?.mac);
-      if (mac && !byMac.has(mac)) byMac.set(mac, device);
+      if (!mac) continue;
+      const prior = byMac.get(mac);
+      // Never let an arbitrary row win a collision or hide an owner's alias.
+      byMac.set(mac, prior
+        ? { ...(isKnown(prior) ? prior : device), identityConflict: true }
+        : device);
     }
     const baseline = (await Watch.countDocuments({})) === 0;
     const seen = new Set((await Watch.find({ mac: { $in: [...byMac.keys()] } }, { mac: 1 }).lean())
@@ -121,7 +127,7 @@ function createNetworkDeviceWatch(deps = {}) {
         })), { ordered: false });
       } catch (err) {
         // A concurrent run may have recorded some of them; duplicates are harmless.
-        if (err?.code !== 11000 && !err?.writeErrors) throw err;
+        if (err?.code !== 11000 || err.writeErrors?.some(e => e.code !== 11000)) throw err;
       }
     }
     if (baseline) return { baseline: true, recorded: fresh.length, alerted: 0 };
@@ -132,15 +138,26 @@ function createNetworkDeviceWatch(deps = {}) {
     for (const { mac } of pending) {
       const device = byMac.get(mac);
       const known = isKnown(device);
+      // Keep an unconfirmed arrival pending. Retry after the next real
+      // observation, never just because another polling interval elapsed.
+      if (!known && (device.identityConflict || device.status === 'offline' ||
+          device.observation?.confirmed === false ||
+          (device.observation?.state && device.observation.state !== 'online'))) continue;
+      // A crashed worker must not permanently settle an undelivered alert.
+      const at = now();
+      const claimedUntil = new Date(at.getTime() + CLAIM_MS);
       const claimed = await Watch.findOneAndUpdate(
-        { mac, settledAt: null }, { $set: { settledAt: now(), alerted: !known } }, { new: true });
+        { mac, settledAt: null, $or: [{ claimedUntil: null }, { claimedUntil: { $lte: at } }] },
+        { $set: known ? { settledAt: at, alerted: false, claimedUntil: null } : { claimedUntil } }, { new: true });
       if (!claimed || known) continue;
+      const claim = { mac, settledAt: null, claimedUntil };
       try {
         const guess = guessSentence(await guessFor(device).catch(() => ''));
         await evaluateEvent(buildEvent(device, mac, guess));
+        await Watch.updateOne(claim, { $set: { settledAt: now(), alerted: true, claimedUntil: null } });
       } catch (err) {
         // Release the claim so the next run raises it instead of losing it.
-        await Watch.updateOne({ mac }, { $set: { settledAt: null, alerted: false } });
+        await Watch.updateOne(claim, { $set: { claimedUntil: null } });
         throw err;
       }
       alerted += 1;
@@ -154,7 +171,14 @@ function createNetworkDeviceWatch(deps = {}) {
     if (running) return null;
     running = true;
     try {
-      const result = await check();
+      // A collector failure must not block device detection or vice versa.
+      const checkCollectors = deps.checkCollectors || require('./networkCollectorWatch').checkCollectors;
+      const [devices, collectors] = await Promise.allSettled([check(), checkCollectors()]);
+      if (collectors.status === 'rejected') {
+        logger.warn('[NetworkDeviceWatch] collector check failed', { error: collectors.reason?.message });
+      }
+      if (devices.status === 'rejected') throw devices.reason;
+      const result = devices.value;
       if (result.recorded) logger.info('[NetworkDeviceWatch] inventory checked', result);
       return result;
     } catch (err) {

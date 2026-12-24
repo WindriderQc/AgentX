@@ -71,6 +71,25 @@ async function drain(stream) {
 }
 
 describe('trusted runtime services', () => {
+  test.each([true, false])('local receipt binds an admitted call to its acknowledged release (%s)', async released => {
+    const requestId = require('crypto').randomUUID(), runId = require('crypto').randomUUID();
+    const deps = inferenceDeps();
+    const admission = await deps.beginInferenceAdmission();
+    admission.complete.mockResolvedValueOnce({ released });
+    deps.beginInferenceAdmission.mockClear().mockResolvedValueOnce(admission);
+    deps.fetch.mockResolvedValueOnce(response({ body: { capabilities: ['vision'] } }))
+      .mockResolvedValueOnce(response({ body: { model: 'model-a', done: true, done_reason: 'stop',
+        message: { role: 'assistant', content: 'White square.' }, localReceipt: { released: true, runId: 'untrusted' } } }));
+    const result = await executeRoutedInference(deps, {
+      mode: 'chat', model: 'model-a', messages: [{ role: 'user', content: 'Describe', images: ['AA=='] }], stream: false
+    }, { localReceipt: true, sourcePolicy: 'local-only', consumerContract: 'agentx-vision-v2',
+      attribution: { runtime: 'agentx', correlationId: requestId, workItemId: runId } });
+    expect(deps.beginInferenceAdmission).toHaveBeenCalledWith(expect.objectContaining({ requestId }));
+    expect(deps.recordInference).toHaveBeenCalledWith(expect.objectContaining({ correlationId: requestId, workItemId: runId }));
+    expect(admission.complete).toHaveBeenCalledTimes(1);
+    expect(result.localReceipt).toEqual(released ? { requestId, runId, released } : undefined);
+  });
+
   test('a refused version check before backup admission reaches the next resident host once', async () => {
     const { createConversationContinuity } = require('../../src/services/routing/conversationContinuity');
     const hosts = { primary: 'http://127.0.0.1:11434', second: 'http://127.0.0.2:11434', third: 'http://127.0.0.3:11434' };
@@ -207,6 +226,28 @@ describe('trusted runtime services', () => {
       expect(deps.resolveInferenceContract).toHaveBeenCalledWith(expect.anything(), { includeArtifactIdentity: true });
     } finally { authorize.mockRestore(); }
   });
+  test('structured extraction reaches native chat with its exact schema and no provider envelope', async () => {
+    const schema = { type: 'object', required: ['category'], additionalProperties: false,
+      properties: { category: { type: 'string', enum: ['A', 'B'] } } };
+    const request = { mode: 'chat', model: 'model-a', messages: [{ role: 'user', content: 'classify' }],
+      response_format: { type: 'json_schema', json_schema: { name: 'extraction', strict: true, schema } } };
+    for (const format of [undefined, 'json']) {
+      const deps = inferenceDeps();
+      await executeRoutedInference(deps, { ...request, format });
+      const payload = JSON.parse(deps.fetch.mock.calls[0][1].body);
+      expect(payload.format).toEqual(format ?? schema);
+      expect(payload).not.toHaveProperty('response_format');
+    }
+  });
+
+  test.each([null, [], {}, 'json'])('invalid extraction schema %j cannot dispatch free-form chat', async schema => {
+    const deps = inferenceDeps();
+    await expect(executeRoutedInference(deps, { mode: 'chat', model: 'model-a',
+      messages: [{ role: 'user', content: 'classify' }], response_format: { type: 'json_schema', json_schema: { schema } }
+    })).rejects.toMatchObject({ code: 'INFERENCE_SCHEMA_INVALID', statusCode: 400 });
+    expect(deps.fetch).not.toHaveBeenCalled();
+  });
+
   test('accounts for the same tools and tool-call messages sent to the native chat wire', async () => {
     const deps = inferenceDeps();
     const messages = [{ role: 'assistant', content: '',

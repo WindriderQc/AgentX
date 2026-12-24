@@ -106,6 +106,16 @@ USB admission control, owner review and frame decisions untouched.
    those images. A fresh page can select other eligible content. Complete
    the original operator receipt only after proving native release.
 
+By default the queue reserves both `nasHost` and the inference endpoint.
+If a separate data service on that NAS owns read-only access, set the
+optional integer `mediaAnalysisReadPort` (1–65535) with the readiness gate
+below. Only the port of the NAS reservation changes. Reserve the real data
+service, distinct from the vision endpoint. Check the queue topology and
+exclude conflicting writers before enabling concurrent work. Physical
+resource claims and whole-machine reservations still apply. A port change
+requires a new plan. Existing cursors, receipts, file verification, import
+jobs and inference routing are unchanged.
+
 The private `processing.json` can also set `mediaAnalysisReadinessPath` to
 `/agentx/media/ready` or another same-origin path. Use up to 128 ASCII
 characters, slash-separated segments starting with a letter or digit and

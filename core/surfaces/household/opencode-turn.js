@@ -4,21 +4,34 @@ const { createHash } = require('node:crypto');
 const { observedTurnPhases } = require('./turn-phase-evidence');
 const { createReplyChannels, plainReply, storedDisplay } = require('./reply-channels');
 
-// OpenCode replies can mix prose, commands and raw patches. The generic
-// channels keep the full written presentation. Speak only short prose after
-// the entire answer has arrived, including when recovering a lost response.
+// OpenCode returns a single mixed answer. After the shared channels divert
+// screen blocks and secrets, read all remaining prose in its original order.
+// Live and recovered turns use the same projection.
 function speechOptions(language) {
   const fallback = language === 'en' ? 'The details are on screen.' : 'Les détails sont à l’écran.';
-  const technical = /[{}`=<>|;$\\]|(?:^|\s)(?:[-+@#]|\/\/)|\w+\(|\b(?:const|let|var|def|function|import|export|return|class|SELECT|FROM|INSERT|UPDATE|DELETE)\s|^(?:git|npm|npx|node|python3?|curl|sudo|docker|cd|echo|pip|bash|ssh|pwsh)\s/;
+  const command = /^(?:\$|git|npm|npx|node|python3?|curl|sudo|docker|cd|echo|pip|bash|ssh|pwsh)\s/;
+  const technical = /[{}`=<>|\\]|\$[A-Za-z_(]|;\s*$|(?:^|\s)(?:[+-]-?[a-zA-Z]|@|#|\/\/)|\w+\(|^(?:const|let|var|def|function|import|export|return|class|SELECT|FROM|INSERT|UPDATE|DELETE)\s/;
   function projectCompletedSpeech(text) {
-    const prose = text.replace(/\x60[^\x60\n]+\x60/g, '').replace(/\((?:à l’écran|on screen)\)/gi, '')
-      .split(/\n+|(?<=[.!?])\s+/).map(line => line.trim())
-      .filter(line => line && line.length <= 220 && !technical.test(line));
-    const question = prose.findLast(line => line.endsWith('?'));
-    const summary = [prose[0], question || prose[1]].filter(Boolean);
-    return [...new Set(summary)].join(' ').slice(0, 360) || fallback;
+    const lines = text.replace(/~~~[\s\S]*?(?:~~~|$)/g, '').replace(/`[^`\n]+`/g, '')
+      // An unlabelled replacement hunk has both signs. A Markdown list
+      // uses the same marker throughout.
+      .replace(/^(?:[+-][^\n]*(?:\n|$))+/gm, group => /^-/m.test(group) && /^\+/m.test(group) ? '' : group)
+      .replace(/\((?:à l’écran|on screen)\)/gi, '').split('\n');
+    const prose = [];
+    let patch = false;
+    for (const raw of lines) {
+      if (/^(?:diff --git |index [a-f\d]+\.\.|--- |\+\+\+ |@@ )/.test(raw)) { patch = true; continue; }
+      if (patch && /^[+\- ]/.test(raw)) continue;
+      patch = false;
+      const line = plainReply(raw.replace(/^\s*(?:[-+*•]|\d{1,3}[.)])\s+/, '')).replace(/[ \t]{2,}/g, ' ');
+      if (command.test(line)) continue;
+      for (const sentence of line.split(/(?<=[.!?])\s+/)) {
+        if (/[\p{L}\p{N}]/u.test(sentence) && !command.test(sentence) && !technical.test(sentence)) prose.push(sentence);
+      }
+    }
+    return prose.join('\n').replace(/([.!?])\n/g, '$1 ') || fallback;
   }
-  return { readAloud: false, projectCompletedSpeech };
+  return { readAloud: false, speakFullLists: true, projectCompletedSpeech };
 }
 
 const scope = ({ sessionId, packId, scopeId }) => ({ sessionId, packId, scopeId });

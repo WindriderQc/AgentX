@@ -475,6 +475,113 @@ Use the normal reviewed revert on main and native maintenance procedure; never
 clear coordination records as rollback. A restart or revert does not authorize
 resuming an uncertain execution. The manual **Run one task** control remains.
 
+### A reviewed campaign from either personal channel
+
+The owner-only `pipeline_brief` [workflow](../skills/agentx/references/dev.md#pipeline-tasks)
+shares a Core card and review key across personal clients. A conversation
+can capture any development request. The automatic path covers only public
+low-risk changes fitting an installed verification profile with regression
+targets. `paths` searches a names-only index built from the product source.
+Confirm scope on the actual base revision. A missing path, unsupported
+profile or incomplete plan requires clarification or manual review.
+
+The installed LeadX consultation is the default. A cloud plan or an advisory
+review requires explicit selection of the public excerpt and, for a review,
+the exact plan. The native cloud gate still applies. The language model
+never grants its own tools, capacity, approval or budget.
+
+An explicit owner decision binds a specific revision to its reviewed limits.
+The operator can start in the next two hours. It requests 65 minutes, with
+two ordinary retries and two protected review corrections in the original
+envelope. Human review, merging and deployment remain separate. Core records
+the result as one owner alert. Telegram delivery requires an additional opt-in
+on that decision and a configured private destination.
+
+Install the [operator](../integrations/codex/pipeline_operator.py) on the host
+that already owns the heavy-work wrapper and review bridge. Schedule it
+periodically, with the same private state directory, coding hosts, review
+hosts and executor. Invoke `python3 -B integrations/codex/pipeline_operator.py
+--help` for its arguments. It processes at most one campaign per invocation,
+uses a nonblocking lock and reconciles its saved dispatch on restart.
+Use separate `--coding-host` and `--host` arguments for coding and reviews.
+For opt-in private notices, `--owner-env` names a protected Telegram profile
+file with a bot token and exactly one identical positive allowed chat and
+user ID. Absence of a verified destination suppresses sending. Never turn an
+uncertain delivery into a second send. Preserve the journal on rollback.
+Stopping the timer pauses discovery. Reconcile active work through the
+original operator before withdrawing any service.
+
+## Independent Codex review during a Hermes campaign
+
+For one explicitly authorized task, an operator can follow the campaign
+through independent Codex review and bounded corrections. Install the
+matching Core, Hermes worker and [review bridge](../integrations/codex/README.md#public-pull-request-review)
+first. Keep the authorized coding campaign open through CI, corrections
+and review. Its coding source must contain the task ID. Allow enough
+native attempts, resumes and cumulative budget at the initial authorization.
+The review driver cannot extend any limit or start a coding campaign.
+
+At authorization, `limits.maxResumes` permits zero to two ordinary retries.
+`limits.reviewResumes` adds zero to two attempts reserved for verified
+Codex change requests. For example, setting both limits to two permits five
+attempts including the initial draft. The pre-existing native ceiling must
+cover this total. The authorization form defaults to no extra attempts.
+A verified change request consumes a reserved attempt on durable selection
+and can use an ordinary retry once the reserve is empty. Local test failures,
+CI repairs and operator comments cannot spend the reserve. The card shows
+both remaining counts in `reviewBudget`. Each attempt draws on the same
+cumulative time and model credits.
+
+For a public engineering task, check the acceptance criteria for suitability
+before selecting **Share the acceptance criteria and file scope** or setting
+`shareAcceptanceCriteria: true`. This separately authorizes the exact reviewed
+criteria and file paths for the independent review. Leave it off for a
+diff-only review. A continuation retains the same shared criteria. The review
+driver sends their digest with the PR head and campaign. The bridge retrieves
+the approved fields from Core under the current review dispatch. The original
+task description, discussion and budget stay out of the Codex prompt.
+Both review modes leave publication, approval and merge under separate controls.
+
+From the operator host with access to the review bridge, run:
+
+```sh
+python3 -B integrations/codex/pipeline_review.py \
+  --core "$CORE" --queue "$QUEUE_WRAPPER" --socket "$REVIEW_SOCKET" \
+  --task "$TASK_ID" --campaign "$CODING_QUEUE_ID" --actor "$ACTOR" \
+  --session "$SESSION_ID" --state "$PRIVATE_JOURNAL" \
+  --host "$REVIEW_HOST" --minutes 10 --timeout 60
+```
+
+Use an absolute private directory outside Git. Repeat `--host` for every
+review endpoint. Select review resources independently of the coding
+reservation. Minutes estimate each review. Timeout limits the operator's
+observation period. Neither option extends the original campaign window.
+The driver polls the named task, submits a separate diagnostic per green
+published commit through the queue CLI and asks the bridge to start the
+admitted review. It checks the final native turn and Core release, finishes
+that review dispatch and sends the exact operator receipt to
+`POST /api/pipeline/coding-autonomy/tasks/:id/codex-review`.
+
+Core verifies the receipt bytes against the completed queue record, links
+the task, PR, commit and original campaign, then observes GitHub again.
+The receipt is an operator attestation. Only `request_changes` with one to
+five findings naming authorized files can queue a correction. Hermes
+receives the findings as untrusted data. The same executor performs the
+correction locally, runs independent tests and can only advance the
+reviewed branch on the existing PR. After CI the driver requests a fresh
+review. Pipeline shows each recommendation alongside its commit.
+`approve` returns 0 and `needs_human` returns 2. Both leave human review,
+merge and deployment to their existing owners.
+
+On exit 3, inspect the private journal, queue status and task history.
+A confirmed reservation conflict makes the driver wait on the original
+request within its timeout. For other interruptions continue with exactly
+the same arguments and directory. An existing start
+intent is only polled, even after a lost acknowledgement. An unconfirmed
+turn, changed head, unavailable budget or invalid verdict requires
+reconciliation. Never substitute another request or a hand-edited receipt.
+Finish the original coding campaign separately after proving native release.
+
 ## Controlled qualification
 
 Use a distinct synthetic task and new fixture files on its own branch. The

@@ -8,10 +8,12 @@ function item(id, label, status, detail, href) {
 
 function householdActivation(input = {}, now = new Date()) {
   const cron = input.cron || {};
+  const authority = cron.retired ? 'Household stores + AgentX Operations'
+    : 'Household stores + AgentX Operations + official OpenClaw cron evidence';
   const familyInput = input.family || {};
   const knowledge = input.knowledge || {};
   const device = input.device || {};
-  const desk = dadDesk({ unavailable: true }, [], cron, now, familyInput);
+  const desk = dadDesk({ unavailable: true }, [], cron, now, familyInput, {}, {}, {}, null, input.operations);
   const family = desk.family;
   const reminder = desk.reminder;
   const sourceUnavailable = input.unavailable === true || Boolean(input.error);
@@ -64,7 +66,7 @@ function householdActivation(input = {}, now = new Date()) {
       attentionGates: 1,
       items: [],
       error: String(input.error || 'Household activation evidence is unavailable').slice(0, 240),
-      authority: 'Household stores + official OpenClaw cron evidence'
+      authority
     };
   }
   const pendingGates = items.filter((entry) => entry.status === 'waiting').length;
@@ -74,7 +76,7 @@ function householdActivation(input = {}, now = new Date()) {
     pendingGates,
     attentionGates,
     items,
-    authority: 'Household stores + official OpenClaw cron evidence'
+    authority
   };
 }
 

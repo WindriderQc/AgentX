@@ -5,11 +5,15 @@ import math
 import re
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
+from functools import cache
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 
+from ranking_repairs import reviewed_limit
+
 API = '/benchmark/api/benchmark/'
 PINS = '/api/nerve-center/host-preferences'
+REPLAY = 'grade-replay'
 SETTINGS = ('host', 'model', 'num_ctx', 'num_predict', 'timeout', 'temperature',
             'seed', 'max_retries', 'think')
 
@@ -67,6 +71,46 @@ def ready(get, entry, think, context):
     return None
 
 
+def matching_pass(get, record_id, summary):
+    """Verify an actual completed calibration against the exact listed contract."""
+    if not isinstance(record_id, str) or not re.fullmatch('[0-9a-f]{24}', record_id):
+        return None
+    try:
+        record = get(API + 'judge/qualifications/' + record_id)
+    except (OSError, ValueError):
+        return None
+    fields = ('judge_model', 'judge_host', 'judge_digest', 'judge_config', 'qualification_contract',
+              'qualification_contract_fingerprint', 'scorer_version', 'reference_source',
+              'reference_fingerprint', 'reference_count')
+    if (isinstance(record, dict) and record.get('id') == record_id
+            and record.get('qualified') is True and record.get('failed') == []
+            and (record.get('metrics') or {}).get('scored') == summary['reference_count']
+            and all(record.get(k) == summary.get(k) for k in fields)):
+        return record
+    return None
+
+
+def decisive_registry(config, registry, get):
+    """An incomplete latest run can mask the record the server still considers decisive."""
+    records = []
+    for row in registry.get('records', []):
+        current = row.get('current') or {}
+        decisive = current.get('decisive_record_id')
+        if (current.get('status') == 'qualified' and not current.get('causes') and decisive != row['id']
+                and 'incomplete' in (row.get('failed') or []) and row.get('qualified') is False
+                and row.get('scorer_version') == config['scorer']
+                and row.get('reference_fingerprint') == config['references']
+                and row.get('reference_count') == config['referenceCount']
+                and row.get('qualification_contract_fingerprint') == config['judge'].get('qualificationContract')):
+            detail = matching_pass(get, decisive, row)
+            if detail:
+                # Only the registry supplies current status. The detail endpoint
+                # supplies the original metrics, scores and frozen settings.
+                row = dict(detail, current=current)
+        records.append(row)
+    return dict(registry, records=records)
+
+
 def choose_judge(config, registry):
     """Only accept a current, complete, exact qualification on the approved resident pin."""
     pin = config['judge']
@@ -89,9 +133,10 @@ def choose_judge(config, registry):
                 and record.get('qualification_contract_fingerprint')
                 and ('qualificationContract' not in pin or
                      record['qualification_contract_fingerprint'] == pin['qualificationContract'])
-                and cfg.get('host') == a.get('host') == pin['host']
-                and cfg.get('model') == a.get('model') == pin['model']
-                and a.get('digest') == pin['digest'] and a.get('hostId') == pin['hostId']
+                and record.get('judge_host', pin['host']) == cfg.get('host') == a.get('host') == pin['host']
+                and record.get('judge_model', pin['model']) == cfg.get('model') == a.get('model') == pin['model']
+                and record.get('judge_digest', pin['digest']) == a.get('digest') == pin['digest']
+                and a.get('hostId') == pin['hostId']
                 and a.get('runtimeFingerprint') == pin['runtime']
                 and cfg.get('num_ctx') == contract.get('num_ctx') == pin['context']
                 and cfg.get('voting_count', 1) == 1 and cfg.get('response_char_budget') is None
@@ -104,7 +149,8 @@ def choose_judge(config, registry):
                 and 0 < cfg['num_predict'] <= config['maxJudgeTokens']
                 and 0 < cfg['timeout'] <= config['maxJudgeTimeout']):
             continue
-        passed = current['status'] == 'qualified' and record['qualified'] is True and not record['failed']
+        passed = (current['status'] == 'qualified' and not current.get('causes')
+                  and record['qualified'] is True and record['failed'] == [])
         if not passed and record['id'] != pilot:
             continue
         allowed.append(dict(qualified=passed, record=record['id'],
@@ -126,10 +172,16 @@ def validated_categories(get, registry, judge):
     """Read one decisive record. No model probe or POST in the planning path."""
     summary, = [r for r in registry['records'] if r['id'] == judge['record']]
     record = get(API + 'judge/qualifications/' + quote(judge['record'], safe=''))
+    require(all(record.get(k) == v for k, v in summary.items() if k != 'current'),
+            'judge qualification detail changed')
+    return record_categories(registry, record)
+
+
+def record_categories(registry, record):
     cases = record.get('cases')
-    require(all(record.get(k) == v for k, v in summary.items() if k != 'current')
-            and isinstance(cases, list) and len(cases) == summary['reference_count']
-            and all(c.get('id') for c in cases) and len({c['id'] for c in cases}) == len(cases),
+    require(isinstance(cases, list) and len(cases) == record['reference_count']
+            and all(isinstance(c, dict) and c.get('id') for c in cases)
+            and len({c['id'] for c in cases}) == len(cases),
             'judge qualification detail changed')
     # GET exposes the cases and current criteria. Follow judgeQualification.categoryValidation,
     # including its two-decimal MAE and exclusion of cases settled without the judge.
@@ -157,7 +209,9 @@ def validated_categories(get, registry, judge):
 
 
 def leaderboard(get, cloud):
-    query = 'generalist-leaderboard?axis=quality&series=all&reasoningMode=all'
+    # The plan and its receipts count original generations. Regrading a
+    # saved answer must never add or remove a test from that ledger.
+    query = 'generalist-leaderboard?axis=quality&series=all&reasoningMode=all&evidence=generations'
     return get(API + query + ('&includeCloud=true' if cloud else ''))['series']
 
 
@@ -176,6 +230,15 @@ def subscription_target(profile):
     """Freeze a single, reviewed, subscription-only model from GET targets."""
     pricing = profile.get('pricing') or {}
     caps = profile.get('capabilities') or {}
+    harness = profile.get('harness') or {}
+    adapter = profile.get('adapter') or {}
+    api = profile.get('api') or {}
+    route = harness.get('name'), adapter.get('name'), api.get('name')
+    legacy = route == ('openclaw', 'openclaw-subscription', 'openclaw-model-sdk')
+    hermes = (route == ('hermes', 'hermes-subscription', 'hermes-codex-responses')
+              and profile.get('provider') == 'openai' and caps.get('judge') is False
+              and adapter.get('version') == '1.0.0' and api.get('version') == harness.get('version')
+              and re.fullmatch('[a-f0-9]{40}', harness.get('version') or ''))
     require(profile.get('schema') == 'agentx.benchmark-target/v1'
             and profile.get('executionKind') == 'harness' and profile.get('mode') == 'isolated_model'
             and profile.get('available') is True and profile.get('tier') == 'free_cloud'
@@ -183,13 +246,11 @@ def subscription_target(profile):
             and all(pricing.get(k) == 0 for k in ('callNanodollars', 'inputNanodollarsPerMillion',
                 'outputNanodollarsPerMillion', 'cacheReadNanodollarsPerMillion', 'cacheWriteNanodollarsPerMillion'))
             and caps.get('candidate') is True and caps.get('nativeAgent') is False
-            and (profile.get('harness') or {}).get('name') == 'openclaw'
-            and (profile.get('adapter') or {}).get('name') == 'openclaw-subscription'
-            and (profile.get('api') or {}).get('name') == 'openclaw-model-sdk'
+            and (legacy or hermes)
             and all(re.fullmatch('[a-f0-9]{64}', value or '') for value in
                     (profile.get('fingerprint'), profile.get('catalogFingerprint'),
                      (profile.get('profile') or {}).get('fingerprint'))), 'unapproved subscription target')
-    return dict(id=profile['id'], priority=0, mode='on', host='harness:openclaw', model=profile['model'],
+    return dict(id=profile['id'], priority=0, mode='on', host='harness:' + harness['name'], model=profile['model'],
                 prior={}, subscription=profile,
                 execution=dict(think=True, sampling_profile='production', repeats=1, early_stop_enabled=False,
                                response_max_tokens=16384, per_test_timeout_ms=180000))
@@ -273,13 +334,51 @@ def batch_size(runs):
     return max(1, min(cap, int((240 - fixed) / max(1, per_test))))
 
 
+def repair_plan(config, catalog, history):
+    """Bind a separate ledger to a closed list of one-shot local generations."""
+    if 'repair' not in config:
+        require(not any('repairFingerprint' in r for r in history), 'repair plan removed')
+        return None
+    selection, targets = config['repair'], config['targets']
+    require(isinstance(selection, dict) and selection and set(selection) == {t['id'] for t in targets}
+            and len({t['mode'] for t in targets}) == len(targets)
+            and all('subscription' not in t and t['mode'] in ('off', 'on') for t in targets),
+            'invalid repair targets')
+    known = {p['_id'] for p in catalog['prompts']}
+    for t in targets:
+        ids = selection[t['id']]
+        require(isinstance(ids, list) and ids and all(isinstance(p, str) and p in known
+                and re.fullmatch('[0-9a-f]{24}', p) for p in ids) and len(ids) == len(set(ids)),
+                'invalid repair prompts')
+        settings = config['execution'][t['mode']]
+        think = t['mode'] == 'on'
+        context, budget = settings.get('force_num_ctx'), settings.get('response_max_tokens')
+        minimum, timeout = settings.get('response_min_tokens', 100), settings.get('per_test_timeout_ms')
+        require(t.get('digest') and t.get('runtime') and t.get('hostId')
+                and settings.get('think') is think and settings.get('early_stop_enabled') is False
+                and settings.get('repeats') == 1 and type(settings['repeats']) is int
+                and settings.get('response_mode') in (None, 'explicit_thinking' if think else 'final_only')
+                and settings.get('sampling_profile', 'controlled') in ('controlled', 'production')
+                and settings.get('response_max_tokens_source', 'caller') == 'caller'
+                and all(type(n) is int for n in (context, minimum, budget, timeout))
+                and 1 <= minimum <= budget <= 50000 and context - budget >= 2048
+                and 30000 <= timeout <= 3600000, 'invalid repair contract')
+    binding = fingerprint({k: config.get(k) for k in ('repair', 'targets', 'execution', 'judge', 'scorer',
+                                                     'catalog', 'scoringProfile', 'references', 'replay')})
+    require(all(r.get('repairFingerprint') == binding for r in history), 'repair plan or ledger changed')
+    return binding
+
+
 def propose(config, target, judge, catalog, rows, history, get):
     """Park a target on failed receipts. Local series use native completion tokens."""
     key = target['id']
     subscription = target.get('subscription')
     total = len(catalog['prompts'])
+    repair = config['repair'][key] if 'repair' in config else None
     info = dict(id=key, mode=target['mode'], model=target['model'], host=target['host'],
                 priority=target['priority'], total=total, covered=0)
+    if repair is not None:
+        info.update(total=len(repair), catalogTotal=total)
     if 'subscription' in target:
         require(target == subscription_target(subscription) and [t for t in config['targets'] if 'subscription' in t] == [target]
                 and config['judge'].get('qualificationContract'), 'subscription plan drift')
@@ -289,14 +388,17 @@ def propose(config, target, judge, catalog, rows, history, get):
         return dict(info, status=reason)
 
     existing = {c: h['catalogProgress']['covered'] for c, h in rows.items()}
-    if any(v == total and not rows[k].get('promptContentStale') for k, v in existing.items()):
+    if repair is None and any(v == total and not rows[k].get('promptContentStale') for k, v in existing.items()):
         return dict(info, status='complete', covered=total)
     if target['host'] == config['judge']['host'] or target.get('protected'):
         return skip('protected')
     if target['model'].casefold() == config['judge']['model'].casefold():
         return skip('self-judging')
     previous = [r for r in history if r['target'] == key]
-    if any(r['hold'] for r in previous):
+    # A reviewed, fully released failure can close only its own slot.
+    # Re-read the evidence here and again in the post-reservation inspection.
+    if any(r['hold'] and not (repair and judge and judge['qualified'] and
+                              reviewed_limit(config, target, judge, r, get, API)) for r in previous):
         return skip('review receipt')
     if not judge:
         return skip('judge unavailable')
@@ -317,6 +419,15 @@ def propose(config, target, judge, catalog, rows, history, get):
     before = existing[co] if co else 0
     info.update(covered=before, cohort=co)
     strict = not judge['qualified']
+    if repair is not None:
+        if strict or judge['key'] != config['judge'].get('qualificationContract'):
+            return skip('repair judge unqualified')
+        if (before != len(previous) or before > len(repair) or any(
+                r['strict'] or r['count'] != 1 or r['covered'] != i + 1 or r['prompts'] != [repair[i]]
+                for i, r in enumerate(previous))):
+            return skip('repair receipt changed')
+        if before == len(repair):
+            return skip('complete')
     if subscription and (strict or judge['key'] != config['judge']['qualificationContract']):
         return skip('subscription judge unqualified')
     budget_only = co and rows[co]['catalogProgress'].get('budgetOnly') == before
@@ -332,7 +443,8 @@ def propose(config, target, judge, catalog, rows, history, get):
             return skip('same judge family')
         # A completion token can select any outstanding prompt. Check the full
         # catalog before opening or resuming a judge-dependent series.
-        categories = {category for p in catalog['prompts'] if not strict_question(p)
+        categories = {category for p in catalog['prompts'] if (repair is None or p['_id'] in repair)
+                      and not strict_question(p)
                       for category in (p.get('category'), p.get('scoring_type') or p.get('category'))}
         if not categories.issubset(judge.get('categories', [])):
             return skip('judge category unvalidated')
@@ -350,20 +462,23 @@ def propose(config, target, judge, catalog, rows, history, get):
             return skip(blocked)
     limit = min(total - before, 1 if judge['settings']['think'] or target.get('cpu') else batch_size(runs))
     selection = dict(host=target['host'], model=target['model'], cohort=co)
-    if co and not subscription and (not strict or not budget_only):
+    if co and repair is None and not subscription and (not strict or not budget_only):
         try:
             confirmed = preview(get, selection, limit, before, total)
         except HTTPError as e:
             if e.code != 409:
                 raise
             return skip('pending grading or stale series')
-    if co and not strict and not subscription:
+    if co and repair is None and not strict and not subscription:
         body = dict(completion=confirmed)
     else:
         # A strict pilot never confirms an unrestricted completion: the next
         # prompt chosen by the general ranking may require a model verdict.
         done = {pid for r in runs for pid in r['prompts']}
-        if subscription:
+        if repair is not None:
+            choices = [p for p in catalog['prompts'] if p['_id'] == repair[before]]
+            require(len(choices) == 1, 'missing repair prompt')
+        elif subscription:
             choices = subscription_questions(catalog, runs, before)
         elif strict:
             choices = [p for p in strict_questions(catalog) if p['_id'] not in done]
@@ -384,9 +499,100 @@ def propose(config, target, judge, catalog, rows, history, get):
     return dict(info, status='ready', body=body, judge=judge, count=limit, strict=strict, hosts=hosts)
 
 
+def valid_replay_sources(sources, prompts):
+    # One score per source and per question within an original series. The
+    # service also checks all immutable bindings against the saved answer.
+    ids = ('resultId', 'batchId', 'promptId')
+    hashes = ('promptFingerprint', 'cohort', 'responseSha256')
+    fields = set(ids + hashes + ('model', 'host', 'think'))
+    return (isinstance(sources, list) and bool(sources)
+            and all(isinstance(s, dict) and set(s) == fields and type(s['think']) is bool
+                    and all(isinstance(s[k], str) and 0 < len(s[k]) <= 512 for k in fields - {'think'})
+                    and s['promptId'] in prompts and all(re.fullmatch('[a-f0-9]{24}', s[k]) for k in ids)
+                    and all(re.fullmatch('[a-f0-9]{64}', s[k]) for k in hashes) for s in sources)
+            and len({s['resultId'] for s in sources}) == len(sources)
+            and len({(s['cohort'], s['model'], s['host'], s['think'], s['promptId']) for s in sources}) == len(sources))
+
+
+def replay_proposal(config, judge, catalog, history, *, get=None, registry=None):
+    """Select saved answers, independently of generation hosts or any new tests."""
+    policy = config['replay']
+    sources = policy.get('sources') if isinstance(policy, dict) else None
+    prompts = {p['_id']: p for p in catalog['prompts']}
+    if not (valid_replay_sources(sources, prompts)
+            and ('purpose' not in policy or policy['purpose'] == 'numeric-reasoning-v2')
+            and re.fullmatch('[a-f0-9]{24}', str(policy.get('qualificationId')))
+            and re.fullmatch('[a-f0-9]{64}', str(policy.get('qualificationFingerprint')))
+            and re.fullmatch('[0-9]+[.][0-9]+[.][0-9]+', str(policy.get('scorerVersion')))):
+        return dict(id=REPLAY, status='invalid replay sources')
+    runs = [r for r in history if r['target'] == REPLAY]
+    approved = fingerprint(policy)
+    done = [key for run in runs if not run['hold'] for key in run['sourceIds']]
+    seen = set(done)
+    rejected = {key for run in runs for key in run.get('rejectedIds', [])}
+    if not rejected.issubset(seen):
+        return dict(id=REPLAY, status='invalid replay receipt')
+    info = dict(id=REPLAY, total=len(sources), covered=len(seen - rejected), mode='replay')
+    if rejected:
+        info['rejected'] = len(rejected)
+    if any(r['hold'] for r in runs):
+        return dict(info, status='review replay receipt')
+    if (any(run['replayFingerprint'] != approved for run in runs) or len(done) != len(seen)
+            or not seen.issubset(source['resultId'] for source in sources)):
+        return dict(info, status='replay plan changed')
+    if len(sources) == len(seen):
+        return dict(info, status='review rejected grades' if rejected else 'complete')
+    # A repeated run of wholly unusable verdicts calls for checking
+    # the grading system before spending more of the shared budget.
+    if len(runs) >= 3 and all(len(r.get('rejectedIds', [])) == r['count'] for r in runs[-3:]):
+        return dict(info, status='review repeated grading failures')
+    if not (judge and judge['qualified']
+            and judge['key'] == config['judge'].get('qualificationContract') == policy.get('qualificationFingerprint')
+            and config['scorer'] == policy.get('scorerVersion')):
+        return dict(info, status='replay judge unqualified')
+    grader = model_family(judge['settings']['model'])
+    if not grader or any(model_family(s['model']) in (None, grader) for s in sources):
+        return dict(info, status='replay judge not independent')
+    selected_prompts = (prompts[pid] for pid in {s['promptId'] for s in sources})
+    categories = {cat for p in selected_prompts if policy.get('purpose') or not strict_question(p)
+                  for cat in (p['category'], p.get('scoring_type') or p['category'])}
+    if not categories.issubset(judge.get('categories', [])):
+        return dict(info, status='replay judge category unvalidated')
+    if judge['record'] != policy['qualificationId']:
+        # Requalification must not rewrite the approved plan or its receipt
+        # fingerprint. Prove the original approval before sending the new ID.
+        current = next((r for r in (registry or {}).get('records', []) if r['id'] == judge['record']), None)
+        old = matching_pass(get, policy['qualificationId'], current) if get and current else None
+        try:
+            valid = old and categories.issubset(record_categories(registry, old))
+        except ValueError:
+            valid = False
+        if not valid:
+            return dict(info, status='replay judge unqualified')
+
+    if policy.get('purpose') == 'numeric-reasoning-v2':
+        blind = get(API + 'judge/qualifications/' + judge['record'] + '/blind-reasoning') if get else None
+        if not blind or blind.get('status') != 'qualified' or not blind.get('requestId'):
+            return dict(info, status='blind reasoning judge unqualified')
+
+    # Start with questions released by the subscription campaign in the
+    # original order. Each question spans the reviewed series in plan order.
+    common = [pid for r in history if r.get('subscriptionFingerprint') and not r['hold'] for pid in r['prompts']]
+    order = list(dict.fromkeys(common + [s['promptId'] for s in sources]))
+    rank = {pid: i for i, pid in enumerate(order)}
+    remaining = sorted((s for s in sources if s['resultId'] not in seen), key=lambda s: rank[s['promptId']])
+    selected = remaining[:1 if judge['settings']['think'] else batch_size(runs)]
+    body = dict(scorerVersion=config['scorer'], qualificationId=judge['record'],
+                qualificationFingerprint=judge['key'], sources=selected)
+    if 'purpose' in policy:
+        body['purpose'] = policy['purpose']
+    return dict(info, status='ready', replayFingerprint=approved, count=len(selected), body=body, strict=False,
+                hosts=[judge['settings']['host']], judge=judge)
+
+
 def ordered_targets(targets, history):
     """Keep pinned local priority, alternating the remaining work by lane."""
-    last = history[-1]['target'] if history else None
+    last = next((r['target'] for r in reversed(history) if r['target'] != REPLAY), None)
     after_subscription = any('subscription' in t and t['id'] == last for t in targets)
     def order(t):
         if 'subscription' in t:
@@ -399,12 +605,16 @@ def inspect(config, get, history):
     catalog = get(API + 'prompts')
     require(catalog_hash(catalog) == config['catalog'] and
             fingerprint(get(API + 'scoring-profile')) == config['scoringProfile'], 'catalog or scoring drift')
-    registry = get(API + 'judge/qualifications')
+    repair = repair_plan(config, catalog, history)
+    # Read each detail once per inspection. The second inspection after
+    # reservation always fetches fresh evidence.
+    read_record = cache(get)
+    registry = decisive_registry(config, get(API + 'judge/qualifications'), read_record)
     judge = choose_judge(config, registry)
     if judge and ready(get, config['judge'], judge['settings']['think'], config['judge']['context']):
         judge = None
     if judge and judge['qualified']:
-        judge['categories'] = validated_categories(get, registry, judge)
+        judge['categories'] = validated_categories(read_record, registry, judge)
     prefs = {p['hostUrl']: pins_of(p) for p in get(PINS)}
     host = config['judge']['host']
     require(prefs.get(host) == config['pins'][host] and any(
@@ -425,4 +635,12 @@ def inspect(config, get, history):
             if exc.code not in (404, 409, 422):
                 raise
             lines.append(dict(id=t['id'], status='profile or ranking unavailable'))
+    if 'replay' in config:
+        # A replay consumes one turn on the same timer. If one lane is
+        # parked, use the other without losing local/subscription rotation.
+        replay = replay_proposal(config, judge, catalog, history, get=read_record, registry=registry)
+        lines.insert(len(lines) if history and history[-1]['target'] == REPLAY else 0, replay)
+    if repair:
+        for line in lines:
+            line['repairFingerprint'] = repair
     return lines

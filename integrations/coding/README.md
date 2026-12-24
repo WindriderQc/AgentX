@@ -5,8 +5,8 @@ Studio uses Core's OpenAI gateway with request-scoped admission; an idle web
 server holds no inference host. See [Studio setup and qualification](../../docs/DSH_RESUMPTION.md).
 Optional third-party UI packages use the reviewed
 [community plugin compatibility procedure](COMMUNITY_PLUGINS.md).
-The worker also has a replaceable OpenCode adapter; Core and the host runner,
-not either harness, retain task and delivery authority. See the
+The worker also supports Hermes and OpenCode. Core and the host runner
+retain task and delivery authority. See the
 [multi-harness architecture](../../docs/CODING_TEAM_ARCHITECTURE.md).
 The [OpenCode migration procedure](../../docs/OPENCODE_MIGRATION.md) supplies
 read-only archive inventories, native history checks and a synthetic runtime
@@ -24,6 +24,50 @@ limits and synthetic native/browser qualification.
 Core Pipeline is the task queue. One local worker takes one task, writes the
 change and opens a draft pull request. Reviewing that pull request, with its
 normal CI, is the gate. Nothing here merges or deploys.
+
+## Hermes worker
+
+Choose `hermes` in the Core executor registry and set
+`AGENTX_CODING_HARNESS=hermes` on the same worker. Core includes the expected
+harness on each launch. The controller checks this under the dispatch lock
+before creating a receipt. Drain work before switching and keep the original
+executor ID and homes for historical reads.
+
+Set `AGENTX_HERMES_ROOT` to a reviewed, portable installation with
+`workspace`, `venv` and `python` directories. Mount these read-only. The worker
+uses the native agent, a disposable configuration and a durable per-task
+`.hermes/state.db`. It sends `agentx-primary` through the local runner relay.
+Core owns inference admission. Verify tool use and the two output locations
+with a synthetic provider before live qualification through the work queue.
+
+The monitor reads the exact session pinned before each invocation. A report
+can reuse paired tool results from the original drained session within its
+existing budget. Do not infer task completion from a transcript. Reconcile a
+lost result by request ID before any further action. Human copies from the
+monitor are available only for the original OpenCode histories.
+
+## Compare native repair requests offline
+
+Run the [OpenCode fixture](../../docs/OPENCODE_MIGRATION.md#qualify-the-exact-opencode-runtime)
+and the following commands from the repository root in disposable Linux
+environments with only loopback networking and the reviewed binaries available.
+Hermes checks the network interfaces before launching. It uses a temporary
+home, an empty profile and a scripted local provider.
+
+```bash
+python3 -B integrations/coding/hermes_repair_smoke.py --binary /reviewed/bin/hermes
+python3 -B integrations/coding/hermes_repair_smoke.py --binary /reviewed/bin/hermes --toolsets file,terminal
+```
+
+Compare successful runs with `liveModelCalls` equal to zero. The fixtures
+share a calculator bug, a prompt, a prescribed read, edit and test sequence,
+and an independent test. Sum `wireBody` over `requestBytes.repair` for the
+HTTP request body total. Report discovery, continuation and attachment calls
+separately. The `tools` and `messages` fields count compact UTF-8 JSON bytes.
+`systemMessages` is a subset of `messages`. Component sizes can differ from
+the on-wire encoding. The fixtures measure request composition and tool
+execution. They cannot establish model quality, cache savings, production
+latency or readiness for Pipeline dispatch.
 
 ## Autonomous corrections
 
@@ -46,7 +90,7 @@ into autonomous authorization.
 After the root runner freezes its bounded code plan, Core can dispatch ready,
 non-overlapping steps to other registered `autonomous` executors. Each step
 starts from Core's exact assembly head in a fresh worktree, uses that executor's
-configured DSH or OpenCode adapter, runs runner-owned focused tests and exports
+configured coding adapter, runs runner-owned focused tests and exports
 one immutable Git bundle. The child never pushes or publishes.
 
 The root executor keeps the task lease and acts as assembler. It polls the
@@ -60,7 +104,7 @@ fall back to the older one-host loop.
 Core stores bundle bytes beneath `AGENTX_CODE_STEP_ARTIFACT_DIR`; configure that
 as private persistent instance state shared by Core restarts. It is not a Git
 checkout or a worker checkpoint. CPU tests use temporary repositories and fake
-harness output. Queue any live DSH/OpenCode model comparison as heavy work.
+harness output. Queue any live harness comparison as heavy work.
 
 ## Bounded qualification transport
 
@@ -162,8 +206,16 @@ and runs several short worker sessions in fresh context:
   run first, then started (partial) ones, then failed ones, so small
   untouched documents are not starved by a long one that keeps returning
   partial, including after a continuation resets attempts.
-- **Step.** The worker receives only its group, the claims already checked and
-  the earlier findings for those documents. It writes one JSON result
+- **Task.** Local research, retry, correction and writing sessions receive
+  the original request and latest operator note. Briefs over 6,000 characters
+  stay in full in `requested-result.txt` in the private request directory.
+  The assigned inventory, ranges and result schema still govern each step.
+  An optional cloud verification retains its existing sources and operator
+  context. The runner does not add the private brief to the cloud request.
+- **Step.** For a focused question, check only the requested points within
+  each assigned range. A documentation audit checks all in-scope claims
+  against the implementation. The worker receives the earlier checks and
+  findings for the assigned documents. It writes one JSON result
   (`step-NN.json`) in its private output directory. A step has its own call
   and time limits; reaching them ends that session only.
 - **Save pass.** If a drained step leaves no result file, the same native worker
@@ -210,8 +262,14 @@ and runs several short worker sessions in fresh context:
   Saved new source evidence, reviewed ranges or completed documents refresh
   the progress timer before the next session. Failure receipts, retry resets
   and reworded notes alone do not.
-- **Writer.** A last short session receives only the verified findings and
-  writes the summary and explanations.
+- **Answer.** An evidence entry marked `"answer": true` contributes its
+  checked text and citation directly to the report, even with zero findings.
+  A partial report labels the answer as partial. The marker stays in the
+  embedded ledger and does not count as additional source coverage. Reopening
+  a document withdraws its answer until checked again. The runner verifies
+  paths and line numbers. Independent review still checks the meaning.
+- **Writer.** With findings and enough time and calls, a last short session
+  receives the task and verified findings to write the summary and explanations.
 - **Resume.** The ledger is embedded in the report as an HTML comment. A
   continuation restored from Core's checkpoint resumes it exactly. A report
   written before steps keeps its findings verbatim in an "earlier executions"
@@ -529,7 +587,7 @@ live outside Git, by default in `~/.config/agentx/coding.env`
 - `AGENTX_NODE_BIN`: optional path to the Node executable in a complete Node/npm
   distribution. It is selected before the runner imports; the same distribution
   is mounted read-only in both sandboxes. Invalid selections block preparation.
-- `AGENTX_CODING_HARNESS`: `dsh` (default) or `opencode`. This is fixed per host
+- `AGENTX_CODING_HARNESS`: `dsh` (default), `hermes` or `opencode`. This is fixed per host
   executor; a task does not choose it from its prompt.
 - `AGENTX_OPENCODE_ROOT`, `AGENTX_OPENCODE_ENTRY`: reviewed OpenCode runtime and
   its relative executable (default `bin/opencode`) when that adapter is selected.

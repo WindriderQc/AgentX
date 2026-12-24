@@ -7,7 +7,7 @@
  * Follows recent Council (roundtable) sessions and posts, in order, a header
  * with the question, each participant's turn under its own name, then the
  * synthesis, to one Telegram forum topic. By default it follows the sessions
- * that seat OpenClaw agents ("all": true follows every session). It is a
+ * that seat team agents ("all": true follows every session). It is a
  * mirror: the session, interjections and the chair's decision stay on /council.
  *
  * Default mode is a network-free preview for Telegram (Core is still read);
@@ -19,6 +19,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { readBeforeEffects, failureExitCode } = require('./core-read-refusal');
 const { readToken, redact, telegramCall } = require('./alert-telegram-relay');
 
 const DEFAULT_CONFIG = process.env.AGENTX_COUNCIL_TELEGRAM_CONFIG
@@ -66,7 +67,9 @@ const clip = (text) => {
   return value.length > MAX_TEXT ? `${value.slice(0, MAX_TEXT - 1)}…` : value;
 };
 
-const seatsAgents = (session) => (session.panelConfig || []).some((agent) => agent.runtime === 'openclaw');
+const teamSeat = agent => agent?.runtime === 'openclaw' || (agent?.runtime === 'hermes'
+  && ['main', 'comptable', 'secretary', 'leadx', 'cloudx'].includes(agent.agentId));
+const seatsAgents = session => (session.panelConfig || []).some(teamSeat);
 
 /** The messages a session still owes the topic, in order, with the state key each one settles. */
 function pendingMessages(session, seen = {}, { councilUrl = null, agentNames = {} } = {}) {
@@ -86,7 +89,7 @@ function pendingMessages(session, seen = {}, { councilUrl = null, agentNames = {
   const synthesis = session.synthesis || {};
   if (!seen.synthesis && (String(synthesis.response || '').trim() || synthesis.error)) {
     // When a team member chairs the table, the verdict is signed with its name.
-    const chairId = session.synthesizerConfig?.runtime === 'openclaw' ? session.synthesizerConfig.agentId : null;
+    const chairId = teamSeat(session.synthesizerConfig) ? session.synthesizerConfig.agentId : null;
     const title = chairId ? `Synthèse · ${String(agentNames[chairId] || chairId).slice(0, 60)} (président)` : 'Synthèse';
     out.push({ key: 'synthesis', text: synthesis.error ? clip(`⚠️ ${title} : ${synthesis.error}`) : clip(`🧾 ${title}\n${synthesis.response}`) });
   }
@@ -119,9 +122,14 @@ async function run(options, deps = {}) {
     const topic = await telegramCall(fetchImpl, token, 'createForumTopic', { chat_id: config.chatId, name: options.createTopic });
     return { mode: 'create-topic', name: options.createTopic, topicId: topic.message_thread_id };
   }
-  const response = await fetchImpl(`${config.coreUrl}/api/roundtable?limit=10`, { signal: AbortSignal.timeout(15000) });
-  if (!response.ok) throw new Error(`Core roundtable list returned HTTP ${response.status}`);
-  const sessions = ((await response.json())?.data || []).filter((session) =>
+  const tables = await readBeforeEffects(async () => {
+    const response = await fetchImpl(`${config.coreUrl}/api/roundtable/mirror/recent`, { signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error(`Core roundtable list returned HTTP ${response.status}`);
+    const sessions = (await response.json())?.data;
+    if (!Array.isArray(sessions)) throw new Error('Core roundtable list is missing data');
+    return sessions;
+  });
+  const sessions = tables.filter((session) =>
     now() - Date.parse(session.createdAt) <= config.lookbackHours * 3600000 && (config.all || seatsAgents(session))).reverse();
   const state = deps.state || readState(config.stateFile);
   state.sessions ||= {};
@@ -169,7 +177,7 @@ async function main() {
 if (require.main === module) {
   main().then((code) => { process.exitCode = code; }).catch((error) => {
     console.error(`Council Telegram mirror failed: ${error.message}`);
-    process.exitCode = 1;
+    process.exitCode = failureExitCode(error);
   });
 }
 

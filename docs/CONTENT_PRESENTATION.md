@@ -1,5 +1,56 @@
 # Content presented during a conversation
 
+## Voice and screen instructions
+
+[Core’s presentation module](../core/src/services/voice/presentation.js)
+owns the spoken opening, complete written detail, explicit reading and
+`<show>` grammar. The assistant’s `SOUL.md` provides identity and tone.
+The AgentX skill follows the active turn's instructions. A client without
+a screen contract gets ordinary prose.
+
+| Surface | Presentation available to the model |
+| --- | --- |
+| Playground voice | Spoken prose and written text, lists, tables, code and links |
+| Personal Hermes voice with explicit input | A fixed plan and presentation instruction adds page IDs, public picture requests and simple math. No instance catalogue or private source travels with it. Typed turns have empty instructions. |
+| Household with context | [Household](../core/surfaces/household/reply-channels.js) supplies enabled picture sources, math guidance and eligible destinations. Only personal turns support masked credentials. |
+| Family | Only a resolved family destination can use a page block. When the turn offers `family_open_view`, that tool handles navigation. Private information stays out of the answer. |
+
+A simple question gets a direct answer. Before substantial native voice work,
+the assistant can give a short plan. A detailed result starts with useful
+findings spoken aloud, followed by complete written details. Requested reading,
+stories and safety guidance stay audible.
+
+[The streaming parser](../core/src/services/voice/replyChannels.js) separates
+speech and display. Each destination and image request still goes through its
+own validation. A display proposal alone cannot establish what the user sees.
+
+### Direct page requests
+
+[Core](../core/surfaces/household/direct-screen-view.js) resolves a direct
+request for an embedded page against the current surface’s catalogue. A simple
+opening gets a short spoken response and one canonical page block. A request
+to open a page and explain a topic keeps the question for the selected engine
+and reserves the page for Core. When a spoken explanation names its own
+subject (for example, the work of astronauts), personal Hermes receives
+that question verbatim. A reference such as “the next pass” or “blocked
+tasks” keeps the complete utterance. The original words remain in the
+transcript and journal. Recovery verifies the submitted text and fixed
+voice instruction without consulting the current catalogue.
+
+An explicit request for a public photo that uniquely identifies an approved
+catalogue entry can use the same direct lookup in personal and Family
+conversations. This does not grant access to a household photo library.
+An opening does not confirm that a browser loaded the page.
+
+Personal Nestor recognises unique local page IDs and labels with an explicit
+page command. The ecosystem, Pipeline and ISS also have short spoken names.
+Only a voice command naming a page or view accepts the transcription
+“PeopleIn” for Pipeline. Status, focus, guided visits and unrelated mentions
+keep their existing handlers. Family uses its own catalogue for the ecosystem
+and ISS. Pipeline remains private.
+
+## Written answer and playback
+
 Household retains the complete safe written answer on its existing canonical
 Core turn. Versioned `written.segments` keep prose and references to the turn's
 existing display blocks in source order. Bodies remain in `display`; secrets
@@ -20,7 +71,7 @@ missing complete answer is invented. These presentation fields change no agent
 permissions, execution roles, model routes, context limits or native budgets.
 
 Core owns the presentation/read contracts. Nestor selects one content workspace
-beside the conversation: page, note, Markdown list, table, code, image or scene.
+beside the conversation: page, note, Markdown list, table, code, image, video or scene.
 The picker returns to retained content, Expand adjusts its size and Close hides
 it without destroying the conversation or a retained frame. Escape closes from
 the toolbar/content and returns focus to the toggle. Family keeps its scoped
@@ -58,7 +109,156 @@ An explicit display request needs a short announcement; reading aloud is a
 separate request. Incomplete show blocks retain `partial: true`, including in
 stored history. A proposed block does not prove browser loading or playback.
 Markdown uses Core's pinned parser and sanitizer; HTML controls, remote Markdown
-images and active links are excluded. Copy retains the source text.
+images and active HTML are excluded. The surface controls whether ordinary
+links are clickable. Copy retains the source text.
+
+## Desktop views and reply groups
+
+In the Family desktop menu, opening visual content compacts the surrounding
+panels. Navigation, speech controls, the avatar and the composer remain
+available. The two Family boards keep their own catalogue and permissions.
+The [Family browser journey](../core/tests/browser/nestorFamilyViewsJourney.cjs)
+uses the product shell and verifies the visible frame bounds at desktop widths.
+
+In the personal workspace, **Vue d’ensemble** groups two to six cards from
+the latest complete live reply. The browser matches blocks by object identity
+within the request, checks the final turn and revision, then uses the order
+of the written references for the layout, picker and local commands. Eligible
+cards are notes, lists, tables, code, links, images and pages. Partial,
+historical or ambiguous groups and other card types keep the ordinary stack.
+The layout opens automatically in a wide, active workspace unless the view
+is pinned, expanded or the user has interacted during the reply.
+
+Select an image to enlarge it, or select a card and use **Agrandir**.
+**Réduire** and Escape return from the enlarged group to the overview.
+The browser keeps each original card and frame mounted, including the
+selected page's scroll position and form fields. Only the selected card
+supplies screen context. **Cocher ici** adds temporary check marks to simple
+unordered lists in personal replies. Marks belong to the card only. They
+do not change a task, the source text, the copied answer or the history.
+The [mixed reply journey](../core/tests/browser/fixtures/replyOverview.cjs)
+runs with the screen commands browser test. On wide displays the overview
+can use the extra width while the transcript and composer keep their reading
+width. Docked avatars keep a separate column.
+
+### OpenUI on live cards
+
+The Household shell projects a [reviewed program](../core/openui/layouts.js)
+to five layout names. A missing or invalid plan leaves the native board in place.
+Hermes and other producers keep using the existing typed display blocks.
+They cannot supply a layout, scripts, markup or new page destinations through
+this plan. Replayed history, partial blocks and companion cards stay native.
+
+* Flat lists show a count. From nine items, the browser can use up to three
+  columns, read down each column. **Une colonne** returns to a single column.
+  A wide Family menu can show the current list or comparison beside the
+  transcript when the visual board is closed. The avatar keeps a separate column.
+* **Zoom ×2** opens a scrollable detail inside the original loaded image.
+  Escape with focus inside the detail returns focus to the zoom button.
+* A rectangular table with distinct column labels supports highlighting one
+  column locally. Select its heading again to clear the highlight. With three
+  or more columns the first stays visible while scrolling horizontally.
+* The page keeps its native frame, status and tab action. In the Family menu
+  a wrapped external domain uses space from the frame to keep its notice visible.
+* In personal **Vue d’ensemble**, a final table and page can share a row in
+  either order if the workspace is at least 1500 CSS pixels wide. The first
+  row, if present, contains two lists or images in any combination. Narrow
+  screens keep the ordinary stack. Separate replies never become a gallery.
+
+[AutoResearch](AUTORESEARCH.md) compares list, overview and kiosk frame
+geometry in isolated browsers. Its personal review page uses its own entry
+in the page catalog. Family gains no access to that entry.
+
+The page status line and the selected card observation check the same
+catalogue destination and readiness state. Pages that publish
+`AgentXPresentedContent` notify the parent via `agentx-screen-read` on
+state changes. The parent reads that page's current state again, ignoring
+the event payload. An external tab or frame identifies its host without
+claiming access to its contents.
+
+## YouTube in personal Nestor
+
+Say or type “Montre-moi une vidéo sur comment faire un avion en papier”,
+“Montre-moi une liste de vidéos sur les volcans” or “Play a video about
+volcanoes”. A topic returns up to five numbered titles and thumbnails.
+Tap a title, type its number or say “Nestor, ouvre la deuxième”. Even a
+single result waits for selection. “Retour à la liste” unloads the player
+and restores the same choices without another search. The browser handles
+these commands only on the active personal video card. A YouTube HTTPS
+link opens that specific player directly.
+
+“Est-ce que tu voudrais jouer sur YouTube la dernière vidéo de la chaîne
+Horizon ?” looks for recent uploads by the named channel. Core asks the
+YouTube engine for the past week, then the past month if needed. It matches
+the publisher name (including a lead collaboration credit) and prefers
+dated results in descending order. Search can omit dates or uploads, so
+Nestor offers choices without promising the newest one. “Peux-tu jouer des
+vidéos YouTube ?” explains how to choose a video without starting a search.
+
+Add “en plein écran” to the search to enlarge the first video you choose,
+or say “mets la vidéo en plein écran” afterwards. Use “quitte le plein
+écran” to return to the conversation.
+A tap on **Plein écran** requests native fullscreen. When the browser requires
+a fresh gesture, the same player fills the window with a visible exit button.
+Say “Joue la deuxième en plein écran” or “Play the second one” to request
+playback with sound as soon as that choice opens. The browser grants autoplay
+permission to that player only for an explicit play command. A tap, a number
+or “ouvre la deuxième” opens the player for manual playback. If the browser
+blocks autoplay, press **Lecture**. **Ouvrir sur YouTube** remains available
+if a video cannot be embedded.
+
+With a player open, say or type “pause”, “continue”, “recule de 30 secondes”
+or “avance de 10 secondes”. In English, try “pause”, “resume”, “go back
+30 seconds” or “skip forward 10 seconds”. These commands also work in
+fullscreen. In standby, say “Hey Nestor” first. A relative jump uses the
+current player's clock and stops at the start or end of the video. The
+browser exchanges player messages only with the selected YouTube frame,
+without sending playback positions to Core. If the player cannot accept
+the command, use its own controls.
+
+“Monte le son” and “baisse le son” adjust the selected video's volume in
+steps of 10 on a scale of 0 to 100. “Coupe le son” mutes it without
+pausing. “Remets le son” restores audio at the player's current level.
+The English commands are “volume up”, “volume down”, “mute the video”
+and “unmute the video”. They leave the microphone and device volume alone.
+
+For other requests about a live card the model can call
+`control_presentation`. The active player accepts a signed seek in seconds,
+pause, resume, volume changes, mute, fullscreen and return to choices. A visible
+non-secret card can instead accept navigation, text size and scrolling.
+Controls are delivered once from a completed tool result. Each request applies
+only to the selected card and revision, and to the same player instance when
+a video is loaded. No acknowledgement of application is implied. Only direct
+browser controls reopen hidden content or follow a link in another tab.
+
+Standalone commands and direct links keep their fast local path. For other
+phrasings the personal model can call `youtube_search` with the requested
+public topic, then `youtube_play` with the number chosen in a later turn.
+The spoken decision passes video requests to the worker with those tools.
+The local worker can match a title using the current picker's numbered titles.
+The personal Hermes profile discovers the same tools on the owner MCP bus.
+In explicit-input-only mode Hermes receives the user's words and keeps its
+own history. Core checks the native run and its tool result before redeeming
+a short-lived, single-use ticket. Ambiguous or missing evidence leaves the
+player alone. The browser checks the selected list and revision again before
+requesting autoplay. Saved turns never repeat playback.
+
+A topic goes to the configured
+SearXNG service (`SEARXNG_URL`), first to the YouTube engine and then to a
+site-restricted web search if fewer than three matches are found. A direct
+link needs no search service. Only the validated video ID determines the
+watch URL, the `i.ytimg.com` preview (requested without a referrer) and the
+`www.youtube-nocookie.com` frame. The browser sends its origin to YouTube
+when it loads the player. These external services can retain requests,
+including in ephemeral conversations.
+
+A fresh card uses the existing display event. Changing the selection or
+closing the presentation unloads the player. Saved searches retain ordered
+IDs and titles. Restoring history loads neither previews nor frames.
+Opening a saved choice loads its player on demand. Only the browser
+controls playback. A model-generated show tag cannot request a video search,
+and Family has no player. The offline Chromium check is
+`node core/tests/browser/nestorVideoJourney.cjs` with Playwright installed.
 
 ## Reviewed ecosystem composition
 
@@ -92,7 +292,8 @@ reviewed configuration, not collected health or physical-device acceptance.
 | Children's chores | `kids-tasks` opens `/kid` at the requested day | The task page reads Household GET endpoints after profile selection | Read-only, keeps the conversation available |
 | Attached documents | Existing attachment preview and conversation pipeline | Core attachment text/PDF extraction, within the existing attachment limits | This change does not add a general document/page crawler |
 | Found/generated images | Existing visual resolver/ImageOperation card | Metadata and existing image attachment/vision pipeline | Loading an image is not proof the model received its pixels; selected-screen context says `pixels_not_supplied` |
-| Math scenes and animal sounds | Existing scene renderer and sound playback | Scene caption or native scene/sound receipt | No new audio/video player, model, or orchestration role |
+| YouTube video | Personal player and external watch link | External title metadata only | No observed frames, transcript or playback receipt |
+| Math scenes and animal sounds | Existing scene renderer and sound playback | Scene caption or native scene/sound receipt | Scene and sound receipts cover only their own actions |
 
 ## Selection, display and read evidence
 

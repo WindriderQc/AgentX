@@ -125,6 +125,38 @@ Hermes uses `read_presentation` on this bus and OpenClaw relays it through its
 optional private-owner adapter. The runtime does not implement another page
 reader. Current selection and display observation do not grant domain access.
 
+### Network read profile
+
+Set a dedicated random `AGENTX_NETWORK_READ_TOKEN` (32–256 printable non-space
+ASCII characters) on Core and use Bearer authentication at `/mcp/network`.
+Unset or invalid credentials deny access. This is an isolated catalogue on the
+existing bus. No other tools, task creation, scan requests, owner notes or
+edits are granted. The shared compact `network_devices` view remains capped
+at 50. The three specialist tools are absent from the shared and Family buses.
+
+- `network_history` matches an exact ID, address, alias or hostname against
+  Data's full inventory inside Core. Only a unique match opens the retained
+  device history. At most four ambiguous candidates, eight positive witnesses
+  and twenty transitions are returned. Repeat with the record ID and `before`.
+- `network_collectors` pages by offset in scanner ID order. Data supplies
+  `covered`, `silent`, `stale` or `retired` for each collector. A recent
+  scan alone cannot establish coverage. A retired collector remains a
+  historical witness and never counts toward current coverage. An alert
+  reason is a condition, not an incident receipt.
+- `network_changes` reads [Data's change feed](../data/README.md#network-identity-coverage-and-history).
+  The default start is midnight yesterday in the planning time zone. Continue
+  with the returned ISO `since` and `next` as `before`. Check the last page
+  before reporting totals. Network observations are untrusted evidence.
+
+Each read includes Data's `coverage` (expected, covered, retired, active,
+fresh and status) and the same `freshness` sentence as `network_devices`.
+The `inventory` field reports counts and truncation for its compact all-device
+view without sending that list. An unavailable registry yields a tool error
+for collector reads and null coverage for other reads. This differs from
+`unavailable` (expected but none covered) and `unconfigured` (none expected).
+`collectorState` on events and sightings describes the source at read time.
+Complete coverage never guarantees visibility of every device.
+
 ## Qualification
 
 Separate these observations:
@@ -158,6 +190,22 @@ Use the current display reference and preserve selected, hidden, expired and
 unavailable states. The skill's [ArtX chapter](../skills/agentx/references/artx.md)
 also guides the silent idle task; it grants no additional runtime permissions.
 
+## Language-independent access
+
+Follow the [audited capability inventory](NESTOR_CAPABILITIES.md). The model
+receives the eligible tools before interpreting an ordinary request. A local
+shortcut can finish a clear standalone command early. A miss must still reach
+the authorized model with the original intent. Keep exclusions explicit and
+scoped. Never grant access, widen an audience or remove a confirmation because
+of wording. The same rule applies to spoken consultation and native profiles.
+
+The surface CI checks the composed catalogues, shortcut registry, browser
+actions and model offers across equivalent contexts. Verify a new intent
+with shortcuts disabled and include a withdrawal or negation. Exercise tool
+choice separately through the [scheduled language check](NESTOR_LANGUAGE_CHECK.md).
+Review [potential denials](FAILURE_DIAGNOSTICS.md#nestor-capability-denials)
+against actual grants and receipts before changing a skill.
+
 ## Personal runtime parity
 
 Personal harnesses retain the general Core MCP bus and may additionally connect
@@ -169,6 +217,9 @@ new model-supplied audience. Do not configure it for a family runtime.
 | Capability | Shared execution |
 | --- | --- |
 | Current local collaboration | `collaboration_context`, scoped selected display and sourced research excerpts; no work dispatch or business effect |
+| Current presentation | `control_presentation` requests a change only on the selected live personal card. It cannot reveal hidden content, supply a URL, select a video or open another tab. |
+| Personal YouTube player | [`youtube_search`, `youtube_play`](CONTENT_PRESENTATION.md#youtube-in-personal-nestor) share the public-topic resolver with local Nestor. Playback requires a separate choice on the current list. |
+| Personal model | `model_status` reads the current Hermes profile and resolves its configured alias through Core. It cannot attest which model served an earlier turn. |
 | Home Assistant plug | `home_assistant_plug`, a configured plug’s reported state, watts and optional cumulative kWh. The [Maison page](HOME_ASSISTANT.md) uses the same Core reader. |
 | Home Assistant lights, switches and sensors | `home_assistant`: list, dated reads and on/off commands for the [devices the instance lists](HOME_ASSISTANT.md#lights-switches-and-sensors). A command is reported done only after a matching fresh read. |
 | Owner notes, mail journal and archive | Existing Core note, journal and owner-private recall services; `mail_recall` results add bounded links to records sharing an exact message or thread id |
@@ -212,3 +263,56 @@ retains the fence. No absence, timeout or process restart permits relaunch.
 This transport does not grant shell access, bypass campaign approval or turn a
 queued request into proof that work finished. Source tests validate contracts;
 installation and live runtime parity require separate acceptance receipts.
+
+### Team consultation engines
+
+The owner chooses a member through `consult_team`. Core selects the installed
+runtime for that member. A conversation style only changes presentation.
+Agent Ops → Team shows defaults for new personal and family conversations and
+the configured consultation bindings. These describe configuration. Check
+runtime health separately and verify the actual run receipt.
+
+By default the five existing roles retain OpenClaw. An operator can set
+`AGENTX_TEAM_HERMES_JSON` in the private Core environment to an object keyed
+by member. Each value requires three fields, `profile` (a short identifier),
+`url` (the dedicated Hermes API origin), and `token` (its private bearer).
+The profile labels a separately installed service. A request cannot select
+a URL, inject a profile, or change a running agent. Give each binding its own
+endpoint and credentials, separate from the personal conversation service.
+The optional `reviewer` role is for technical review of supplied material.
+Install it without tools or personal memory. It appears in owner discovery
+only when configured. Invalid configuration blocks new consultations.
+
+An optional `access` field with value `read` declares a dedicated reader.
+Discovery, Agent Ops and consultation receipts expose this restriction.
+The [specialist MCP server](../integrations/specialist-mcp/README.md)
+and the profile's effective tools enforce it. A label alone cannot remove
+write permissions from another runtime. Configure the reader only after
+checking the tools actually exposed to the model. Existing scheduled jobs
+and native actions retain their original owner.
+
+Additional private Hermes readers use the same table with `access: read`,
+a profile identical to the new member ID, a dedicated origin and token,
+`names` (one to five distinct direct addresses, member ID first, ignoring
+case) and a short `expertise` string. Core advertises them through the
+owner tool and Agent Ops. They have no default route. A direct address
+followed by punctuation in a personal Hermes conversation sends only the
+submitted text to that profile. The native session key is scoped to member,
+binding and chat. Each turn has a separate durable consultation receipt.
+Only the private adapter can reconcile these requests. A mention addressed
+to the principal stays with the principal. There is no Family, child,
+ephemeral, attachment or other backend fallback. Owner scope follows the
+[existing LAN and device model](PARENTAL_ACCESS.md), which does not identify
+the person at an unpinned browser.
+
+Every new delegated request snapshots the runtime, profile and native session identity.
+Hermes gets an independent session for each UUID. Its only input is the
+explicit owner tool question. The specialist profile supplies its own
+instructions. Core does not add a Household turn, attachments, history or
+selected sources. The browser input guard stays on the Household path and
+the local-only backend restriction still applies. Only an exact terminal
+receipt can produce an answer. After a disconnect Core observes the saved run
+without stopping or relaunching it. A lost acceptance without a saved run ID
+requires native investigation. Keep the original binding until pending runs
+settle. Removing a route leaves completed answers readable and never sends a
+pending Hermes request to OpenClaw.

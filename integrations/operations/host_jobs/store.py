@@ -10,8 +10,10 @@ import re
 import uuid
 
 JOB_ID = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
-KINDS = {"codex-usage", "memory-review-submit", "offhost-backup", "archive-mirror", "bundle-delivery", "session-archive",
-         "recovery-capture", "recovery-replica", "apt-maintenance-plan", "apt-patch-observation"}
+LOCAL_WRAPPERS = {"memory-review-synthesis", "gmail-triage", "local-wrapper"}
+LOCAL_JOBS = LOCAL_WRAPPERS | {"finance-alert-refresh"}
+KINDS = {"scheduled-report", "secretary-health", "codex-usage", "memory-review-submit", "offhost-backup", "archive-mirror", "bundle-delivery", "session-archive",
+         "recovery-capture", "recovery-replica", "apt-maintenance-plan", "apt-patch-observation"} | LOCAL_JOBS
 TERMINAL = {"completed", "failed", "cancelled"}
 
 

@@ -19,7 +19,8 @@ function transport(fetchImpl) {
 }
 function wireResponse(url, options, calls) {
   const path = new URL(url).pathname;
-  calls.push({ path, body: options.body && JSON.parse(options.body), sessionKey: options.headers['X-Hermes-Session-Key'] });
+  calls.push({ path, body: options.body && JSON.parse(options.body),
+    key: options.headers['Idempotency-Key'], sessionKey: options.headers['X-Hermes-Session-Key'] });
   if (path === '/v1/runs') return Response.json({ run_id: 'run_fixture' });
   if (path.endsWith('/events')) return new Response('data: {"event":"run.completed"}\n\n', { headers: { 'content-type': 'text/event-stream' } });
   return Response.json({ run_id: 'run_fixture', status: 'completed', completed: true, partial: false, output: 'Synthetic reply', usage: {} });
@@ -159,26 +160,43 @@ test('a native OpenClaw submission retains its agent and sends no screen, synthe
   assert.equal(calls.length,2);
 });
 
-test('a lost voice admission reuses only the exact fixed instruction or the legacy empty instruction', async () => {
-  for (const instructions of ['', HERMES_VOICE_STYLE, HERMES_VOICE_STYLE + previous]) {
+// Exact direct instruction persisted by fdb4a7342, independent of the current style.
+const oldVoiceStyle = 'Voice conversation. Answer simple questions directly. Before substantial work, say your plan in one short sentence in the user’s language. Name one or two concrete steps and their purpose in public text before the first tool call. Continue the authorized work in the same turn. Do not announce individual tools, files or substeps. Give a later update only if there is a user-relevant change or decision. Respect requests for silence. '
+  + 'For a detailed result, start with one or two useful findings in short spoken prose, not a process recap or only a screen pointer. Plain prose is spoken. Put complete written details in <show kind="text" title="Details">…</show>. Choose one kind per block: text, list, table, code or link. Use only show blocks for screen details; never wrap the answer in <state>. Keep tags and screen details out of speech. Read the full text or story when asked. Keep safety instructions and emergency contacts audible.';
+
+for (const [label, channel, instructions, allowed, history = []] of [
+  ['legacy empty voice', 'voice', '', true],
+  ['previous voice', 'voice', oldVoiceStyle, true],
+  ['voice before local page routing', 'voice', HERMES_VOICE_STYLE.split(' Core handles local page navigation')[0], true],
+  ['current voice', 'voice', HERMES_VOICE_STYLE, true],
+  ['text', 'text', '', true],
+  ['previous voice on text', 'text', oldVoiceStyle, false],
+  ['current voice on text', 'text', HERMES_VOICE_STYLE, false],
+  ['altered previous voice', 'voice', oldVoiceStyle.slice(0, -1), false],
+  ['previous voice with private context', 'voice', oldVoiceStyle + previous, false],
+  ['current voice with private context', 'voice', HERMES_VOICE_STYLE + previous, false],
+  ['previous voice with enriched input', 'voice', oldVoiceStyle, false, [{ role: 'assistant', content: previous }]]
+]) {
+  test(`lost Hermes admission ${allowed ? 'preserves' : 'blocks'} ${label}`, async () => {
     const calls = [];
     const hermes = transport((url, init) => wireResponse(url, init, calls));
-    const body = { input: [{ role: 'user', content: current }], instructions };
+    const body = { input: [...history, { role: 'user', content: current }], instructions };
+    const key = require('node:crypto').createHash('sha256').update('fixture:lost').digest('hex');
+    const sessionKey = 'agentx:personal:fixture';
     const session = { sessionId: 'fixture', packId: pack.id, scopeId: 'personal', hermesRuntime: {
-      state: 'dispatching', key: require('node:crypto').createHash('sha256').update('fixture:lost').digest('hex'),
-      startedAt: new Date().toISOString(), channel: 'voice',
-      inputPolicy: 'explicit-user-text', requestText: current, body, sessionKey: 'agentx:personal:fixture' } };
+      state: 'dispatching', key, startedAt: new Date().toISOString(), channel,
+      inputPolicy: 'explicit-user-text', requestText: current, body: structuredClone(body), sessionKey } };
     const request = { session, pack, turnId: 'lost', text: current, [householdUserText]: current };
-    if (instructions.includes(previous)) {
+    if (!allowed) {
       await assert.rejects(hermes(request), { code: blocked });
       assert.equal(calls.length, 0);
+      assert.equal(session.hermesRuntime.key, key);
     } else {
       await hermes(request);
-      assert.deepEqual(calls[0].body, body);
-      assert.equal(calls.filter(call => call.path === '/v1/runs').length, 1);
+      assert.deepEqual(calls.filter(call => call.path === '/v1/runs'), [{ path: '/v1/runs', body, key, sessionKey }]);
     }
-  }
-});
+  });
+}
 
 test('an uncertain old Hermes admission cannot resubmit its previously enriched body', async () => {
   let attempts = 0;

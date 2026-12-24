@@ -140,10 +140,17 @@
         && this.control?.available === true && this.control?.busy === false
         && this.control.candidates.some(item => item.pipelineId === id);
     }
+    changedHarness() {
+      const run = this.control?.run;
+      return run?.phase === 'not_received' && !!this.pending?.harness && !!run.harness
+        && run.requestId === this.pending.requestId && run.executorId === this.pending.executorId
+        && this.pending.harness !== run.harness;
+    }
     canRetry() {
       const run = this.control?.run;
       return !this.disposed && !this.submitting && !this.checking && !this.error && Boolean(this.pending)
-        && run?.requestId === this.pending.requestId && (run.phase === 'not_received' || run.canRetry === true);
+        && run?.requestId === this.pending.requestId && !this.changedHarness()
+        && (run.phase === 'not_received' || run.canRetry === true);
     }
     schedule() {
       clearTimeout(this.timer);
@@ -180,7 +187,7 @@
             ...(run.harness && { harness: run.harness }), ...PipelineLaunchController.profile(run) };
           this.persist();
         }
-        if (this.pending && run?.requestId === this.pending.requestId && run.pipelineId
+        if (this.pending && run?.requestId === this.pending.requestId && run.phase !== 'not_received' && run.pipelineId
           && Number.isSafeInteger(run.expectedAttemptCount)) {
           if (run.pipelineId !== this.pending.pipelineId) throw new Error('This saved request belongs to a different task. Inspect its original receipt.');
           this.pending = { requestId: run.requestId, pipelineId: run.pipelineId, expectedAttemptCount: run.expectedAttemptCount,

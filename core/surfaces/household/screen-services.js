@@ -51,7 +51,8 @@ function createScreenServices({ app, env = process.env, logger, services = loadS
   function current() {
     // Household registers before optional runtime bridges. Resolve their
     // validated launchers after bootstrap rather than freezing an empty list.
-    const options = { publicUrls: app?.locals?.publicUrls || getPublicUrls(env),
+    const options = { experimentReview: app?.locals?.agentxProfile === 'full' && env.AGENTX_EXPERIMENT_REVIEW === 'true',
+      publicUrls: app?.locals?.publicUrls || getPublicUrls(env),
       agentxProfile: app?.locals?.agentxProfile || 'full', trustedRuntimeNavItems: app?.locals?.trustedRuntimeNavItems || [] };
     const next = JSON.stringify(options);
     if (next !== signature) {
@@ -65,7 +66,7 @@ function createScreenServices({ app, env = process.env, logger, services = loadS
           menu.push({ id: homeDevicePage(plug.id), label: plug.label, href: '/dad/home-assistant?device=' + plug.id, mode: 'frame' });
         }
       }
-      const registry = [...menu, ...services];
+      const registry = [...menu, ...services.filter(row => row?.id !== 'experiment-review')];
       catalog = pages.createCatalog(registry);
       // Project the grants onto the winning records. A duplicate service must
       // neither substitute another frame nor make a private entry shareable.
@@ -93,9 +94,9 @@ const containsName = (input, name) => (' ' + input + ' ').includes(' ' + name + 
 const mentionedPlugs = (input, home) => home?.additionalPlugs.filter(plug => plug.aliases.some(name => containsName(input, name))) || [];
 
 function directPage(input, catalog) {
-  const name = /^(?:montre(?: moi)?|ouvre|affiche(?: moi)?|peux tu me (?:montrer|ouvrir|afficher)|show(?: me)?|open) (?:l |le |la |the )?(ecosysteme?|maison|house\s*x)(?: s il te plait| svp| stp| please)?$/.exec(input)?.[1];
+  const name = /^(?:montre(?: moi)?|ouvre|affiche(?: moi)?|peux tu me (?:montrer|ouvrir|afficher)|show(?: me)?|open) (?:l |le |la |the )?(ecosysteme?|maison|house\s*x|auto ?research)(?: s il te plait| svp| stp| please)?$/.exec(input)?.[1];
   if (!name) return undefined;
-  const page = /^ecosystem/.test(name) ? 'ecosystem' : HOME_PANEL;
+  const page = /^auto/.test(name) ? 'experiment-review' : /^ecosystem/.test(name) ? 'ecosystem' : HOME_PANEL;
   return catalog?.PAGES?.[page] ? page : undefined;
 }
 
@@ -124,7 +125,7 @@ const { allowScreenFrame } = require('../../../shared/screenView');
 function screenPolicy(catalog) {
   const localPaths = new Set(catalog.entries.filter(row => row.mode === 'frame' && row.href.startsWith('/'))
     .map(row => new URL(row.href, 'https://agentx.invalid').pathname));
-  const origins = [...new Set(catalog.entries.filter(row => row.mode === 'frame' && row.href.startsWith('https://'))
+  const origins = ['https://www.youtube-nocookie.com', ...new Set(catalog.entries.filter(row => row.mode === 'frame' && row.href.startsWith('https://'))
     .map(row => new URL(row.href).origin))];
   const familyOrigins = [...new Set((catalog.family?.entries || []).filter(row => row.mode === 'frame' && row.href.startsWith('https://')).map(row => new URL(row.href).origin))];
   return (req, res, next) => {

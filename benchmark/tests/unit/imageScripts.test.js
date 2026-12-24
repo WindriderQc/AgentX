@@ -11,7 +11,7 @@ describe('benchmark image scripts', () => {
         .map(([, glob]) => new RegExp(`^${glob.replace(/[.]/g, '\\.').replace(/\*/g, '.*')}$`));
     const { scripts } = require('../../package.json');
 
-    test.each(Object.entries(scripts).filter(([name]) => name.startsWith('migrate:')))(
+    test.each(Object.entries(scripts).filter(([name]) => name.startsWith('migrate:') || name === 'evaluate:collaboration'))(
         '%s ships its script in the image',
         (name, command) => {
             const file = path.basename(command.match(/scripts\/(\S+\.js)/)[1]);

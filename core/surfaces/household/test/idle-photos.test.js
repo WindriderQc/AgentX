@@ -283,6 +283,76 @@ test('the real voice loop applies recule/avance locally and routes out-of-contex
 });
 
 
+test('Family frame wakes once on a repeated final call and forwards only the spoken question', async t => {
+  const h = harness({ space: 'family' });
+  const turns = [], messages = [], acknowledgements = [], wakeModes = [];
+  let heard, speech, utterance, previews, frameAtJoinedWake;
+  const audio = {
+    listen(done, begin, options) { utterance = done; speech = begin; previews = options; },
+    quiet() {}, close() {}, async play() {}
+  };
+  const c = new Conversation({
+    wakeAckDelayMs: 0, repairConversation: true,
+    openAudio: async () => audio, createSession: async () => ({ sessionId: 'family-frame', defaultLanguage: 'fr' }),
+    transcribeEarly: async () => ({ text: 'Euh… Hey Nestor !' }),
+    transcribe: async () => ({ text: heard }),
+    localControl(text, options) {
+      const result = h.frame.localControl(text, options);
+      if (text === joined) frameAtJoinedWake = h.frame.active();
+      return result;
+    },
+    wakeReply() { acknowledgements.push('wake'); return { text: 'Oui ?', language: 'fr' }; },
+    synthesize: async () => new ArrayBuffer(0),
+    turn: async (_, question) => { turns.push(question); return { text: '' }; },
+    message: (role, text) => { if (role === 'user') messages.push(text); },
+    timings: async (_, id, values) => { if (values.wake) wakeModes.push(values.wake.mode); }
+  }, state => h.presence(state, 'family'));
+  t.after(() => { c.stop(); h.frame.dispose(); });
+  const question = 'Quelle est la météo pour demain ?';
+  const joined = 'Hum… Hey Nestor ! Hé, Nestor, ' + question;
+  const say = async text => {
+    heard = text; speech();
+    await utterance(new Blob(['synthetic']), { speechOnsetAt: performance.now() });
+    await flush();
+  };
+  await c.start({ language: 'fr', wakeWord: true });
+  await h.enter();
+  speech();
+  previews.onEarly(new Blob(['synthetic prefix']), { id: 1, progressive: true });
+  await flush();
+  assert.equal(h.frame.active(), true, 'an early transcript cannot wake the frame');
+  assert.equal(c.wake.active(), false);
+  previews.onEarlyCancel(1);
+  heard = 'Euh… Hey le voisin !';
+  await utterance(new Blob(['synthetic complete speech']));
+  assert.equal(h.frame.active(), true);
+  for (const ambient of ['Euh… Nestor ?', 'La radio a dit Hey Nestor.', question, 'Tu as dit Hey Nestor, Hey Nestor ?']) {
+    await say(ambient);
+    assert.equal(h.frame.active(), true, ambient);
+    assert.equal(c.wake.active(), false);
+  }
+  await say('Euh… Hey, Nestor ? Hey Nestor !');
+  assert.equal(h.frame.active(), false);
+  assert.equal(c.wake.active(), true);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(acknowledgements, ['wake']);
+  assert.deepEqual(turns, []);
+  assert.deepEqual(messages, []);
+  await say(question);
+  assert.deepEqual(turns, [question]);
+  await say('Dao Nestor.');
+  assert.equal(c.wake.active(), false);
+  await h.enter();
+  assert.equal(h.frame.active(), true);
+  await say(joined);
+  assert.equal(frameAtJoinedWake, false, 'leave as soon as the final wake is recognized');
+  assert.equal(h.frame.active(), false);
+  assert.deepEqual(turns, [question, question]);
+  assert.deepEqual(messages, turns);
+  assert.deepEqual(acknowledgements, ['wake']);
+  assert.deepEqual(wakeModes, ['separate', 'joined']);
+});
+
 test('ambient and false-wake speech cannot navigate a standby frame', async () => {
   const h = harness(); await flush(); await h.enter(); await h.next();
   const requests = h.count();
@@ -294,7 +364,9 @@ test('ambient and false-wake speech cannot navigate a standby frame', async () =
   }
   assert.equal(h.count(), requests);
   assert.equal(h.frame.localControl('Eille Nestor, recule', { followup: false }).applied, true);
-  assert.equal(h.shown(), photo(1).src); h.frame.dispose();
+  assert.equal(h.shown(), photo(1).src);
+  assert.equal(h.frame.localControl('Euh… Hey Nestor, Hey Nestor, avance', { followup: false }).applied, true);
+  assert.equal(h.shown(), photo(2).src); h.frame.dispose();
 });
 
 test('repeated voice next coalesces and a stale failure cannot erase a newer selection', async () => {
@@ -430,4 +502,38 @@ test('restored IDs are normalized and deduplicated in recency order', async () =
   const storage = memoryStorage(); storage.setItem(recentKey('personal'), JSON.stringify([photo(2).id.toUpperCase(), photo(3).id, photo(2).id]));
   const h = harness({ storage }); await flush(); await h.enter();
   assert.deepEqual(recentRequest(h), [photo(3).id, photo(2).id]); h.frame.dispose();
+});
+
+test('frame hints describe the local capture without surfacing ambient words or stale decisions', async t => {
+  const h = harness({ space: 'family' });
+  t.after(() => h.frame.dispose());
+  const hint = () => h.nav.querySelector('p').textContent;
+  const state = value => h.presence(value, 'family');
+  await flush();
+  state('paused'); await h.enter();
+  assert.match(hint(), /Micro en pause/);
+  assert.doesNotMatch(hint(), /recule/);
+  state('listening'); assert.match(hint(), /Micro en écoute/);
+  for (const [id, outcome, expected] of [
+    [1, 'not_addressed', /sans appel reconnu/], [2, 'empty', /Aucune parole/],
+    [3, 'failed', /Transcription échouée/], [4, 'not an allowed outcome', /Micro en écoute · Dites/]
+  ]) {
+    state('hearing'); assert.match(hint(), /Prise de parole/);
+    state('transcribing'); h.frame.captureStart(id);
+    assert.match(hint(), /Transcription en cours/);
+    state('listening'); h.frame.captureEnd(id - 1, 'failed');
+    assert.doesNotMatch(hint(), /échouée/);
+    h.frame.captureEnd(id, outcome);
+    assert.match(hint(), expected);
+    assert.doesNotMatch(hint(), /not an allowed outcome/);
+    assert.equal(h.controls(), false);
+  }
+  state('transcribing'); h.frame.captureStart(5);
+  state('paused'); state('listening'); h.frame.captureEnd(5, 'empty');
+  assert.doesNotMatch(hint(), /Aucune parole/);
+  state('transcribing'); h.frame.captureStart(6); h.frame.activity();
+  state('listening'); await h.enter(); h.frame.captureEnd(6, 'failed');
+  assert.doesNotMatch(hint(), /échouée/);
+  h.key('Tab'); assert.equal(h.controls(), true);
+  assert.match(hint(), /Micro en écoute/);
 });

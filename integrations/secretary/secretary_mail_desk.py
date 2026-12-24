@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Dad desk view of the Secretary's actionable Gmail labels.
 
-Runs on the OpenClaw host with the Secretary's existing gog authorization; Core
+Runs on the credential host with the Secretary's existing gog authorization. Core
 calls it over the same SSH boundary as the other host controls. It lists the
 threads the triage labelled Urgent or Needs Reply, removes that one label when
 Dad has handled a thread, counts recent Inbox mail the triage has not labelled
@@ -25,6 +25,9 @@ import sys
 import time
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "google"))
+from agentx_google import InvalidGoogleConnection, connection_settings
+
 LABELS = {"urgent": "Secretary/Urgent", "needs-reply": "Secretary/Needs Reply"}
 PROCESSED_LABEL = "Secretary/Processed"
 THREAD_ID = re.compile(r"^[0-9a-f]{10,32}$")
@@ -47,14 +50,10 @@ class MailDeskError(RuntimeError):
 
 
 def native_settings() -> dict[str, Any]:
-    """Reuse the Gmail owner's existing native settings without copying secrets."""
-    config_path = Path(os.environ.get("OPENCLAW_CONFIG_PATH") or Path.home() / ".openclaw/openclaw.json")
     try:
-        config = json.loads(config_path.read_text(encoding="utf-8"))
-        settings = config.get("plugins", {}).get("entries", {}).get("gmail-secretary", {}).get("config", {})
-        return settings if isinstance(settings, dict) else {}
-    except (OSError, ValueError, AttributeError):
-        return {}
+        return connection_settings()
+    except InvalidGoogleConnection as exc:
+        raise MailDeskError(str(exc), "SECRETARY_MAIL_CONFIGURATION_INVALID") from None
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -374,12 +373,6 @@ def catchup(args: argparse.Namespace, root: Path | None = None) -> dict[str, Any
 def main(argv: list[str] | None = None) -> int:
     try:
         args = parse_args(argv)
-    except SystemExit:
-        # argparse already explained itself on stderr; the caller still gets an envelope.
-        print(json.dumps({"status": "error", "code": "SECRETARY_MAIL_BAD_REQUEST", "statusCode": 400,
-                          "message": "the Secretary mail request is not valid"}))
-        return 0
-    try:
         if args.command == "semantic-review":
             from archive_semantic_review import SemanticReviewError, probe
             try:
@@ -463,6 +456,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             data = {"threads": list_threads, "handled": mark_handled, "backlog": backlog, "senders": review_senders}[args.command](args)
         print(json.dumps({"status": "success", "data": data}, ensure_ascii=False))
+    except SystemExit:
+        # argparse already explained itself on stderr; the caller still gets an envelope.
+        print(json.dumps({"status": "error", "code": "SECRETARY_MAIL_BAD_REQUEST", "statusCode": 400,
+                          "message": "the Secretary mail request is not valid"}))
     except MailDeskError as exc:
         # Exit 0 with an error envelope: the SSH caller parses stdout either way.
         print(json.dumps({"status": "error", "code": exc.code, "statusCode": exc.status, "message": str(exc)}))

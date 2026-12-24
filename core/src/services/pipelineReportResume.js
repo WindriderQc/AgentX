@@ -232,11 +232,11 @@ async function launchWorker(job) {
   if (!candidate) throw fail('The coding runner does not offer this task now', 'REPORT_RESUME_NOT_CANDIDATE', 409);
   const marked = await Task.findOneAndUpdate({ _id: task._id, 'reportResume.queueRequestId': job.id, 'reportResume.launch': null },
     { $set: { 'reportResume.launch': { requestId, at: new Date().toISOString(), expectedAttemptCount: candidate.expectedAttemptCount,
-      ...(candidate.executorId && { executorId: candidate.executorId }) },
+      ...(candidate.executorId && { executorId: candidate.executorId, harness: candidate.harness }) },
       'reportResume.state': 'launched' } }, { new: true, timestamps: false, writeConcern: WC }).lean();
   if (!marked) throw Object.assign(fail('This campaign already launched its worker', 'REPORT_RESUME_LAUNCHED', 409), { launchSent: true });
   await control.launch({ pipelineId: task.pipelineId, requestId, expectedAttemptCount: candidate.expectedAttemptCount, confirm: true,
-    ...(candidate.executorId && { executorId: candidate.executorId }),
+    ...(candidate.executorId && { executorId: candidate.executorId, harness: candidate.harness }),
     reportName: result.reportName, modelCallLimit: result.modelCallLimit,
     ...(checkpoint?.parentRequestId && { parentRequestId: checkpoint.parentRequestId }),
     ...(checkpoint?.parentSha256 && { parentSha256: checkpoint.parentSha256 }) })

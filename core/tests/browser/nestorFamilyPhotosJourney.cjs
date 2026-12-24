@@ -287,7 +287,9 @@ const fakeAudio = `window.NestorConversation.openAudio = async (_signal, onError
   await scene.keyboard.press('Escape');
   assert.equal(await scene.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await scene.close();
+  await require('./fixtures/familyHermes.cjs')({ context, origin, sessions, personas,
+    ask: (fixture, text) => { heard = text; return fixture.evaluate(() => say()); } });
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({ok:true,scope:'family',backend:'openclaw',liveModelCalls:0,submissions:submissions.length,errors}));
+  console.log(JSON.stringify({ok:true,scope:'family',backend:'openclaw',familyHermes:true,liveModelCalls:0,submissions:submissions.length,errors}));
 })().catch(error => { console.error(error.stack); process.exitCode=1; })
 .finally(async () => { await browser?.close(); await new Promise(resolve => server ? server.close(resolve) : resolve()); });

@@ -360,9 +360,6 @@ details[open] .gen-explainer-caret { transform: rotate(180deg); }
     order: 3;
   }
 
-  .gen-table {
-    min-width: 880px;
-  }
 }
 
 @media (max-width: 700px) {

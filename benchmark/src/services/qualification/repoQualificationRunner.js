@@ -68,11 +68,10 @@ function fence(lang, body) {
 }
 
 /**
- * Build the repair prompt for one task. The model is given the editable source
- * and the public test, and instructed to return ONLY a unified diff that
- * `git apply -p1` can apply from the repo root, touching only the allowed files.
+ * Reuse the exact task, editable source and public test across response
+ * formats. Qualification always requests a unified diff.
  */
-function buildRepairPrompt(task, { context } = {}) {
+function buildRepairPrompt(task, { context, responseFormat } = {}) {
   const ctx = context || readTaskContext(task);
   const allowed = ctx.editable.map((f) => f.path);
 
@@ -97,6 +96,7 @@ function buildRepairPrompt(task, { context } = {}) {
       fence('javascript', ctx.publicTest.content)
     );
   }
+  if (responseFormat) return [...lines, '', responseFormat].join('\n');
   lines.push(
     '',
     '## Response format — READ CAREFULLY',

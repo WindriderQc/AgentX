@@ -108,8 +108,8 @@
                 <div>
                     <label class="rt-label" for="formTurnOrder">First round</label>
                     <select id="formTurnOrder" class="rt-input">
-                        <option value="blind" selected>Blind — independent answers</option>
-                        <option value="conversation">Conversation — each hears the previous speakers</option>
+                        <option value="blind" selected>Blind — independent first round</option>
+                        <option value="conversation">Conversation — first round in speaking order</option>
                     </select>
                 </div>
                 <div>
@@ -140,7 +140,7 @@
 
             <div class="rt-section-head">
                 <div class="rt-eyebrow">PANEL</div>
-                <span><button id="formTeamPanel" class="btn btn-sm" type="button" hidden title="Seat the OpenClaw agents (Nestor, Secretary, accountant...)">AgentX team</button>
+                <span><button id="formTeamPanel" class="btn btn-sm" type="button" hidden title="Seat the configured team members">AgentX team</button>
                 <button id="formAddAgent" class="btn btn-sm">+ Add agent</button></span>
             </div>
             <div id="formAgents" class="rt-agent-edit-grid"></div>
@@ -270,9 +270,10 @@
     .rt-synth-body { font-size:15px; line-height:1.6; color:#eeebe4; white-space:pre-wrap; }
 
     .rt-quality { background:#15160f; border:1px solid #37392f; border-radius:8px; padding:16px; margin-top:16px; }
-    .rt-quality-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; }
+    .rt-quality-head { display:flex; flex-wrap:wrap; gap:8px; justify-content:space-between; align-items:center; margin-bottom:12px; }
     .rt-agreement { font-size:13px; color:#b4ac99; }
-    .rt-agreement strong { color:#f59e0b; font-size:16px; }
+    .rt-agreement details { margin-top:6px; overflow-wrap:anywhere; }
+    .rt-agreement summary { cursor:pointer; }
     .rt-quality-grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:12px; }
     .rt-quality-card { background:#1d1f15; border:1px solid #37392f; border-radius:6px; padding:10px; }
     .rt-quality-card-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; font-size:13px; }

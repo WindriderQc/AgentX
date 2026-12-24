@@ -13,17 +13,19 @@ const nativeReceipt = (evidence, tools) => evidence?.status === 'observed' && ev
 /**
  * The sound a receipt allows, null to clear a preselected one, or undefined to
  * keep it: a native personal turn decides from its verified get_sound receipt;
- * a child-safe local turn from Core's own completed receipt.
+ * a local turn from Core's own completed receipt.
  */
 function receiptSound({ pack, clipPlayer, preselected, evidence, sounds, soundTurnId }) {
-  if (!pack.childSafe && clipPlayer && !preselected) {
+  if (!clipPlayer || preselected) return undefined;
+  if (evidence?.authority === 'agentx/core') {
+    if (!(pack.childSafe || pack.id === 'personal_operator') || !soundTurnId || evidence.status !== 'observed') return undefined;
+    const receipt = evidence.receipts?.find(row => row.tool === 'get_sound' && row.turnId === soundTurnId && row.status === 'completed'
+      && row.playbackRequested === true && row.availability === 'available' && row.soundId);
+    return receipt ? sounds.get(receipt.soundId) : undefined;
+  }
+  if (!pack.childSafe) {
     const receipt = nativeReceipt(evidence, ['agentx__get_sound', 'get_sound']);
     return receipt?.status === 'verified' ? sounds.get(receipt.soundId) : null;
-  }
-  if (pack.childSafe && clipPlayer && evidence?.authority === 'agentx/core' && evidence.status === 'observed') {
-    const receipt = evidence.receipts?.find(row => row.tool === 'get_sound' && row.turnId === soundTurnId && row.status === 'completed'
-      && row.playbackRequested === true && row.availability === 'available');
-    if (receipt) return sounds.get(receipt.soundId);
   }
   return undefined;
 }

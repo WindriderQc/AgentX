@@ -6,6 +6,7 @@
 // only the fact that one was shown appears.
 (function exposeJournalDisplay(root) {
   const written = typeof module !== 'undefined' && module.exports ? require('../../../public/js/conversation-written') : root.ConversationWritten;
+  const reply = typeof module !== 'undefined' && module.exports ? require('./written-reply') : root.WrittenReply;
   const KIND_LABELS = { text: 'Note', list: 'List', table: 'Table', code: 'Code', link: 'Link', secret: 'Secret', image: 'Image' };
   const PREVIEW_CHARS = 280;
   const SOURCE_LABELS = { web: 'Internet', photos: 'Family photos', media: 'Media share', generated: 'Generated' };
@@ -87,13 +88,15 @@
     return parts.length ? ` · voice: ${parts.join(', ')}` : '';
   }
 
-  function row(entry, { esc, sound = null }) {
+  function row(entry, { esc, sound = null, language = entry.speechLanguage } = {}) {
     const flags = Array.isArray(entry.safetyFlags) ? entry.safetyFlags : [];
     const soundNote = entry.soundId ? ` · offered ${esc(sound ? `${sound.emoji} ${sound.label.en}` : entry.soundId)}` : '';
+    const { title, note } = reply.labels(entry, language);
     return `<div class="audit ${entry.parentAttention || flags.length ? 'danger-box' : ''}"><strong>${esc(entry.inputText || 'No retained preview')}</strong>`
-      + (written?.valid(entry.written) ? `<details class="journal-written" open><summary>Réponse complète${entry.written.status === 'partial' ? ' — partielle' : ''}</summary><div class="journal-shown-body">${esc(written.text(entry))}</div></details>`
+      + (written?.valid(entry.written) ? `<details class="journal-written" open><summary>${esc(title)}</summary><div class="journal-shown-body">${esc(written.text(entry))}</div>`
+        + (note ? `<small>${esc(note)}</small>` : '') + '</details>'
         + shown({ ...entry, display: (entry.display || []).filter(block => ['image', 'math', 'page'].includes(block.kind)) }, esc)
-        : `<div>${esc(entry.replyText)}</div>${shown(entry, esc)}`)
+        : (title ? `<strong>${esc(title)}</strong>` : '') + `<div>${esc(entry.replyText)}</div>${shown(entry, esc)}`)
       + `<small>${esc(new Date(entry.createdAt).toLocaleString())} · ${esc(entry.packId || 'unknown lane')} · ${esc(entry.channel)} · ${esc(entry.model || 'deterministic')} · ${entry.durationMs}ms${esc(voiceTimings(entry))}${soundNote}${flags.length ? ` · ${esc(flags.join(', '))}` : ''}</small></div>`;
   }
 

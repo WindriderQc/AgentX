@@ -66,6 +66,10 @@ Benchmark/Profiler, renders images or holds shared compute goes through the
 heavy-work queue first ([ops](ops.md#heavy-work-queue)). Unit tests, builds and
 source checks stay direct.
 
+For conversational work read [the capability inventory](https://github.com/WindriderQc/AgentX/blob/main/docs/NESTOR_CAPABILITIES.md).
+Bind tools to grants and context. Exercise every new action through its model
+path with local shortcuts disabled, plus an indirect request and a withdrawal.
+
 ## Rules that reviewers check
 
 - **Public repository.** Every commit is published. No secrets, personal
@@ -140,11 +144,46 @@ copies after publication.
   run and what was not verified. Merging is the owner's or reviewer's call.
 - These are separate facts, reported separately: source change, tests passed,
   PR and CI, merge, deployment, live acceptance.
-- Deployment goes through the instance's operator entrance and lease (named in
-  `references/instance.md`), with short waits. After a deploy that adds a Core
-  route, run the instance's pin drift check. OpenClaw plugins load from the
-  deployed checkout but a running gateway keeps old code until it restarts.
+- Deploy through the instance's operator entrance (`references/instance.md`).
+  After a deploy that adds a Core route, run the instance's pin drift check.
+  OpenClaw plugins load from the deployed checkout but a running gateway
+  keeps old code until it restarts.
 - Record what was installed in the instance repository, not here.
+
+## Maintenance leases
+
+Use the instance wrapper for `./agentx action`. Before making an authorized
+change, declare **all effects and dependencies**. Use exact resource names
+without aliases. If unsure, omit `--resources` for the global lease.
+
+- `checkout:product`, `checkout:instance` or all of `checkout`.
+- `service:core`, `service:benchmark` (includes the runner), `service:rag`,
+  `service:data` or all of `service`.
+- `hermes:<profile-id>` (lowercase letters, digits and hyphens) or all of `hermes`.
+- `telegram`, `networkx`, `gmail`, `operations`, `skills`.
+
+1. Inspect all holders with `lease --dry-run` or add `--actor NAME --resources
+   hermes:alpha,telegram` to check your scope. A valid preview writes no
+   receipt and exits 0 even if blocked. Read `result.available` and
+   `result.blockers` for actor, purpose, resources, conflicts and
+   `estimatedEnd`. A preview grants nothing. Claim a subset from `result.unblocked`
+   separately only if it can safely run alone.
+2. Use `lease --actor NAME --claim NOTE --resources hermes:alpha,telegram
+   --estimate-minutes 5 --queue-minutes 10`. One actor holds one lease.
+   Estimates require named resources and never permit takeover or automatic release.
+   Optional queueing waits in one process with one final receipt. Avoid
+   external polling. After SIGINT or a lost reply, check `lease --dry-run
+   --actor NAME` and any original receipt before retrying.
+3. Verify `result.resources` and keep the UUID in `result.leaseId`. Release
+   with `lease --actor NAME --release NOTE --lease-id UUID`. Only legacy
+   global leases allow release without the UUID.
+
+For deployments, use `deploy --services core --dry-run`. The deploy command
+claims `checkout:product` and the target services itself. A preview only
+checks maintenance contention. Keep the native runtime checks and
+[heavy-work queue](ops.md#heavy-work-queue) in place. If a receipt reports
+`leaseReleaseError`, reconcile the original operation and owner before
+releasing. Never repeat a launch to fix a release.
 
 ## Pipeline tasks
 
@@ -186,7 +225,7 @@ The Pipeline launch view exposes eligible code/report
 candidates and compatible installed executors. For optional bridge status
 use `GET /api/runtime-bridges/coding-dispatch/status` with the original
 `requestId` and `executorId` when known. Inspect autonomy with
-`GET /api/pipeline/coding-autonomy`. Core's product registry supports DSH
+`GET /api/pipeline/coding-autonomy`. Core's product registry supports DSH, Hermes
 and OpenCode. Use the installed registry and current native evidence to
 decide which is available. Paused automation, draining/unreachable executors
 and missing launch authority block new work. An accepted or uncertain
@@ -208,6 +247,26 @@ are in `docs/OPERATOR_UI.md`, `docs/CODING_TEAM_ARCHITECTURE.md`,
   `expectedHash`; restart if the dossier changed. Summaries alone cannot show
   what was delivered. Registered deliverables: `pipeline_artifacts`; an empty
   registry does not erase feedback, linked PRs or deployment references.
+- **Owner conversation:** use the owner tool `pipeline_brief` when available.
+  Use `capture` with one UUID, a title and an objective. Check possible
+  duplicates with the owner before declaring distinct work. Use `list` and
+  `read` by card number to resume from any personal channel. Use `paths`
+  with a technical keyword in `query` to find installed source/test names.
+  Consult LeadX by default with `consult` and poll the saved request via
+  `poll`. Include verified paths in the brief. Offer CloudX for a difficult
+  public plan (`cloud_plan`) or an independent opinion on a displayed
+  revision (`cloud_review` with its `reviewKey`). Confirm exactly what may
+  leave the instance before supplying public text and `cloudConsent: true`.
+  No implicit cloud escalation. Collaborators never approve the work.
+  Check the plan, then use `propose` with its structured fields and the
+  current `expectedRevision`. Present the card, revision, public scope,
+  checks, budget, publication and criteria sharing choice. After an explicit
+  owner Go for exactly that proposal, use `go` with `pipelineId`, its original
+  `reviewKey`, `confirm: true`, `publicLowRisk: true` and the reviewed boolean
+  `shareAcceptanceCriteria`. Use `notifyTelegram: true` only for an explicitly
+  requested private result notification. Never infer consent from task text.
+  When the revision is unclear, present it again. Use `cancel` before binding
+  and native stop controls afterwards. Verify the final PR head, CI and review.
 - **File:** `create_todo`, or `POST /api/pipeline/tasks` with a brief
   (`{ title, spec, service }` or Core's structured fields; see coding-work).
   Filing never executes or approves anything.

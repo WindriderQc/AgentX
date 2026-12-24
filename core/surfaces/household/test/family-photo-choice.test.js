@@ -79,3 +79,40 @@ test('a receipt expires and cannot be claimed by an unverified or unlocked devic
   now += 120000;
   assert.equal(receipts.claim(pin, receipt), null);
 });
+
+test('spoken photo requests with standard or STT spacing take the same local source choice', async () => {
+  for (const prefix of ['Est-ce que tu peux me montrer', 'Est ce que tu peux me montrer', 'Peux tu me montrer',
+    'Pourrais-tu me trouver', 'Tu peux me montrer', 'Montre moi', 'Montre‑moi', 'Cherche']) {
+    const { h, queries } = fixture(true);
+    const question = prefix + ' une photo de randonnée en montagne ?';
+    const first = await h.turn(question, 'voice');
+    assert.equal(first.reply.text, 'Dans nos photos ou sur le Web?', prefix);
+    assert.equal(h.turns[0].knowledgeStatus, 'not-required-picture-lookup');
+    const next = await h.turn('Dans nos photos.', 'voice');
+    assert.match(next.reply.text, /pas accessible/);
+    assert.deepEqual(h.sent, []);
+    assert.deepEqual(queries, []);
+  }
+});
+
+test('a spoken photo source is preserved without inferring a drawing, a name or a public search', async () => {
+  const { h, queries } = fixture(true);
+  for (const text of ['Est ce que tu peux me montrer une photo de la mer dans nos photos ?',
+    'Est-ce que tu peux me trouver une photo de la mer sur Immich ?',
+    'Could you show me a photo of the sea in our photos?']) {
+    assert.match((await h.turn(text, 'voice')).reply.text, /pas accessible|unavailable/);
+  }
+  assert.equal(h.sent.length, 0);
+  assert.deepEqual(queries, []);
+  await h.turn('Explique pourquoi une photo de montagne est floue.', 'voice');
+  assert.equal(h.sent.length, 1);
+});
+
+test('a local picture lookup never schedules a second model but ordinary turns still can', async () => {
+  let reviews = 0;
+  const h = harness({ packId:'kidx_nestor', backend:'agentx', onReview: () => reviews++ });
+  await h.turn('Montre-moi une photo de montagne.', 'voice');
+  assert.equal(reviews, 0);
+  await h.turn('Pourquoi le ciel est bleu?', 'voice');
+  assert.equal(reviews, 1);
+});

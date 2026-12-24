@@ -2,7 +2,7 @@
 
 const { requestJson } = require('../helpers/crossServiceClient');
 const Runtime = require('../../models/RuntimeCoordination');
-const Images = require('../../models/ImageOperation');
+const imageEvidence = require('./images/operationEvidence');
 const { workerFor, candidates } = require('./images/workers');
 const queue = require('./heavyWorkQueueService');
 const { hosts, fail } = require('./heavyWorkQueueContract');
@@ -46,7 +46,7 @@ async function preDispatch(job) {
     const config = require('./images/config').loadConfig();
     if (job.executor.mode === 'image-operation') {
       if (!config) throw fail('Image executor is not configured', 409);
-      const op = await Images.findOne({ _id: job.executor.operationId, actionKey: job.executor.actionKey }).select('+workerUrl').lean();
+      const op = await imageEvidence.dispatchBinding(job.executor);
       if (!op || op.requestHash !== job.executor.requestHash || op.state !== 'queued') throw fail('Native image request changed or was already dispatched', 409);
       // The request is bound to the worker chosen at acceptance.
       const worker = workerFor(config, op.workerUrl);
@@ -60,7 +60,7 @@ async function preDispatch(job) {
     const options = candidates(config, input.profile.id);
     const matching = options.find(worker => { try { exactHosts(job, worker.ollamaHosts); return true; } catch { return false; } });
     if (!matching) exactHosts(job, options[0].ollamaHosts);
-    const prior = await Images.findOne({ actionKey: job.executor.actionKey }).select('requestHash').lean();
+    const prior = await imageEvidence.actionIdentity(job.executor.actionKey);
     if (prior && prior.requestHash !== input.requestHash) throw fail('Image actionKey already names another request', 409);
   } else if (job.kind === 'embedding-reindex') {
     const reindex = require('./embeddingReindex');
@@ -149,9 +149,15 @@ async function observe(job) {
     if (!['completed', 'failed', 'cancelled'].includes(result.queueStatus)) throw fail('Profiler outcome is not terminal', 409);
     receipt = { state: result.queueStatus, authority: 'profiler.host-queue', operationId };
   } else if (job.kind === 'image') {
-    if (!operationId) operationId = (await Images.findOne({ actionKey: job.executor.actionKey }).select('_id').lean())?._id;
-    if (!operationId) throw fail('Image receipt is unavailable; no new generation is authorized', 409);
-    const result = await require('./images/imageService').getForAction(operationId, job.executor.actionKey);
+    if (operationId && job.executor.operationId && operationId !== job.executor.operationId) {
+      throw fail('Image receipt belongs to another operation', 409);
+    }
+    const result = await imageEvidence.readReceipt(job.executor.actionKey, operationId || job.executor.operationId);
+    if (!result) {
+      if (operationId) throw fail('Unknown image operation for this request.', 404);
+      throw fail('Image receipt is unavailable; no new generation is authorized', 409);
+    }
+    operationId = result.id;
     // Acceptance persists the queued operation before its enrollment/dispatch
     // owner checks the fence. Discovering that row is not a launch receipt.
     if (result.state === 'queued') return { operationId, terminal: false, awaitingDispatch: true };

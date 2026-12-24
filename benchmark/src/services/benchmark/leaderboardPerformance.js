@@ -19,7 +19,7 @@
  *   evaluation, derived only when `prompt_eval_duration_ms` was recorded.
  */
 
-const BenchmarkResult = require('../../../models/BenchmarkResult');
+const ranking = require('./currentGrades');
 
 // Match keys that select rows by outcome or by score. Removing them from a
 // leaderboard match yields the scope of every attempt in the same cohort.
@@ -91,7 +91,7 @@ function countBy(values) {
  * @returns {Map<string, object>} keyed by entryKey(model, host, cohort)
  */
 async function performanceByEntry(scoreMatch, scoreField = null) {
-    const rows = await BenchmarkResult.aggregate([
+    const rows = await ranking.aggregate([
         { $match: scoreMatch },
         { $sort: { timestamp: -1 } },
         // $push skips a document whose field is missing (rows written before a
@@ -246,7 +246,7 @@ function summarizeAttempts(row) {
  * @returns {Map<string, object>} keyed by entryKey(model, host, cohort)
  */
 async function attemptsByEntry(scopeMatch, scoreField) {
-    const rows = await BenchmarkResult.aggregate([
+    const rows = await ranking.aggregate([
         { $match: scopeMatch },
         { $group: { _id: entryGroupId(true), ...attemptFields(scoreField) } }
     ]);
@@ -264,7 +264,7 @@ async function attemptsByEntry(scopeMatch, scoreField) {
  * @returns {Map<string, { counts: object, mixed: boolean }>}
  */
 async function scorerVersionsByEntry(scoreMatch, { groupByCohort = false } = {}) {
-    const rows = await BenchmarkResult.aggregate([
+    const rows = await ranking.aggregate([
         { $match: scoreMatch },
         { $group: {
             _id: entryGroupId(groupByCohort),

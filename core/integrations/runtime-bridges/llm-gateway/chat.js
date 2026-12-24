@@ -179,8 +179,8 @@ async function whenAdmitted(run, { waitMs = 0, retryMs = PATIENT_RETRY_MS, signa
   }
 }
 
-// A model that does not read images receives a description instead: OpenClaw
-// Main, which reads images, describes each message's images (four at a time,
+// A model that does not read images receives a description instead. Core's
+// pinned vision path describes each message's images (four at a time,
 // its analysis limit) and the text replaces them. The refusal that triggers
 // this happens before routing, so nothing has been dispatched yet.
 const VISION_REQUIRED = 'INFERENCE_VISION_REQUIRED';
@@ -193,7 +193,7 @@ function describePrompt(context) {
     + (context ? `The user's message that accompanies them:\n${context.slice(0, DESCRIBE_CONTEXT_CHARS)}` : '');
 }
 
-async function describedMessages(messages, { runtimeServices, model, signal }) {
+async function describedMessages(messages, { runtimeServices, model, signal, admitted }) {
   const { analyzeImages } = require('../../../src/services/imageAnalysisService');
   const described = [];
   for (const message of messages) {
@@ -201,11 +201,11 @@ async function describedMessages(messages, { runtimeServices, model, signal }) {
     const notes = [];
     for (let start = 0; start < message.images.length; start += DESCRIBE_BATCH) {
       const batch = message.images.slice(start, start + DESCRIBE_BATCH);
-      const { text } = await analyzeImages({
+      const { text } = await admitted(() => analyzeImages({
         messages: [{ role: 'user', content: [{ type: 'text', text: describePrompt(message.content) },
           ...batch.map(data => ({ type: 'image_url', image_url: { url: `data:${imageMediaType(data) || 'image/png'};base64,${data}` } }))] }],
-        signal, runtimeServices, callerDetail: 'llm-gateway-image-description', consumerContract: 'llm-gateway-vision-v1'
-      });
+        signal, runtimeServices, callerDetail: 'llm-gateway-image-description', consumerContract: 'llm-gateway-vision-v2'
+      }));
       const range = batch.length === 1 ? `Image ${start + 1}` : `Images ${start + 1}-${start + batch.length}`;
       notes.push(`[${range}, described by AgentX because ${model} does not read images]\n${text}`);
     }
@@ -333,15 +333,20 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
         { code: 'RUNTIME_INFERENCE_COMPLETION_FAILED' });
     }
     if (!interactive && principalRefusal) throw principalRefusal;
-    if (!interactive) result = await whenAdmitted(async () => {
-      try { return await execute(); }
+    if (!interactive) {
+      // Wait only around the refused call. A busy later batch or text model
+      // must never cause a completed analysis to run again.
+      const deadline = Date.now() + waitMs;
+      const signal = inferenceOptions.signal;
+      const admitted = run => whenAdmitted(run, { waitMs: Math.max(0, deadline - Date.now()), signal });
+      try { result = await admitted(execute); }
       catch (error) {
         if (error?.code !== VISION_REQUIRED || !messages.some(message => message.images?.length)) throw error;
-        messages = await describedMessages(messages, { runtimeServices, model, signal: abort.signal });
+        messages = await describedMessages(messages, { runtimeServices, model, signal, admitted });
         res.set('X-AgentX-Images-Described', 'true');
-        return execute();
+        result = await admitted(execute);
       }
-    }, { waitMs, signal: coding?.options.signal || abort.signal });
+    }
     let codingCompletion;
     if (coding) {
       if (result.completion) {

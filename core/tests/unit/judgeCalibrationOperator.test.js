@@ -6,9 +6,9 @@ const operator = require('../../src/services/judgeCalibrationOperator');
 const control = require('../../src/services/judgeCalibrationControl');
 const HOST = 'http://judge-a:11434', OTHER = 'http://judge-b:11434';
 
-async function fixture() {
+async function fixture(workloadId = 'judge-accuracy-calibration:' + randomUUID(), host = HOST) {
   const a = await service.acquireWorkload({ principal: 'benchmark-service', requestId: randomUUID(),
-    workloadId: 'judge-accuracy-calibration:' + randomUUID(), kind: 'judge', hosts: [HOST] });
+    workloadId, kind: 'judge', hosts: [host] });
   const armed = await service.armWorkloadRecovery({ id: a.admissionId, generation: a.generation,
     principal: a.principal, recoveryRequestId: a.recoveryRequestId });
   await service.transitionWorkloadRecovery({ recoveryId: armed.recoveryId,
@@ -17,7 +17,7 @@ async function fixture() {
   return { a, input };
 }
 async function child(a, origin = 'caller-abort') {
-  const i = await service.acquireInference({ principal: a.principal, requestId: randomUUID(), host: HOST,
+  const i = await service.acquireInference({ principal: a.principal, requestId: randomUUID(), host: a.hosts[0],
     model: 'synthetic-judge', workloadAdmissionId: a.admissionId, workloadGeneration: a.generation,
     runtimeOptions: { num_ctx: 8192 } });
   expect(i.acquired).toBe(true);
@@ -63,6 +63,42 @@ test('settling uses two real-shaped residency samples, releases only the closed 
   expect(row.workloads).toHaveLength(1); expect(row.inferences).toHaveLength(0);
   expect(row.releaseReceipts.at(-1)).toMatchObject({ admissionId: i.admissionId, unknownOrigin: 'caller-abort',
     parentWorkload: { admissionId: a.admissionId } });
+});
+
+test('an expired RESTORED series step settles only its own caller abort after targeted cancellation', async () => {
+  const { a, input } = await fixture('judge-accuracy-calibration:bench-test-qual-' + randomUUID().replaceAll('-', ''));
+  const { a: other } = await fixture(undefined, OTHER);
+  const i = await child(a);
+  await child(other);
+  const proof = { recoveryId: a.recoveryId, recoveryGeneration: a.recoveryGeneration, principal: a.principal };
+  await service.transitionWorkloadRecovery({ ...proof, expectedVersion: 1, state: 'UNKNOWN' });
+  const ownerId = randomUUID();
+  const adopted = await service.adoptWorkloadRecovery({ recoveryId: a.recoveryId, principal: a.principal,
+    recoveryRequestId: a.recoveryRequestId, ownerId });
+  expect(adopted.adopted).toBe(true);
+  for (const [index, state] of ['VERIFIED', 'RESTORED'].entries()) {
+    const result = await service.transitionWorkloadRecovery({ ...proof, ownerId,
+      recoveryGeneration: adopted.recoveryGeneration, expectedVersion: adopted.recoveryVersion + index,
+      state, receipt: { event: state } });
+    expect(result.transitioned).toBe(true);
+  }
+  const before = await Runtime.findById('runtime').lean();
+  const cancel = await operator.operate('cancel', input, 'operator-fixture');
+  expect(cancel.handoff.transitioned).toBe(false);
+  const cancelled = await Runtime.findById('runtime').lean();
+  expect(cancelled.inferences).toEqual(before.inferences);
+  expect(cancelled.workloads).toEqual(before.workloads.map(w => w.admissionId === a.admissionId
+    ? { ...w, cancellation: expect.objectContaining({ requestId: input.requestId }) } : w));
+  const readPs = jest.fn().mockResolvedValue([]);
+  const result = await operator.operate('settle', input, 'operator-fixture', { readPs, sleep: async () => {} });
+  expect(readPs.mock.calls).toEqual([[HOST], [HOST]]);
+  expect(result.recoveries[0].result.recovered).toBe(true);
+  const after = await Runtime.findById('runtime').select('+releaseReceipts').lean();
+  expect(after.workloads).toEqual(cancelled.workloads);
+  expect(after.inferences).toEqual(before.inferences.filter(entry => entry.admissionId !== i.admissionId));
+  expect(after.releaseReceipts.at(-1)).toMatchObject({ contract: 'agentx.caller-abort-recovery/v1',
+    admissionId: i.admissionId, generation: i.generation, released: true,
+    parentWorkload: { admissionId: a.admissionId, generation: a.generation, workloadId: input.workloadId } });
 });
 
 test('settle cannot create a cancellation, touch a different intent or settle a live owner', async () => {

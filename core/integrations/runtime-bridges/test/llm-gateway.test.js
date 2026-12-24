@@ -368,7 +368,7 @@ test('a history over Core\'s message limit folds its oldest turns into text', ()
   assert.equal(foldHistory(messages.slice(0, 10)).length, 10);
 });
 
-const PIXELS = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]).toString('base64');
+const PIXELS = require('pngjs').PNG.sync.write({ width: 2, height: 2, data: Buffer.alloc(16, 255) }).toString('base64');
 const IMAGE_URL = `data:image/png;base64,${PIXELS}`;
 const visionRequired = () => Object.assign(new Error('This model does not confirm image support.'),
   { statusCode: 400, code: 'INFERENCE_VISION_REQUIRED' });
@@ -387,11 +387,13 @@ test('images reach a model that reads them as Ollama image bytes', async () => {
   assert.equal(res.headers['X-AgentX-Images-Described'], undefined);
 });
 
-test('a model that does not read images receives a description from Main instead', async () => {
-  const { calls, handler } = gateway(async request => {
-    if (request.execution?.agentId === 'main') {
-      return { ok: true, status: 200, body: { message: { content: 'A red bar chart.' },
-        executionReceipt: { source: 'openclaw', mode: 'agent', requested: { agentId: 'main' }, completion: 'completed', runId: 'run-1' } } };
+test('a model that cannot read images gets a verified description through local AgentX', async () => {
+  const { calls, handler } = gateway(async (request, options) => {
+    if (request.taskType === 'image_analysis') {
+      return { ...answer('A red bar chart.'), metadata: { model: request.model, upstreamProtocol: 'ollama',
+        hostUrl: options.hostUrl, consumerContract: options.consumerContract },
+        localReceipt: { requestId: options.attribution.correlationId, runId: options.attribution.workItemId, released: true },
+        body: { ...answer('A red bar chart.').body, done_reason: 'stop' } };
     }
     if (request.messages.some(message => message.images)) throw visionRequired();
     return answer('It shows sales.');
@@ -406,9 +408,23 @@ test('a model that does not read images receives a description from Main instead
   const [refused, analysis, described] = calls.map(call => call.request);
   assert.deepEqual(refused.messages[0].images, [PIXELS]);
   assert.equal(analysis.callerDetail, 'llm-gateway-image-description');
-  assert.equal(analysis.messages[1].content[1].source.data, PIXELS);
+  assert.deepEqual(analysis.messages[1].images, [PIXELS]);
+  assert.equal(calls.length, 3);
+  assert.equal(analysis.execution, undefined);
   assert.equal(described.messages[0].images, undefined);
   assert.match(described.messages[0].content, /^What is this\?\n\n\[Image 1, described by AgentX because model-a does not read images\]\nA red bar chart\.$/);
+});
+
+test('an unreadable or unsupported analysis never recurses or dispatches text alone', async () => {
+  for (const src of [IMAGE_URL, 'data:image/png;base64,iVBORw0KGgo=']) {
+    const { calls, handler } = gateway(async () => { throw visionRequired(); });
+    const res = new Response();
+    await handler('post', '/v1/chat/completions')(new Request({ headers: AUTH, body: { model: 'agentx-primary',
+      messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: src } }] }] } }), res);
+    assert.equal(res.statusCode, 400);
+    assert.equal(calls.length, src === IMAGE_URL ? 2 : 1);
+    assert.equal(res.headers['X-AgentX-Images-Described'], undefined);
+  }
 });
 
 test('other refusals with images are not retried as descriptions', async () => {

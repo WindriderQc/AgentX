@@ -11,6 +11,7 @@ const {
   loadRemoteAgentsConfig,
   normalizeAgentsSection,
 } = require('./remoteConfigProjection');
+const { buildSshArgs } = require('../host-ssh');
 
 const execFileAsync = promisify(execFile);
 const { loadGuardedAgentPolicies } = require('./modelPolicy');
@@ -68,13 +69,6 @@ function firstNonEmpty(...values) {
     if (String(value || '').trim()) return value;
   }
   return null;
-}
-
-function normalizeStrictHostKey(value) {
-  const raw = String(value ?? 'no').trim().toLowerCase();
-  if (['1', 'true', 'yes', 'on'].includes(raw)) return 'yes';
-  if (['0', 'false', 'no', 'off', ''].includes(raw)) return 'no';
-  return raw;
 }
 
 function shellSingleQuote(value) {
@@ -144,46 +138,6 @@ async function pathExists(filePath) {
   } catch {
     return false;
   }
-}
-
-function buildSshArgs(target, command, options = {}) {
-  const strict = normalizeStrictHostKey(
-    options.sshStrictHostKeyChecking
-      ?? process.env.OPENCLAW_INVENTORY_SSH_STRICT_HOST_KEY_CHECKING
-      ?? process.env.OLLAMA_SSH_STRICT_HOST_KEY_CHECKING
-      ?? 'no'
-  );
-  const keyPath = firstNonEmpty(
-    options.sshKeyPath,
-    process.env.OPENCLAW_INVENTORY_SSH_KEY_PATH,
-    process.env.OLLAMA_SSH_KEY_PATH
-  );
-  const knownHostsPath = firstNonEmpty(
-    options.sshKnownHostsPath,
-    process.env.OPENCLAW_INVENTORY_SSH_KNOWN_HOSTS_PATH,
-    keyPath
-      ? (String(keyPath).startsWith('/')
-        ? path.posix.join(path.posix.dirname(String(keyPath)), 'known_hosts')
-        : path.join(path.dirname(String(keyPath)), 'known_hosts'))
-      : ''
-  );
-  const args = [
-    '-o', 'BatchMode=yes',
-    '-o', `StrictHostKeyChecking=${strict}`,
-  ];
-  if (strict === 'no') {
-    args.push('-o', 'UserKnownHostsFile=/dev/null');
-  } else if (knownHostsPath) {
-    args.push('-o', `UserKnownHostsFile=${knownHostsPath}`);
-  }
-
-  const port = firstNonEmpty(options.sshPort, process.env.OPENCLAW_INVENTORY_SSH_PORT);
-  if (port) args.push('-p', String(port));
-
-  if (keyPath) args.push('-i', String(keyPath));
-
-  args.push(target, command);
-  return args;
 }
 
 async function runSshCommand(target, command, options = {}) {

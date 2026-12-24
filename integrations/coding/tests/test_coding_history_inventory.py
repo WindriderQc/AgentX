@@ -65,6 +65,27 @@ class HistoryInventoryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.compare(value, self.source)
 
+    def test_reports_added_and_removed_directory_paths_and_unchanged_tree(self):
+        value = module.inventory(self.source)
+        # Unchanged tree yields empty lists for both sides and matches.
+        result = module.compare(value, self.source)
+        self.assertEqual(result['missingDirectories'], [])
+        self.assertEqual(result['addedDirectories'], [])
+        self.assertTrue(result['matches'])
+        # Remove an expected directory and add new ones in a single comparison.
+        (self.source / 'empty').rmdir()
+        (self.source / 'zzz').mkdir()
+        (self.source / 'aaa').mkdir()
+        (self.source / 'sessions' / 'nested').mkdir()
+        result = module.compare(value, self.source)
+        self.assertFalse(result['matches'])
+        self.assertFalse(result['directoriesMatch'])
+        self.assertEqual(result['missingDirectories'], ['empty'])
+        self.assertEqual(result['addedDirectories'], ['aaa', 'sessions/nested', 'zzz'])
+        self.assertEqual(result['missing'], [])
+        self.assertEqual(result['added'], [])
+        self.assertEqual(result['changed'], [])
+
     def test_receipt_cannot_overwrite_or_modify_source(self):
         value = module.inventory(self.source)
         with self.assertRaises(ValueError):

@@ -7,7 +7,9 @@ const { createOpenClawExecutionClient } = require('../../shared/openclawExecutio
 const { fingerprint, normalizeTarget } = require('./contract');
 const { ADAPTER_VERSION } = require('./executors/openclaw-model-executor');
 const { publishCatalog } = require('./catalogPublication');
-const subscription = require('./materialize-openclaw-subscription');
+const subscriptionAdapters = new Map([
+  require('./materialize-openclaw-subscription'), require('./materialize-hermes-subscription')
+].map(adapter => [adapter.ADAPTER, adapter]));
 
 async function materialize({ output, existingCatalogPath, client = createOpenClawExecutionClient() }) {
   if (!path.isAbsolute(output || '')) throw new Error('An absolute private output path is required');
@@ -21,7 +23,7 @@ async function materialize({ output, existingCatalogPath, client = createOpenCla
   // An expired approval must never turn into a metered route of the same name.
   const subscriptions = new Set(existing?.reservedSubscriptionRefs || []);
   for (const { target } of existing?.targets || []) {
-    if (target.adapter?.name === subscription.ADAPTER) subscriptions.add(target.provider + '/' + target.model);
+    if (subscriptionAdapters.has(target.adapter?.name)) subscriptions.add(target.provider + '/' + target.model);
   }
   const directory = `${output}.profiles`;
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -64,7 +66,8 @@ async function materialize({ output, existingCatalogPath, client = createOpenCla
   }
   if (prior) {
     for (const entry of existing.targets) {
-      if (entry.target.adapter?.name === subscription.ADAPTER) {
+      const subscription = subscriptionAdapters.get(entry.target.adapter?.name);
+      if (subscription) {
         const ref = entry.target.provider + '/' + entry.target.model;
         if (entries.some(other => subscription.conflicts(other, ref))) throw new Error('SUBSCRIPTION_TARGET_COLLISION');
         try {

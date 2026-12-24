@@ -16,3 +16,12 @@ diskx-city, agentx-ecosystem { position: fixed; inset: 0; display: block; }
   padding: 0 12px; border-bottom: 1px solid rgba(176, 167, 143, .2); color: var(--muted); font-size: 12px; }
 .diskx-utility a { display: inline-flex; align-items: center; min-height: 28px; color: inherit; text-underline-offset: .2em; }
 .diskx-utility a:hover, .diskx-utility a:focus-visible { color: var(--fg); }
+/* Keep the tour's exit accessible. Narrow screens get a separate row. */
+#station-entry { position: fixed; z-index: 10; top: 20px; right: 112px; padding: 11px 16px; border: 1px solid #4ff2ff;
+  border-radius: 9px; color: #4ff2ff; background: #0a1226; font-weight: 600; text-decoration: none; }
+#station-entry:hover, #station-entry:focus-visible { background: #153656; color: white; }
+#station-entry:focus-visible { outline: 2px solid #4ff2ff; outline-offset: 3px; }
+@media (max-width: 820px) {
+  #station-entry { top: 8px; right: 12px; }
+  #station-entry:not([hidden]) + agentx-ecosystem { top: 60px; }
+}

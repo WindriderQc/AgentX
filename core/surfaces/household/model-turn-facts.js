@@ -1,7 +1,6 @@
 'use strict';
 
-const { PRINCIPAL_MODEL_ALIAS } = require('../../src/services/routing/principalAlias');
-const { resolveGatewayTarget } = require('../../integrations/runtime-bridges/llm-gateway/model-catalog');
+const { readModelStatus, readPin, usesCoreAlias } = require('../../src/services/conversations/hermesModelStatus');
 
 function normalizeText(text) {
   return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
@@ -34,22 +33,6 @@ function requestsCurrentModel(text, assistantName) {
   return currentModelQuestionLanguage(text, assistantName) !== null;
 }
 
-function usesCoreAlias(configured) {
-  return configured === PRINCIPAL_MODEL_ALIAS || configured.startsWith('agentx-host/');
-}
-
-async function readPin(configured, routing, signal) {
-  const snapshot = await routing.getEffectiveSnapshot({ configuredOnly: true, signal });
-  signal.throwIfAborted();
-  return resolveGatewayTarget(snapshot, configured);
-}
-
-async function readConfiguredTarget(hermes, routing, signal) {
-  const configured = await hermes.configuredModel(signal);
-  signal.throwIfAborted();
-  return usesCoreAlias(configured) ? (await readPin(configured, routing, signal))?.model : configured;
-}
-
 async function personalModelProfile(hermes, routing, signal, readControls) {
   const { provider, model } = await hermes.configuredProfile(signal);
   const profile = { provider, model, coreAlias: provider === 'custom' && usesCoreAlias(model), pin: null };
@@ -69,27 +52,8 @@ async function personalModelProfile(hermes, routing, signal, readControls) {
 async function modelReply(text, language, signal, hermes, routing, assistantName) {
   const questionLanguage = currentModelQuestionLanguage(text, assistantName);
   if (!questionLanguage) return null;
-  signal?.throwIfAborted();
-  const deadline = AbortSignal.timeout(1500);
-  const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline;
-  // A dependency can stall even after its signal is aborted.
-  let onAbort;
-  const aborted = new Promise((_, reject) => {
-    onAbort = () => reject(bounded.reason);
-    bounded.addEventListener('abort', onAbort, { once: true });
-  });
-  let model;
-  try {
-    model = await Promise.race([aborted, readConfiguredTarget(hermes, routing, bounded)]);
-    bounded.throwIfAborted();
-  } catch {
-    model = undefined;
-    // A profile name or stale receipt cannot identify the current model.
-  } finally {
-    bounded.removeEventListener('abort', onAbort);
-  }
-  signal?.throwIfAborted();
-  const known = typeof model === 'string' && model !== PRINCIPAL_MODEL_ALIAS && /^[a-z0-9][a-z0-9_./:+-]{0,199}$/i.test(model);
+  const { status, model, observedAt } = await readModelStatus(hermes, routing, signal);
+  const known = status === 'available';
   const english = (language || questionLanguage) === 'en';
   const reply = known
     ? english ? `Hermes is configured to use ${model}.` : `Hermes est configuré pour utiliser ${model}.`
@@ -101,7 +65,7 @@ async function modelReply(text, language, signal, hermes, routing, assistantName
     continuity: { status: 'not-required', source: authority },
     tools: { authority, status: 'observed', receipts: [{
       tool: 'model_status', status: known ? 'completed' : 'failed',
-      ...(known && { observedAt: new Date().toISOString() })
+      ...(known && { observedAt })
     }] }
   };
 }

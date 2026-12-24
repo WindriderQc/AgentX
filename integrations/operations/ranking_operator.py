@@ -14,8 +14,9 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-from ranking_plan import API, PINS, active_seconds, inspect, leaderboard, pins_of, require, rows_for
+from ranking_plan import API, PINS, REPLAY, active_seconds, inspect, leaderboard, pins_of, require, rows_for
 from ranking_queue import Queue
+from ranking_repairs import repair_result
 
 
 def now():
@@ -67,7 +68,38 @@ def conflicts(line, jobs, at, minutes):
     return None
 
 
-def snapshot(config, get, hosts):
+def host_job_busy(runtime, active, hosts, job):
+    """Advisory only. Core fences aliases again at admission, unload and operator finish."""
+    require(hosts and job['hosts'] == hosts and isinstance(job.get('resourceIds'), list)
+            and job.get('topologyHash'), 'missing host job topology')
+    names = {urlsplit(host).hostname for host in hosts}
+    resources = set(job['resourceIds'])
+
+    def overlaps(item, endpoints):
+        # Unidentified work cannot establish that the target is free.
+        return (not endpoints or not isinstance(item.get('resourceIds'), list)
+                or bool(resources.intersection(item['resourceIds']))
+                or any(not endpoint or not urlsplit(endpoint).hostname
+                       or urlsplit(endpoint).hostname in names for endpoint in endpoints))
+
+    for control in runtime['hostControls']:
+        if control.get('active') is False:
+            continue
+        if (control.get('active') is not True or not control.get('hostnames')
+                or names.intersection(control['hostnames']) or overlaps(control, control.get('hosts'))):
+            return True
+    if any(overlaps(i, [i.get('host')]) for i in runtime['inferences']):
+        return True
+    remote_batches = set()
+    for workload in runtime['workloads']:
+        if overlaps(workload, workload.get('hosts')):
+            return True
+        if workload.get('batchId'):
+            remote_batches.add(workload['batchId'])
+    return any(batch.get('_id') not in remote_batches for batch in active)
+
+
+def snapshot(config, get, hosts, *, host_job=None):
     preferences = {h['hostUrl']: h for h in get(PINS)}
     runtime = get('/api/nerve-center/runtime-coordination/active')
     active = get(API + 'batches/active')
@@ -82,11 +114,14 @@ def snapshot(config, get, hosts):
         observations[host] = dict(pins=pins, loaded=bool(loaded),
                                   claim=(entry.get('benchmarkClaim') or {}).get('batchId'))
     topology = runtime['physicalResources']
-    # Native admission (and operator finish) still checks all device aliases.
-    busy = (active or runtime['maintenance'] or runtime['drain'] or runtime['coreWriters']
-            or runtime['hostControls'] or not topology['configurationValid'] or topology['mappingChangeBlocked']
-            or any(set(hosts).intersection(w['hosts']) for w in runtime['workloads'])
-            or any(i.get('host') in hosts for i in runtime['inferences'])
+    if host_job is None:
+        occupied = (active or runtime['hostControls']
+                    or any(set(hosts).intersection(w['hosts']) for w in runtime['workloads'])
+                    or any(i.get('host') in hosts for i in runtime['inferences']))
+    else:
+        occupied = host_job_busy(runtime, active, hosts, host_job)
+    busy = (occupied or runtime['maintenance'] or runtime['drain'] or runtime['coreWriters']
+            or not topology['configurationValid'] or topology['mappingChangeBlocked']
             or any(not e['loaded'] or e['claim'] for e in observations.values()))
     return dict(at=iso(), hosts=observations, clear=not busy,
                 workloads=[w['batchId'] for w in runtime['workloads'] if w.get('batchId')])
@@ -120,7 +155,10 @@ def subscription_result(result, profile, execution, cohort):
             and (identity.get('model') or {}).get('name') == profile['model']
             and identity.get('adapter') == profile['adapter']
             and (identity.get('environment') or {}).get('fingerprint') == profile['profile']['fingerprint']
-            and proof.get('source') == 'openclaw' and proof.get('mode') == 'model'
+            and proof.get('source') == profile['harness']['name'] and proof.get('mode') == 'model'
+            and (proof['source'] == 'openclaw' or
+                 (proof['source'] == 'hermes' and identity.get('harness') == profile['harness']
+                  and identity.get('api') == profile['api']))
             and proof.get('targetFingerprint') == profile['catalogFingerprint']
             and proof.get('modelCalls') == 1 and proof.get('toolsExecuted') == 0
             and all(proof.get(k) is True for k in ('noMemory', 'noAgentPrompt', 'noTools',
@@ -160,6 +198,7 @@ class Operator:
         self.minutes = 12
         require(re.fullmatch('[a-z0-9-]{1,48}', self.config['key']), 'invalid campaign key')
         require(len({t['id'] for t in self.config['targets']}) == len(self.config['targets']), 'duplicate id')
+        require(all(t['id'] != REPLAY for t in self.config['targets']), 'reserved target id')
         for mode, cfg in self.config['execution'].items():
             require(mode in ('on', 'off') and cfg['think'] is (mode == 'on')
                     and cfg['repeats'] == 1 and cfg['early_stop_enabled'] is False, 'generation contract')
@@ -206,7 +245,10 @@ class Operator:
             if rec.get('violation'):
                 raise ValueError('shared judge or strict scoring violation: ' + self.tag)
             if rec.get('progress'):
-                history.append(dict(rec['progress'], finished=final['finishedAt'], job=final['id'],
+                progress = dict(rec['progress'])
+                if progress.get('repairFingerprint') and progress.get('hold') and final['state'] == 'completed':
+                    progress['receiptSha256'] = final['releaseReceipt']['receiptSha256']
+                history.append(dict(progress, finished=final['finishedAt'], job=final['id'],
                                     batch=rec.get('batch'), tag=self.tag))
         require(len(pending) <= 1, 'multiple unresolved requests')
         history.sort(key=lambda r: datetime.fromisoformat(r['finished']))
@@ -274,7 +316,8 @@ class Operator:
         status = ('cancelled' if batch['status'] == 'stopped' else 'completed' if batch['status'] == 'completed'
                   and not batch['failed'] and not batch['judge_failed'] else 'failed')
         candidates = (batch.get('inference_contract_campaign') or {}).get('candidates') or []
-        if cloud:
+        repair = 'repairFingerprint' in line
+        if cloud or repair:
             # The batch summary omits worker receipts. Read the individual
             # records without storing answer text in the operator ledger.
             details = []
@@ -284,13 +327,16 @@ class Operator:
                 require(result['_id'] == row['id'] and result['batch_id'] == batch_id, 'changed result identity')
                 details.append(result)
             batch = dict(batch, results=details)
-            correct = target.get('subscription') == intent['targets'][0] and subscription_batch(batch, line, head)
+            if repair:
+                correct = len(details) == 1 and repair_result(self.config, target, line, batch, details[0])
+            else:
+                correct = target.get('subscription') == intent['targets'][0] and subscription_batch(batch, line, head)
         else:
             correct = len(candidates) == 1 and candidates[0]['artifactDigest'] == target['digest']
         correct = correct and batch['execution_config']['think'] is (target['mode'] == 'on') and match
         hold = not (correct and not violation and status == 'completed' and batch['authority_state'] == 'authoritative'
                     and co and co not in target['prior'] and (not line['cohort'] or co == line['cohort'])
-                    and covered == line['covered'] + line['count'] and counts['total'] == line['total']
+                    and covered == line['covered'] + line['count'] and counts['total'] == line.get('catalogTotal', line['total'])
                     and len(methods) == line['count'] and not {'pending', 'exec_failed'}.intersection(methods)
                     and counts['graded'] + counts['budgetOnly'] == covered)
         progress = dict(target=line['id'], judgeKey=line['judge']['key'], cohort=co, count=line['count'],
@@ -298,12 +344,73 @@ class Operator:
                         strict=line['strict'], methods=methods, prompts=batch['prompt_ids'], hold=hold,
                         activeSeconds=active_seconds(events, batch_id, line['count']),
                         seconds=round((now() - datetime.fromisoformat(job['dispatchedAt'])).total_seconds()))
+        if repair:
+            proof = details[0] if len(details) == 1 else {}
+            settings = proof.get('execution_settings') or {}
+            answer = proof.get('response')
+            progress.update(repairFingerprint=line['repairFingerprint'], total=line['total'],
+                            resultId=proof.get('_id'), promptFingerprint=proof.get('prompt_fingerprint'),
+                            contract=settings.get('inference_contract_fingerprint'),
+                            responseSha256=hashlib.sha256(answer.encode()).hexdigest() if isinstance(answer, str) else None,
+                            visible=isinstance(answer, str) and bool(answer.strip()),
+                            budget=settings.get('num_predict'), context=settings.get('num_ctx'),
+                            timeout=batch['execution_config'].get('per_test_timeout_ms'))
         if cloud:
             progress.update(subscriptionFingerprint=intent['targets'][0]['fingerprint'],
                             workerReceipts=[(r.get('execution_receipt') or {}).get('fingerprint')
                                             for r in batch['results']])
         self.receipt(job, status, after, batch=batch_id, nativeState=batch['status'], stop=batch.get('stop_request'),
                      acquired=acquired, shared=sharing, release=releases, progress=progress, violation=violation)
+
+    def collect_replay(self, job, line, result=None):
+        # The durable sent fence precedes the sole POST. Every subsequent
+        # observation uses the original key, even after a lost response.
+        if result is None:
+            result = self.api(API + 'grade-replays/' + self.tag)
+        body = line['body']
+        sources = body['sources']
+        ids = [s['resultId'] for s in sources]
+        require(result['requestId'] == self.tag and result['queueRequestId'] == job['id']
+                and result['dispatchId'] == job['dispatchId']
+                and result['workloadId'] == 'grade-replay:' + self.tag
+                and result.get('purpose') == body.get('purpose')
+                and result['sourceIds'] == ids and len(ids) == line['count']
+                and all(result[k] == body[k] for k in ('scorerVersion', 'qualificationId', 'qualificationFingerprint')),
+                'replay identity mismatch')
+        state = result['state']
+        require(state in ('running', 'completed', 'partial', 'failed', 'refused'), 'uncertain replay, reconcile ' + self.tag)
+        if state == 'running' or result.get('runtimeReleased') is not True:
+            self.report('observing', job=job['id'], replay=self.tag, target=REPLAY,
+                        before=line['covered'], count=line['count'])
+            return
+        after = snapshot(self.config, self.api, line['hosts'])
+        if not after['clear']:
+            self.report('waiting for release', job=job['id'], replay=self.tag)
+            return
+
+        grades = result.get('grades') or []
+        methods = ('decomposed',) if body.get('purpose') else ('deterministic', 'quick', 'reference', 'decomposed', 'llm_judge')
+        def rejected(g):
+            return (isinstance(g, dict) and g.get('rejected') == 'GRADE_REPLAY_SCORE'
+                    and 'quality_score' not in g and 'scoring_method' not in g)
+        skips = [g.get('resultId') for g in grades if rejected(g)] if isinstance(grades, list) else []
+        verified = (state == ('partial' if skips else 'completed')
+                    and not result.get('errorCode') and isinstance(grades, list)
+                    and len(grades) == len(ids) and all(
+                        isinstance(g, dict) and all(g.get(k) == s[k] for k in ('resultId', 'promptId', 'responseSha256'))
+                        and (rejected(g) or ('rejected' not in g and type(g.get('quality_score')) in (int, float)
+                                            and 0 <= g['quality_score'] <= 10 and g.get('scoring_method') in methods))
+                        for s, g in zip(sources, grades)))
+        covered = line['covered'] + (len(ids) - len(skips) if verified else 0)
+        progress = dict(target=REPLAY, count=len(ids), covered=covered, total=line['total'],
+                        judgeKey=body['qualificationFingerprint'], sourceIds=ids, hold=not verified,
+                        rejectedIds=skips if verified else [],
+                        replayFingerprint=line['replayFingerprint'], prompts=[s['promptId'] for s in sources],
+                        seconds=round((now() - datetime.fromisoformat(job['dispatchedAt'])).total_seconds()))
+        if 'repairFingerprint' in line:
+            progress['repairFingerprint'] = line['repairFingerprint']
+        self.receipt(job, 'completed' if verified else 'failed', after, nativeState=state, replay=result,
+                     progress=progress, shared=True, violation=False)
 
     def receipt(self, job, state, after, **evidence):
         path = self.path('receipt')
@@ -384,6 +491,8 @@ class Operator:
                 self.receipt(job, 'cancelled', after, notSent=True)
         else:
             require(read(self.path('sent'))['dispatchId'] == job['dispatchId'], 'dispatch changed')
+            if line['id'] == REPLAY:
+                return self.collect_replay(job, line)
             if not self.path('launch').exists():
                 conflict = self.known_conflict(line)
                 if conflict:
@@ -398,8 +507,16 @@ class Operator:
         self.tag = self.config['key'] + '-' + uuid4().hex
         ref = self.queue.receipt_ref(self.path('receipt').name)
         at = now()
-        request = dict(kind='diagnostic', key=self.tag, title=(f"Ranking {line['model']} ({line['mode']})"
-                       f" · {line['covered']}/{line['total']} +{line['count']}")[:200],
+        if line['id'] == REPLAY:
+            binding = json.dumps(line['body'], sort_keys=True, ensure_ascii=False,
+                                 separators=(',', ':'), allow_nan=False).encode()
+            label = 'Replay ' + hashlib.sha256(binding).hexdigest() + ' · Ranking regrade'
+        elif 'repairFingerprint' in line:
+            label = f"Repair {line['model']} ({line['mode']}) · {line['body']['prompt_ids'][0]}"
+        else:
+            label = f"Ranking {line['model']} ({line['mode']})"
+        request = dict(kind='diagnostic', key=self.tag, title=(
+                       f"{label} · {line['covered']}/{line['total']} +{line['count']}")[:200],
                        hosts=line['hosts'], estimatedMinutes=self.minutes, source=self.config['source'],
                        notBefore=iso(at - timedelta(seconds=10)), startBefore=iso(at + timedelta(minutes=4)),
                        executor=dict(mode='operator', receiptRef=ref))
@@ -428,17 +545,22 @@ class Operator:
         if self.stopped() or iso() >= min(job['reservation']['end'], request['startBefore']):
             return self.reconcile()
         body = dict(line['body'])
-        if 'completion' not in body:
+        replay = line['id'] == REPLAY
+        if replay:
+            body.update(requestId=self.tag, queueRequestId=job['id'], dispatchId=job['dispatchId'])
+        elif 'completion' not in body:
             body.update(run_name='Ranking · ' + self.tag, tags=['small-batch', self.native_tag()])
         write(self.path('sent'), dict(dispatchId=job['dispatchId'], at=iso()))
         try:
-            result = self.api(API + 'batch', body)
+            result = self.api(API + ('grade-replays' if replay else 'batch'), body)
         except HTTPError as err:
             write(self.path('http'), dict(status=err.code, detail=err.read(4096).decode(errors='replace')))
-            if self.known_conflict(line):
+            if replay or self.known_conflict(line):
                 return self.reconcile()
             raise
         write(self.path('launch'), result)
+        if replay:
+            return self.collect_replay(job, line, result)
         self.collect(job, line, result['batch_id'])
 
     def recover_timing(self, item, preview):

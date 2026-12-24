@@ -221,7 +221,7 @@ describe('profiler evidence ownership API', () => {
     expect(toolQualifications.resolveQualification).not.toHaveBeenCalled();
   });
 
-  it('returns only the exact-artifact tool qualification selected by Benchmark', async () => {
+  it.each([false, true])('returns the exact-artifact qualification without repeating readiness for toolOnly=%s', async toolOnly => {
     HostProfile.findOne.mockReturnValue(queryResult({
       hostId: 'host-a',
       hostUrl: 'http://host-a:11434'
@@ -239,6 +239,7 @@ describe('profiler evidence ownership API', () => {
     const response = await api
       .get('/api/profiler/evidence/inference/owner%2Fmodel%3A8b')
       .query({
+        ...(toolOnly && { toolOnly: '1' }),
         hostUrl: 'http://host-a:11434',
         hostId: 'host-a',
         artifactDigest: 'sha256:a',
@@ -246,6 +247,7 @@ describe('profiler evidence ownership API', () => {
       })
       .expect(200);
 
+    expect(toolQualifications.resolveQualification).toHaveBeenCalledTimes(1);
     expect(toolQualifications.resolveQualification).toHaveBeenCalledWith({
       modelName: 'owner/model:8b',
       hostUrl: 'http://host-a:11434',
@@ -258,6 +260,25 @@ describe('profiler evidence ownership API', () => {
       supported: true,
       evidence: { campaignId: 'campaign-a' }
     });
+    if (toolOnly) {
+      expect(Object.keys(response.body.data)).toEqual(['toolQualification']);
+      expect(HostProfile.findOne).not.toHaveBeenCalled();
+      expect(ModelProfile.findOne).not.toHaveBeenCalled();
+      expect(ModelPerformanceProfile.findOne).not.toHaveBeenCalled();
+      expect(resolveArtifactIdentity).not.toHaveBeenCalled();
+    } else {
+      expect(response.body.data).toMatchObject({ hostProfile: { hostId: 'host-a' }, modelProfile: null });
+    }
+  });
+
+  it('never resolves a tool-only qualification for an incomplete identity', async () => {
+    const response = await api.get('/api/profiler/evidence/inference/model-a')
+      .query({ hostUrl: 'http://host-a:11434', hostId: 'host-a', artifactDigest: 'sha256:a', toolOnly: '1' })
+      .expect(200);
+    expect(response.body.data.toolQualification).toMatchObject({
+      state: 'unknown', supported: null, qualified: false, reasons: ['artifact_identity_required']
+    });
+    expect(toolQualifications.resolveQualification).not.toHaveBeenCalled();
   });
 
   it('publishes the server-owned canonical runtime artifact receipt for sidecars', async () => {

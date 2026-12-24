@@ -1,26 +1,27 @@
 'use strict';
 const { randomBytes } = require('node:crypto');
-const { pinnedFamilyDevice } = require('./family-frame-access');
+const { frameKey } = require('./family-frame-access');
 const TTL_MS = 120000;
 const LIMIT = 256;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 function createFamilyFrameReceipts({ now = Date.now } = {}) {
   const issued = new Map();
   return {
-    issue(device, sessionId, assetId) {
-      if (!pinnedFamilyDevice(device) || typeof sessionId !== 'string' || !sessionId) return null;
+    issue(device, sessionId, assetId, lookup) {
+      const binding = frameKey(device);
+      if (!binding || typeof sessionId !== 'string' || !sessionId) return null;
       for (const [key, row] of issued) if (row.until <= now()) issued.delete(key);
       if (issued.size >= LIMIT) issued.delete(issued.keys().next().value);
       const token = randomBytes(32).toString('base64url');
-      issued.set(token, { assetId, sessionId, deviceHash: device.tokenHash, until: now() + TTL_MS });
+      issued.set(token, { assetId, sessionId, binding, lookup, until: now() + TTL_MS });
       return '/api/photos/frame/lookup/' + token + '/image';
     },
     claim(device, token) {
-      if (!pinnedFamilyDevice(device) || typeof token !== 'string' || !TOKEN.test(token)) return null;
+      if (typeof token !== 'string' || !TOKEN.test(token)) return null;
       const row = issued.get(token);
-      if (!row || row.deviceHash !== device.tokenHash) return null;
+      if (!row || row.binding !== frameKey(device)) return null;
       if (row.until <= now()) { issued.delete(token); return null; }
-      return { assetId: row.assetId, sessionId: row.sessionId };
+      return { assetId: row.assetId, sessionId: row.sessionId, ...(row.lookup && { lookup: row.lookup }) };
     }
   };
 }

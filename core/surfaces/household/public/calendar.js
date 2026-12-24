@@ -8,6 +8,7 @@
   let generation = 0;
   const content = (state, detail = {}) => {
     window.AgentXPresentedContent = { contract: 'agentx.presentation/v1', state, ...detail };
+    window.dispatchEvent(new Event('agentx-screen-read'));
   };
   function node(tag, text) {
     const element = document.createElement(tag); element.textContent = text; return element;

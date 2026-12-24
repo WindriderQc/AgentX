@@ -8,7 +8,7 @@
  */
 
 const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
-const BenchmarkResult = require('../../../models/BenchmarkResult');
+const ranking = require('./currentGrades');
 const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
 const { GENERALIST_CATEGORY_WEIGHTS } = require('../../../config/categories');
 const { INFRA_ERROR_REGEX } = require('./errorClassifier');
@@ -98,7 +98,7 @@ function scoreEntryKey({ model, host, cohort }, groupByCohort) {
 }
 
 async function getCategoryDiagnosticsByModelCategory(stages, scoreFieldRef, groupByCohort) {
-    const rows = await BenchmarkResult.aggregate([
+    const rows = await ranking.aggregate([
         ...stages,
         {
             $match: {
@@ -249,7 +249,7 @@ async function getCategoryScoresByModel(matchQuery = { success: true }, options 
     const stages = options.qualityRanking && scoreField === 'quality_score'
         ? qualityRankingStages(options.qualityRanking) : [{ $match: successMatch }];
     const [categoryStats, unavailable, categoryDiagnostics] = await Promise.all([
-        BenchmarkResult.aggregate([
+        ranking.aggregate([
             ...stages,
             {
                 $group: {
@@ -281,7 +281,7 @@ async function getCategoryScoresByModel(matchQuery = { success: true }, options 
                 }
             }
         ], GENERALIST_AGGREGATION_OPTIONS),
-        BenchmarkResult.aggregate([
+        ranking.aggregate([
             { $match: unavailableMatch },
             {
                 $group: {
@@ -361,7 +361,7 @@ async function getEmptyResponseRates(matchQuery = {}, { groupByCohort = false } 
     const baseMatch = { ...(matchQuery || {}) };
     delete baseMatch.success;
 
-    const stats = await BenchmarkResult.aggregate([
+    const stats = await ranking.aggregate([
         // Defense in depth per scoring-contract-v1 §2.7: exclude infra_error.
         {
             $match: {
@@ -403,7 +403,7 @@ async function getEmptyResponseRates(matchQuery = {}, { groupByCohort = false } 
  * hard-suite rows.
  */
 async function getLeaderboardEntryStats(matchQuery = {}, { groupByCohort = false } = {}) {
-    const stats = await BenchmarkResult.aggregate([
+    const stats = await ranking.aggregate([
         { $match: matchQuery || {} },
         {
             $group: {

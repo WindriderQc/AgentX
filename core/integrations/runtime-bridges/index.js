@@ -1,5 +1,6 @@
 'use strict';
 
+const { openClawRetired } = require('../../src/services/openClawRetirement');
 const VERSION = '1.9.0';
 const { CodingTaskPreparation } = require('./coding-task-preparation');
 
@@ -34,6 +35,7 @@ const {
 const { SecretaryMailControl } = require('./secretary-mail-control');
 
 function validateEnvironment() {
+  openClawRetired();
   for (const key of ['CORE_PUBLIC_URL', 'HERMES_DASHBOARD_URL', 'HERMES_PUBLIC_URL', 'OPENCLAW_GATEWAY_URL', 'OPENCLAW_CONTROL_UI_PUBLIC_URL', 'DSH_STUDIO_PUBLIC_URL']) {
     if (process.env[key]) cleanBaseUrl(process.env[key]);
   }
@@ -82,7 +84,8 @@ function register(api) {
   }
   validateEnvironment();
   const { app, express, logger, mongoose, runtimeServices, standardJsonParser } = api;
-  const evidence = createAioOpsEvidenceService({ productReads: api.coreProductReads });
+  const evidence = createAioOpsEvidenceService({ productReads: api.coreProductReads,
+    operationsSnapshot: () => app.locals.operationsSnapshot?.() });
   const conversationHosts = createConversationHostResolver(process.env.OPENCLAW_CONVERSATION_HOSTS);
   const noThinkModels = parseNoThinkModels(process.env.OPENCLAW_CONVERSATION_NO_THINK_MODELS);
   const pipelineAttribution = new PipelineAttributionLeaseManager({
@@ -147,7 +150,7 @@ function register(api) {
   });
   app.locals = app.locals || {};
   app.locals.aioOpsRuntimeEvidence = evidence;
-  // Household renders the Dad desk; this extension owns the OpenClaw host boundary.
+  // Household renders the Dad desk; this extension owns the credential host boundary.
   app.locals.aioOpsSecretaryMail = new SecretaryMailControl();
   app.locals.trustedRuntimeNavItems = [
     ...(Array.isArray(app.locals.trustedRuntimeNavItems) ? app.locals.trustedRuntimeNavItems : []),
@@ -155,7 +158,7 @@ function register(api) {
     // present a private runtime as a Product page. Product validates this
     // bounded contract and republishes it through /api/config so Benchmark and
     // RAG render the same launchers as Core.
-    ...(process.env.OPENCLAW_CONTROL_UI_PUBLIC_URL && process.env.OPENCLAW_GATEWAY_TOKEN ? [{
+    ...(!openClawRetired() && process.env.OPENCLAW_CONTROL_UI_PUBLIC_URL && process.env.OPENCLAW_GATEWAY_TOKEN ? [{
       id: 'openclaw-runtime', label: 'OpenClaw', href: '/api/openclaw/control-launch/overview', icon: 'fa-paw',
       owner: 'AIOps', description: 'Official OpenClaw Control UI, the protected agent desk. Opens in its own tab.'
     }] : []),
@@ -180,8 +183,11 @@ function register(api) {
     resolveConversationTarget: async model => await app.locals?.aioOpsConversationTarget?.(model)
       || conversationHosts(model)
   }));
+  app.use('/api/llm/benchmark/native', require('./benchmark-native').registerBenchmarkNative({ express, runtimeServices, logger }));
   app.use('/api/llm', registerLlmGateway({ express, runtimeServices, logger }));
-  app.use('/api/openclaw', registerOpenClawOperations({
+  app.use('/api/openclaw', openClawRetired()
+    ? (_req, res) => res.status(410).json({ status: 'error', code: 'OPENCLAW_RETIRED' })
+    : registerOpenClawOperations({
     express,
     logger,
     runtimeEvidenceProvider: evidence.getOpenClawRuntimeEvidence,
@@ -265,7 +271,7 @@ function register(api) {
       version: VERSION,
       coreRuntimeContract: runtimeServices.contractVersion,
       inProcessEvidence: { contractVersion: evidence.contractVersion },
-      routes: ['ecosystem-snapshot-mcp', 'openclaw-ollama', 'llm-gateway', 'agent-runtime-config', 'openclaw-operations', 'dsh-studio', 'hermes-operations', 'agent-ops', 'pipeline-attribution', 'coding-dispatch', 'coding-delivery']
+      routes: ['ecosystem-snapshot-mcp', 'openclaw-ollama', 'llm-gateway', 'benchmark-native', 'agent-runtime-config', ...(openClawRetired() ? [] : ['openclaw-operations']), 'dsh-studio', 'hermes-operations', 'agent-ops', 'pipeline-attribution', 'coding-dispatch', 'coding-delivery']
     }
   }));
 }

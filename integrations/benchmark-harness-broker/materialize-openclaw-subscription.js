@@ -1,7 +1,7 @@
 'use strict';
 
-const { createHash, randomUUID } = require('node:crypto');
-const { lstat, mkdir, readFile, readdir, realpath, rm, writeFile, link } = require('node:fs/promises');
+const { randomUUID } = require('node:crypto');
+const { lstat, readFile, readdir, realpath, rm, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 const { loadCatalog } = require('./broker');
@@ -9,7 +9,7 @@ const { publishCatalog } = require('./catalogPublication');
 const { fingerprint, normalizeTarget } = require('./contract');
 
 const ADAPTER = 'openclaw-subscription';
-const sha256 = data => createHash('sha256').update(data).digest('hex');
+const { sha256, saveProfile } = require('./subscriptionFiles');
 const targetId = ref => ADAPTER + '-' + fingerprint(ref).slice(0, 20);
 const profileBytes = profile => Buffer.from(JSON.stringify(profile, null, 2) + '\n');
 function requireValid(value, code) {
@@ -74,23 +74,6 @@ async function buildEntry(profile, file) {
     executor: { command: process.execPath, args: [runtime.find(p => p.name === ADAPTER).path, '--profile', file],
       envAllowlist: [], lock: 'openclaw-model-execution', capacity: 1, timeoutMs: 600000, maxOutputBytes: 2000000,
       pins: { runtime, profile: [pin] } } };
-}
-
-async function saveProfile(directory, bytes) {
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const file = path.join(await realpath(directory), 'subscription-' + sha256(bytes) + '.json');
-  const temporary = file + '.' + randomUUID() + '.tmp';
-  try {
-    await writeFile(temporary, bytes, { flag: 'wx', mode: 0o600 });
-    try { await link(temporary, file); } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      const meta = await lstat(file);
-      requireValid(meta.isFile() && !(meta.mode & 0o077) && (await readFile(file)).equals(bytes), 'SUBSCRIPTION_PROFILE_COLLISION');
-    }
-  } finally {
-    await rm(temporary, { force: true });
-  }
-  return file;
 }
 
 // The gateway's periodic model catalogue does not qualify the subscription

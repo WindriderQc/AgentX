@@ -2,6 +2,7 @@ const { spawn } = require('child_process');
 const { ObjectId } = require('mongodb');
 const networkScanner = require('../services/networkScanner');
 const networkAgentService = require('../services/networkAgentService');
+const { summarizeCoverage } = require('../services/networkCoverage');
 const { classifyDevices } = require('../services/networkObservation');
 const { isScanTarget, MIN_SCAN_PREFIX } = require('../utils/networkInput');
 
@@ -46,7 +47,7 @@ exports.getAllDevices = async (req, res, next) => {
   try {
     const db = req.app.locals.db;
     const rows = await db.collection('network_devices')
-      .find({}).sort({ lastSeen: -1 }).toArray();
+      .find({}, { projection: { pendingNetworkEvents: 0 } }).sort({ lastSeen: -1 }).toArray();
 
     // Each device carries an `observation` (online | recent | historical |
     // never_confirmed) derived from the age of its last sighting against the
@@ -65,7 +66,7 @@ exports.getAllDevices = async (req, res, next) => {
 exports.scanNetwork = async (req, res, next) => {
   try {
     const db = req.app.locals.db;
-    const { target, pruneMissing, source } = req.body || {};
+    const { target, source } = req.body || {};
     const scanTarget = target || DEFAULT_TARGET;
 
     if (!isScanTarget(scanTarget)) {
@@ -88,8 +89,7 @@ exports.scanNetwork = async (req, res, next) => {
     // Fallback: in-container nmap. Throws DEPENDENCY_MISSING when nmap is absent.
     const discoveredDevices = await networkScanner.scanNetwork(scanTarget);
     const summary = await networkAgentService.applyScanResults(db, discoveredDevices, {
-      scanSource: 'data-container',
-      pruneMissing: pruneMissing === true
+      scanSource: 'data-container', requestId: 'manual'
     });
 
     res.json({ status: 'success', message: 'Scan completed', data: { ...summary, mode: 'in-container' } });
@@ -118,15 +118,19 @@ exports.ingestScanResults = async (req, res, next) => {
       hostname, ip, platform, agentVersion, cidr, capabilities
     } = req.body || {};
 
-    const source = String(scanSource || scannerId || 'agent');
+    const source = String(scanSource || scannerId || 'agent').trim();
+    if (await networkAgentService.isRetired(db, source, scannerId)) {
+      return res.status(410).json({ status: 'error', message: 'Scanner retired' });
+    }
 
     let deviceList;
+    const report = {};
     if (format === 'nmap-xml') {
       if (typeof xml !== 'string' || !xml.trim()) {
         return res.status(400).json({ status: 'error', message: 'format=nmap-xml requires a non-empty xml string' });
       }
       try {
-        deviceList = await networkScanner.parseNmapOutput(xml);
+        deviceList = await networkScanner.parseNmapOutput(xml, report);
       } catch (error) {
         if (error?.code !== 'NMAP_XML_INVALID') throw error;
         return res.status(400).json({ status: 'error', message: error.message });
@@ -138,14 +142,23 @@ exports.ingestScanResults = async (req, res, next) => {
       deviceList = devices;
     }
 
+    // A successful XML report for a single address is not a subnet sweep.
+    // Require matching coverage before using negative evidence.
+    if (format === 'nmap-xml' && req.body.sweepStartedAt !== undefined) {
+      const prefix = Number(String(cidr).split('/')[1]);
+      report.complete = report.complete && report.addressCount === 2 ** (32 - prefix) &&
+        report.upCount === deviceList.length;
+    }
     const summary = await networkAgentService.applyScanResults(db, deviceList, {
-      scanSource: source,
+      scanSource: source, cidr, requestId,
+      sweepStartedAt: req.body.sweepStartedAt, complete: report.complete,
       pruneMissing: pruneMissing === true
     });
 
     // Heartbeat the scanner so the UI sees it as active.
     await networkAgentService.registerScanner(db, {
-      scannerId, hostname, ip, platform, agentVersion, cidr, capabilities, lastScanAt: new Date()
+      scannerId, hostname, ip, platform, agentVersion, cidr, capabilities,
+      lastScanAt: summary.reliable && !summary.replayed ? new Date() : undefined
     });
 
     // Complete-on-post: if this answers a queued request, record it.
@@ -165,12 +178,13 @@ exports.getScanRequests = async (req, res, next) => {
   try {
     const db = req.app.locals.db;
     const { scannerId, hostname, ip, platform, agentVersion, cidr, capabilities } = req.query;
-    if (!scannerId) {
+    if (typeof scannerId !== 'string' || !scannerId.trim()) {
       return res.status(400).json({ status: 'error', message: 'scannerId query param required' });
     }
 
-    await networkAgentService.registerScanner(db, { scannerId, hostname, ip, platform, agentVersion, cidr, capabilities });
-    const requests = await networkAgentService.getPendingRequestsForScanner(db, scannerId);
+    const registered = await networkAgentService.registerScanner(db, { scannerId, hostname, ip, platform, agentVersion, cidr, capabilities });
+    if (!registered) return res.status(410).json({ status: 'error', message: 'Scanner retired' });
+    const requests = await networkAgentService.getPendingRequestsForScanner(db, registered);
 
     res.json({ status: 'success', results: requests.length, data: { requests } });
   } catch (error) { next(error); }
@@ -181,8 +195,8 @@ exports.getScanAgents = async (req, res, next) => {
   try {
     const db = req.app.locals.db;
     const scanners = await networkAgentService.listScanners(db);
-    const active = scanners.filter(s => s.active).length;
-    res.json({ status: 'success', results: scanners.length, data: { scanners, active } });
+    const coverage = summarizeCoverage(scanners);
+    res.json({ status: 'success', results: scanners.length, data: { scanners, active: coverage.active, coverage } });
   } catch (error) { next(error); }
 };
 
@@ -193,6 +207,26 @@ exports.getScanRequestStatus = async (req, res, next) => {
     const job = await networkAgentService.getScanRequest(db, req.params.id);
     if (!job) return res.status(404).json({ status: 'error', message: 'Scan request not found' });
     res.json({ status: 'success', data: job });
+  } catch (error) { next(error); }
+};
+
+// Cursor pagination over durable transitions, independent of the activity TTL.
+exports.getDeviceHistory = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { before, limit = '50' } = req.query;
+    const valid = value => typeof value === 'string' && /^[a-f\d]{24}$/i.test(value);
+    if (!valid(id) || (before !== undefined && !valid(before)) ||
+        typeof limit !== 'string' || !/^[1-9]\d{0,2}$/.test(limit) || Number(limit) > 200) {
+      return res.status(400).json({ status: 'error', message: 'Invalid device, cursor or limit (1-200)' });
+    }
+    const query = { deviceId: new ObjectId(id) };
+    if (before) query._id = { $lt: new ObjectId(before) };
+    const events = await req.app.locals.db.collection('network_device_history')
+      .find(query).sort({ _id: -1 }).limit(Number(limit) + 1).toArray();
+    const more = events.length > Number(limit);
+    if (more) events.pop();
+    res.json({ status: 'success', data: { events, next: more ? String(events.at(-1)._id) : null } });
   } catch (error) { next(error); }
 };
 

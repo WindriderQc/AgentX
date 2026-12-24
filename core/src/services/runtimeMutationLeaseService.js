@@ -37,11 +37,14 @@ async function acquireRuntimeMutation({
   principal,
   requestId = crypto.randomUUID(),
   scope,
+  hosts,
   ttlMs = DEFAULT_TTL_MS,
   signal: externalSignal
 } = {}, onSettled = () => {}) {
   const duration = boundedTtl(ttlMs);
-  const acquired = await runtimeCoordination.acquireMaintenance({ principal, requestId, scope, ttl: duration });
+  const acquired = await runtimeCoordination.acquireMaintenance({
+    principal, requestId, scope, ...(hosts !== undefined ? { hosts } : {}), ttl: duration
+  });
   if (acquired?.acquired !== true) {
     throw mutationError(acquired?.reason || 'Runtime mutation lease was denied');
   }

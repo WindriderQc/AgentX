@@ -11,6 +11,7 @@ const { fail, text, hosts, instant, digest, validateRequest } = require('./heavy
 const { planId, planRef, batchRequest } = require('../../../shared/benchmarkBatchPlan.cjs');
 const { hostUrlKey } = require('../../../shared/ollamaHostConfig');
 const placement = require('../../../shared/heavyWorkPlacement');
+const { sharingFor } = require('./heavyWorkSharing');
 const { defaultPlanningTimeZone } = require('./planningDateService');
 const { AUTO_START_KINDS, autoStartable } = require('./heavyWorkQueueCapabilities');
 const readModel = require('./heavyWorkQueueReadModel');
@@ -90,11 +91,12 @@ function runtimeOverlaps(job, item) {
 function bracketPair(a, b) {
   return require('./runtimeTopologyWindow').bracketPair(a, b);
 }
-function conflicts(state, proposed, start, end) {
-  // Direct reservations can share independent devices. Honor a whole-machine
-  // slot already promised by placement, whichever request was booked first.
+function conflicts(state, proposed, start, end, sharing) {
+  // Recheck the exact pair inside the queue mutation, including direct
+  // reservations made after a preview and bookings in the reverse order.
   const overlaps = job => sameResources(job, proposed)
-    || ((job.reservation?.when || proposed.reservation?.when) && placement.sharesMachine(proposed, job));
+    || ((job.reservation?.when || proposed.reservation?.when || sharing.governs(job))
+      && placement.sharesMachine(proposed, job) && !sharing.permits(job));
   return state.jobs.filter(job => job.id !== proposed.id && !bracketPair(job, proposed) && overlaps(job) && (
     ACTIVE.includes(job.state) || (job.state === 'reserved' && job.reservation.start < end && job.reservation.end > start)
   )).map(job => ({ id: job.id, title: job.title, state: job.state, reservation: job.reservation }));
@@ -138,11 +140,11 @@ function nightOf(now) {
  * on its machines; `tonight`: the first one inside the instance night window
  * that also ends there; `at`: exactly the given start. Read-only.
  */
-function slotFor(state, job, when, at, now = Date.now()) {
+function slotFor(state, job, when, at, now = Date.now(), sharing) {
   if (!WHEN.includes(when)) throw fail('when needs asap, tonight or at');
   const notBefore = job.notBefore ? Date.parse(job.notBefore) : -Infinity;
   const startBefore = job.startBefore ? Date.parse(job.startBefore) : Infinity;
-  const { blockedBy, taken } = placement.availability(job, state.jobs.filter(other => !bracketPair(other, job)));
+  const { blockedBy, taken } = placement.availability(job, state.jobs.filter(other => !bracketPair(other, job)), sharing?.permits);
   if (blockedBy.length) throw fail('Heavy-work placement waits for active requests to release their resources',
     409, 'HEAVY_QUEUE_CONFLICT', { conflicts: blockedBy });
   const window = job.withinWindow ? state.jobs.find(other => other.id === job.withinWindow) : null;
@@ -164,7 +166,9 @@ async function preview(id, body = {}) {
   const job = jobIn(state || { jobs: [] }, id);
   const topology = resourceTopology();
   assertTopology(state, topology);
-  const slot = slotFor(state, { ...job, resourceIds: resourcesFor(topology, job.hosts) }, body.when, body.at);
+  const target = { ...job, resourceIds: resourcesFor(topology, job.hosts) };
+  const sharing = await sharingFor(target, state.jobs, topology);
+  const slot = slotFor(state, target, body.when, body.at, Date.now(), sharing);
   return { ...slot, start: new Date(slot.start).toISOString(), end: new Date(slot.end).toISOString() };
 }
 function checkWindows(state, job, start, end) {
@@ -188,7 +192,7 @@ async function book(id, body, actor, chooseSlot) {
   revision(body);
   const { expectedRevision } = body;
   if (body.autoStart !== undefined && typeof body.autoStart !== 'boolean') throw fail('autoStart needs true or false');
-  return mutate(state => {
+  return mutate(async state => {
     const job = jobIn(state, id, expectedRevision);
     if (!['requested', 'reserved'].includes(job.state)) throw fail('Only unstarted requests can be reserved', 409);
     const priority = body.priority ?? (chooseSlot ? job.priority : 5);
@@ -200,9 +204,10 @@ async function book(id, body, actor, chooseSlot) {
     assertTopology(state, topology);
     if (!job.hosts.length) throw fail('Legacy request needs explicit hosts and an executor in a new linked request', 409);
     job.resourceIds = resourcesFor(topology, job.hosts); job.topologyHash = topology.hash;
+    const sharing = await sharingFor(job, state.jobs, topology);
     let start, end;
     if (chooseSlot) {
-      const slot = slotFor(state, job, body.when, body.at);
+      const slot = slotFor(state, job, body.when, body.at, Date.now(), sharing);
       start = new Date(slot.start).toISOString();
       end = new Date(slot.end).toISOString();
       if (!slot.fits) throw fail(body.when === 'tonight' ? 'No free slot long enough tonight; choose As soon as possible or a time'
@@ -213,24 +218,26 @@ async function book(id, body, actor, chooseSlot) {
       end = new Date(Date.parse(start) + job.estimatedMinutes * MINUTE).toISOString();
       if (Date.parse(end) <= Date.now() || (job.notBefore && start < job.notBefore) || (job.startBefore && start >= job.startBefore)) throw fail('Reservation is outside the permitted start window', 409);
       checkWindows(state, job, start, end);
-      const collisions = conflicts(state, job, start, end);
+      const collisions = conflicts(state, job, start, end, sharing);
       if (collisions.length) throw fail('Heavy-work reservation overlaps another request', 409, 'HEAVY_QUEUE_CONFLICT', { conflicts: collisions });
     }
     job.state = 'reserved'; job.priority = priority;
     job.reservation = { start, end, estimated: true, autoStart: body.autoStart === true,
-      ...(chooseSlot && { when: body.when }) };
+      ...(chooseSlot && { when: body.when }), ...(sharing.scope && { sharing: sharing.scope }) };
     return event(job, actor, 'reserved', job.reservation);
   });
 }
 async function begin(id, body, actor) {
   revision(body);
-  return mutate(state => {
+  return mutate(async state => {
     const job = jobIn(state, id, body.expectedRevision);
     if (job.state !== 'reserved' || !job.executor) throw fail('A reserved request with a supported executor is required', 409);
+    const topology = resourceTopology();
+    assertTopology(state, topology);
+    const sharing = await sharingFor(job, state.jobs, topology, { beginning: true });
     const now = new Date().toISOString();
     if (now < job.reservation.start || now >= job.reservation.end || (job.startBefore && now >= job.startBefore)) throw fail('Execution window is not open', 409, 'HEAVY_QUEUE_WINDOW_CLOSED');
-    assertTopology(state, resourceTopology());
-    const collisions = conflicts(state, job, now, job.reservation.end);
+    const collisions = conflicts(state, job, now, job.reservation.end, sharing);
     if (collisions.length) throw fail('Another request is running, uncertain or reserved here', 409, 'HEAVY_QUEUE_CONFLICT', { conflicts: collisions });
     job.state = 'dispatching'; job.dispatchId = crypto.randomUUID(); job.dispatchedAt = now;
     return event(job, actor, 'dispatching');

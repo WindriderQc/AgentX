@@ -17,6 +17,7 @@
 const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
 const BenchmarkBatch = require('../../../models/BenchmarkBatch');
 const BenchmarkResult = require('../../../models/BenchmarkResult');
+const ranking = require('./currentGrades');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
 const { resolveJudgeConfig } = require('../scoring/resolveJudgeConfig');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
@@ -41,7 +42,11 @@ function judgeTargetFor(judgeConfig = {}) {
 /**
  * The cohort a batch's results belong to once `judgeConfig` has judged them.
  */
-async function cohortFingerprintForBatch(batch, judgeConfig, { scorerVersion = SCORER_VERSION } = {}) {
+async function cohortFingerprintForBatch(batch, judgeConfig, options) {
+    return cohortFingerprintForBatchSync(batch, judgeConfig, options);
+}
+
+function cohortFingerprintForBatchSync(batch, judgeConfig, { scorerVersion = SCORER_VERSION } = {}) {
     const resolvedJudge = resolveJudgeConfig(judgeConfig || {});
     return buildQualityCohortFingerprint({
         scorerVersion,
@@ -145,7 +150,7 @@ async function applyJudgeCohort(batchId, judgeConfig, options = {}) {
  * campaign still starting) does not replace a wider one.
  */
 async function selectComparisonCohort(match) {
-    const [widest] = await BenchmarkResult.aggregate([
+    const [widest] = await ranking.aggregate([
         { $match: { ...match, quality_cohort_fingerprint: { $type: 'string', $ne: '' } } },
         { $group: { _id: { cohort: '$quality_cohort_fingerprint', model: '$model', host: '$host' }, latest: { $max: '$timestamp' } } },
         { $group: { _id: '$_id.cohort', pairs: { $sum: 1 }, latest: { $max: '$latest' } } },
@@ -159,6 +164,7 @@ module.exports = {
     applyJudgeCohort,
     selectComparisonCohort,
     cohortFingerprintForBatch,
+    cohortFingerprintForBatchSync,
     judgeTargetFor,
     PROFILE_CONTRACT,
     recoverPromptFingerprints,

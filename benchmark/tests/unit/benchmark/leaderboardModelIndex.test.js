@@ -141,6 +141,30 @@ test('columns pair only by model and raw host, independently choosing the latest
     expect(target.innerHTML).toContain('Unscored');
     expect(target.innerHTML).not.toContain('9.00');
 });
+test('score sorts use the podium order, and the default reads the better mode of each row', () => {
+    const { scoredRuns, topRuns } = loadLeaderboardTextModules();
+    const run = (score, covered) => ({ scored: { entry: { score, catalogProgress: { covered, total: 100 } } } });
+    const row = (model, modes) => ({ identity: model, model, host: 'east', modes, time: 0 });
+    const rows = [
+        row('complete', { off: run(6, 100) }),
+        row('nearly', { off: run(7.5, 95), on: run(9, 96) }),
+        row('one-question', { off: run(10, 1) }),
+        row('half', { off: run(4, 100), on: run(9.9, 42) }),
+        row('on-only', { on: run(9.6, 97) }),
+        row('untested', { off: { observed: {} } })
+    ];
+    const order = (sort, ascending = false) => visibleRows(rows, { sort, ascending }).map(r => r.model);
+    // A nearly complete run passes a complete one on score. A handful of questions passes nobody.
+    expect(order('off')).toEqual(['nearly', 'complete', 'half', 'one-question', 'on-only', 'untested']);
+    expect(order('off', true)).toEqual(['half', 'complete', 'nearly', 'one-question', 'on-only', 'untested']);
+    expect(order('on')).toEqual(['on-only', 'nearly', 'half', 'complete', 'one-question', 'untested']);
+    expect(order('best')).toEqual(['on-only', 'nearly', 'complete', 'half', 'one-question', 'untested']);
+    expect(topRuns(scoredRuns(rows, ['off', 'on'])).map(r => r.model)).toEqual(order('best').slice(0, 4));
+    expect(topRuns(scoredRuns(rows, ['off'])).map(r => r.model)).toEqual(order('off').slice(0, 3));
+    // With one mode on the page, the best score is that mode's score.
+    expect(visibleRows(rows, { sort: 'best' }, ['off']).map(r => r.model)).toEqual(order('off'));
+});
+
 test('separates graded but unranked attempts from missing grades and untested settings', () => {
     const source = [{ key: 'excluded', reasoningMode: 'on', groups: [
         group('A', 'north', null, '2026-11-25', { attempts: { attempts: 10, evaluated: 9 }, filterReason: 'excluded_results' }),

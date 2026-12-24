@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
+import socket
+import time
 
 from evidence_store import load, now
 from review_response import ReviewInvalidOutput
@@ -93,6 +95,38 @@ def blocked_counts(held):
 
 def blocked_phase(held):
     return "validation-error" if held and blocked_counts(held)["unresolvedInferenceAttempts"] == 0 else "uncertain"
+
+
+def native_hold(root, held):
+    """A live catch-up owns its current page. Never release or replace its attempt."""
+    counts = blocked_counts(held)
+    blocked = {"outcome": blocked_phase(held), **counts, "requests": held}
+    if len(held) != 1 or held[0]["phase"] != "pending" or counts["invalidInferenceResults"]:
+        return blocked
+    try:
+        lock = root / "catchup.lock"
+        owner = load(lock)
+        if (owner["host"] != socket.gethostname() or type(owner["pid"]) is not int or owner["pid"] <= 0
+                or not 0 <= time.time() - lock.stat().st_mtime < 1800):
+            return blocked
+        status = load(root / "catchup-status.json")
+        file = Path(held[0]["receipt"])
+        attempt = load(file)
+        dispatch = load(file.parent / f"dispatch-{attempt['attempt']}.json")
+        # The last pause stays visible until a resumed extraction returns.
+        # Only a dispatch since that report belongs to the current turn.
+        if (status["phase"] != "reviewing" or status.get("finishedAt")
+                or not owner["startedAt"] <= status["startedAt"] <= status["updatedAt"] <= dispatch["at"] <= now()
+                or attempt["intentSha256"] != hashed(attempt["intent"])
+                or attempt["requestId"] != "secretary-review-" + attempt["intentSha256"]
+                or attempt["phase"] != "pending" or attempt["pageId"] != held[0]["pageId"]
+                or attempt["requestId"] != held[0]["requestId"] or dispatch["requestId"] != attempt["requestId"]
+                or dispatch["intentSha256"] != attempt["intentSha256"] or load(lock) != owner):
+            return blocked
+        os.kill(owner["pid"], 0)
+    except (KeyError, OSError, TypeError, ValueError, OverflowError):
+        return blocked
+    return {"outcome": "empty", "catchup": True, "progress": {"pending": True, **counts}}
 
 
 def result_file(root, page_id, attempts="review-attempts"):
