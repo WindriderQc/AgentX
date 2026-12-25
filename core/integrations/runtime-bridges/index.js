@@ -211,6 +211,7 @@ function register(api) {
         overview: require('../../src/services/nestorWorkQueue').overview,
         executors: () => require('../../src/services/pipelineCodingAutonomyService').readExecutorRegistry({})
       }),
+      readHouse: require('../../surfaces/work-cockpit/house').createHouseReader(),
       readTeam: async () => withTeam(await evidence.getAgentOpsProjection(), personaProvider, logger)
     }));
   }

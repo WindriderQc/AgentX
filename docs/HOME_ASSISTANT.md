@@ -115,6 +115,13 @@ or `garage-camera`. If the ecosystem destination is configured, the same
 HouseX page can show the existing ecosystem view. The layout and physical
 reference material belong to the private instance.
 
+When the work cockpit is enabled, `GET /owner/work/data/house` gives the 3D station
+the same plan with the listed devices, the accepted personal actions with their
+titles, the number of findings to sort and today's primary calendar. It keeps the
+cockpit's boundary (a family device gets 403) and is not part of `/owner/work/data`.
+A device without a pin stands in a row on its room's floor; a device whose room the
+plan lacks is left out. A source that could not be read is `null`.
+
 To show the live ecosystem in the same HouseX window, add
 `config/housex-ecosystem.json` with `version: 1`, a `hub` with its live
 service `id` and display `label`, and two to four `towers` with a live
