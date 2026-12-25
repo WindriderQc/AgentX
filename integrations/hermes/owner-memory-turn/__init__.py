@@ -1,4 +1,4 @@
-"""Transport Core's current owner-memory policy into the trusted Hermes API profile."""
+"""Apply Core's current owner-memory policy to trusted Hermes personal turns."""
 
 import ipaddress
 import json
@@ -109,10 +109,13 @@ def register(ctx, read=None, config=None):
     def prepare(session_id="", turn_id="", user_message=None, platform="", parent_session_id="", **_):
         with lock:
             turns.pop((session_id, turn_id), None)
-        if not gateway or not session_id or not turn_id or parent_session_id or getattr(platform, "value", platform) != "api_server":
+        if not gateway or not session_id or not turn_id or parent_session_id:
+            return
+        platform = getattr(platform, "value", platform)
+        if platform != "api_server" and not (platform == "tui" and ctx.get_config("allow_tui", False) is True):
             return
         if load_config:
-            # Native API sessions can refresh their fallback chain without
+            # Native sessions can refresh their fallback chain without
             # restarting the plugin. Refuse if the profile has since changed.
             latest = load_config()
             if _private_gateway(latest, latest.get("mcp_servers", {}).get("agentx-owner", {})) != gateway:

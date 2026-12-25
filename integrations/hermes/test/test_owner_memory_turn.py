@@ -14,8 +14,12 @@ MODEL = {"provider": "custom", "base_url": TARGET, "default": "agentx-primary"}
 
 
 class Hooks:
-    def __init__(self):
+    def __init__(self, allow_tui=False):
         self.entries = {}
+        self.allow_tui = allow_tui
+
+    def get_config(self, key, default=None):
+        return self.allow_tui if key == "allow_tui" else default
 
     def register_hook(self, name, handler):
         self.entries[name] = handler
@@ -33,8 +37,8 @@ class OwnerMemoryTurnTest(unittest.TestCase):
             {"role": "system", "content": "native persona"}, {"role": "user", "content": "question"}]}
         self.configure()
 
-    def configure(self, **settings):
-        registry = Hooks()
+    def configure(self, *, allow_tui=False, **settings):
+        registry = Hooks(allow_tui)
         plugin.register(registry, self.read, {"mcp_servers": {"agentx-owner": {"url": CORE + "/api/consumers/nestor/v1/mcp"}},
                                               "model": MODEL, **settings})
         self.hooks = registry.entries
@@ -44,8 +48,8 @@ class OwnerMemoryTurnTest(unittest.TestCase):
         return {"authority": "agentx.core", "schema": plugin.SCHEMA, "operation": "turn-context",
                 "policy": "Core owns current memory.", "context": self.context, "protectRecall": self.protected}
 
-    def prepare(self, **kwargs):
-        self.hooks["pre_llm_call"](platform="api_server", user_message="Which telescope do I use?", **{**self.id, **kwargs})
+    def prepare(self, platform="api_server", **kwargs):
+        self.hooks["pre_llm_call"](platform=platform, user_message="Which telescope do I use?", **{**self.id, **kwargs})
 
     def apply(self, **kwargs):
         return self.hooks["llm_request"](self.request, **{**self.id, **LOCAL, **kwargs})
@@ -107,6 +111,38 @@ class OwnerMemoryTurnTest(unittest.TestCase):
             self.prepare()
             self.assertIsNone(self.apply(base_url=origin + "/api/llm/v1"))
             self.assertEqual(self.tool()["message"], plugin.LOCAL_ONLY)
+        self.assertEqual(self.queries, [])
+
+    def test_tui_requires_explicit_profile_opt_in(self):
+        for setting in (False, "true"):
+            with self.subTest(setting=setting):
+                self.configure(allow_tui=setting)
+                self.prepare(platform="tui")
+                self.assertIsNone(self.apply())
+                self.assertEqual(self.tool("mcp__agentx_owner__pipeline_executors")["message"], plugin.LOCAL_ONLY)
+        self.assertEqual(self.queries, [])
+
+    def test_opted_in_tui_shares_api_checks_and_protected_recall(self):
+        self.configure(allow_tui=True)
+        self.prepare(platform="tui")
+        self.assertEqual(self.tool("mcp__agentx_owner__pipeline_executors")["message"], plugin.LOCAL_ONLY)
+        self.assertIn("new refractor", self.apply()["request"]["messages"][0]["content"])
+        self.assertIsNone(self.tool("mcp__agentx_owner__pipeline_executors"))
+        self.assertEqual(self.tool("session_search")["message"], plugin.HISTORY_BLOCKED)
+        self.assertIsNone(self.apply(provider="external"))
+        self.assertEqual(self.tool("mcp__agentx_owner__pipeline_executors")["message"], plugin.LOCAL_ONLY)
+
+    def test_tui_opt_in_excludes_delegated_mixed_and_other_platforms(self):
+        self.configure(allow_tui=True)
+        for platform, parent in (("tui", "parent"), ("desktop", ""), ("telegram", "")):
+            with self.subTest(platform=platform, parent=parent):
+                self.prepare(platform=platform, parent_session_id=parent)
+                self.assertIsNone(self.apply())
+                self.assertEqual(self.tool("mcp__agentx_owner__pipeline_executors")["message"], plugin.LOCAL_ONLY)
+        self.configure(allow_tui=True, fallback_providers=[{"provider": "remote"}])
+        self.prepare(platform="tui")
+        self.assertIsNone(self.apply())
+        self.assertEqual(self.tool("mcp__agentx_owner__pipeline_executors")["message"], plugin.LOCAL_ONLY)
         self.assertEqual(self.queries, [])
 
     def test_permission_follows_actual_attempt_and_excludes_missing_routes_and_other_turns(self):
