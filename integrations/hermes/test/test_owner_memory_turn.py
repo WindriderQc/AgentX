@@ -38,8 +38,9 @@ class OwnerMemoryTurnTest(unittest.TestCase):
             {"role": "system", "content": "native persona"}, {"role": "user", "content": "question"}]}
         self.configure()
 
-    def configure(self, *, allow_tui=False, allow_telegram_dm=False, **settings):
+    def configure(self, *, allow_tui=False, allow_telegram_dm=False, confirmation=None, **settings):
         registry = Hooks(allow_tui, allow_telegram_dm)
+        registry.settings["telegram_host_confirmation"] = confirmation
         plugin.register(registry, self.read, {"mcp_servers": {"agentx-owner": {"url": CORE + "/api/consumers/nestor/v1/mcp"}},
                                               "model": MODEL, **settings})
         self.hooks = registry.entries
@@ -229,3 +230,82 @@ class OwnerMemoryTurnTest(unittest.TestCase):
             self.assertEqual(self.tool()["message"], plugin.LOCAL_ONLY)
             self.assertIsNone(self.apply())
             self.assertEqual(len(self.queries), 1)
+
+    def test_host_checks_only_in_the_owner_dm_and_with_a_local_turn(self):
+        self.bind_dm()
+        self.configure(allow_telegram_dm=True, confirmation="changes")
+        self.prepare("telegram")
+        self.assertEqual(self.tool("terminal", {"command": "pwd"}), plugin.NO_APPROVAL)
+        self.apply()
+        with patch.object(plugin, "_ask_once", return_value=False) as ask:
+            self.assertIsNone(self.tool("terminal", {"command": "uptime"}))
+            self.assertIsNone(self.tool("process_manage", {"action": "poll"}))
+            self.assertIsNone(self.tool("read_file"))
+            ask.assert_not_called()
+            for action, args in [("terminal", {"command": "uptime > file"}), ("terminal", {"command": "pwd\nid"}),
+                                 ("terminal", {"command": "pwd", "background": True}),
+                                 ("execute_code", {"code": "print(1)"}), ("write_file", {}), ("patch", {}),
+                                 ("process_manage", {"action": "submit"}), ("delegate_task", {}),
+                                 ("tool_call", {"id": "terminal", "args": {"command": "echo ok"}})]:
+                ask.reset_mock()
+                self.assertEqual(self.tool(action, args), plugin.NO_APPROVAL)
+                ask.assert_called_once()
+            ask.return_value = True
+            self.assertIsNone(self.tool("execute_code", {"code": "print(1)"}))
+            ask.side_effect = RuntimeError
+            self.assertEqual(self.tool("write_file"), plugin.NO_APPROVAL)
+            self.assertEqual(self.tool("execute_code", turn_id="other"), plugin.NO_APPROVAL)
+            self.route["PLATFORM"] = "api_server"
+            self.assertEqual(self.tool("execute_code"), plugin.NO_APPROVAL)
+            self.prepare("api_server")
+            self.apply()
+            self.assertIsNone(self.tool("execute_code"))
+
+    def test_ask_every_command_or_leave_host_policy_unchanged(self):
+        self.bind_dm()
+        with patch.object(plugin, "_ask_once", return_value=False) as ask:
+            for setting in [None, "all", "typo"]:
+                self.configure(allow_telegram_dm=True, confirmation=setting)
+                self.prepare("telegram")
+                self.apply()
+                self.assertEqual(self.tool("terminal", {"command": "pwd"}), plugin.NO_APPROVAL if setting else None)
+            ask.assert_called_once()
+
+    def test_foreground_one_time_approval_overrides_prior_grants_and_requires_a_reply(self):
+        try:
+            from approval import context, gate
+            from gateway.session_context import set_session_vars, clear_session_vars
+        except ImportError:
+            self.skipTest("Requires a Hermes runtime")
+        import inspect
+        key = "test-owner-telegram"
+        self.enterContext(patch.dict(plugin.os.environ, TELEGRAM_ALLOWED_USERS="42", TELEGRAM_ALLOWED_CHATS="42",
+                                     HERMES_EXEC_ASK="1", HERMES_GATEWAY_SESSION="1"))
+        tokens = set_session_vars(platform="telegram", chat_id="42", chat_type="dm", user_id="42", session_key=key)
+        self.addCleanup(clear_session_vars, tokens)
+        self.addCleanup(context.reset_current_session_key, context.set_current_session_key(key))
+        self.configure(allow_telegram_dm=True, confirmation="changes")
+        self.prepare("telegram")
+        self.apply()
+        args = {"code": "print(1)"}
+        self.assertEqual(self.tool("execute_code", args), plugin.NO_APPROVAL)
+        prompts = []
+        answers = iter(["once", "deny"])
+
+        def respond(data):
+            prompts.append(data)
+            gate.resolve_gateway_approval(key, next(answers), request_id=data["request_id"])
+
+        gate.register_gateway_notify(key, respond)
+        self.addCleanup(gate.unregister_gateway_notify, key)
+        with patch.object(gate, "is_approved", return_value=True):
+            if "once_only" not in inspect.signature(gate._run_approval_gate).parameters:
+                self.assertEqual(self.tool("execute_code", args), plugin.NO_APPROVAL)
+                self.assertEqual(prompts, [])
+                return
+            self.assertIsNone(self.tool("execute_code", args))
+            self.assertEqual(self.tool("execute_code", args), plugin.NO_APPROVAL)
+        self.assertEqual(len(prompts), 2)
+        for prompt in prompts:
+            self.assertIn("print(1)", prompt["command"])
+            self.assertFalse(prompt["allow_session"] or prompt["allow_permanent"])

@@ -112,6 +112,60 @@ def _owner_dm(sender_id=""):
             and _bound("ACTOR_ID") == owner and (not sender_id or str(sender_id) == owner))
 
 
+# Keep the exemption literal. Shell parsers and heuristic risk scoring cannot
+# safely infer that commands with substitutions, redirects or flags only read.
+DIAGNOSTICS = frozenset({
+    "pwd", "whoami", "id", "hostname", "uptime", "date", "date -Is", "uname -a",
+    "df -h", "free -h", "ls", "ls -l", "ls -la", "docker ps", "docker compose ps",
+})
+HOST_TOOLS = frozenset({
+    "terminal", "execute_code", "browser_exec", "computer_use", "write_file", "patch",
+    "delegate_task", "process", "process_manage", "cronjob", "cronjob_manage", "skill_manage",
+})
+NO_APPROVAL = {"action": "block", "message": "Owner approval unavailable or refused. Do not retry this action."}
+
+
+def _ask_once(name, args):
+    # Use Hermes' own foreground approval transport. Require both a matching
+    # session and a human, even if this profile permanently allows the tool.
+    from approval import gate
+    key = _bound("KEY")
+    if not key or gate.get_current_session_key() != key or gate._gateway_notify_cb(key) is None:
+        return False
+    result = gate._run_approval_gate(
+        pattern_key="owner_dm:" + name, description="Confirm this host action once",
+        display_target=name + " " + json.dumps(args, ensure_ascii=False, sort_keys=True),
+        autoapprove_log_prefix="Owner direct message", require_human=True, once_only=True,
+        fail_closed_when_no_human=True, no_human_block_message=NO_APPROVAL["message"],
+    )
+    return result.get("approved") is True
+
+
+def _host_check(mode, entry, name, args):
+    if mode is None or name not in HOST_TOOLS:
+        return
+    try:
+        if _bound("PLATFORM") != "telegram" and not (entry and entry["telegram"]):
+            return
+        if not entry or not entry["telegram"] or not entry["local"] or not _owner_dm():
+            return NO_APPROVAL
+        if not isinstance(args, dict):
+            return NO_APPROVAL
+        if (mode == "changes" and name == "terminal" and set(args) <= {"command", "timeout"}
+                and args.get("command") in DIAGNOSTICS):
+            return
+        if name in {"process", "process_manage"} and args.get("action") in {"list", "poll", "log", "wait"}:
+            return
+        if (mode in {"changes", "all"} and _ask_once(name, args) and _owner_dm()
+                and entry["local"] and entry["until"] > monotonic()):
+            return
+    except Exception:
+        # An older Hermes without a one-shot gate must not degrade to a
+        # permanent grant. The native hook dispatcher skips uncaught errors.
+        pass
+    return NO_APPROVAL
+
+
 def register(ctx, read=None, config=None):
     load_config = None
     if config is None:
@@ -124,6 +178,7 @@ def register(ctx, read=None, config=None):
     if read is None and gateway:
         read = _client(server)
 
+    confirmation = ctx.get_config("telegram_host_confirmation", None)
     lock = Lock()
     turns = {}
 
@@ -201,9 +256,12 @@ def register(ctx, read=None, config=None):
 
     def before_tool(tool_name="", args=None, session_id="", turn_id="", **_):
         name, params, core_tool = _tool(tool_name, args)
+        entry = state(session_id, turn_id)
+        block = _host_check(confirmation, entry, name, params)
+        if block:
+            return block
         if not core_tool and name not in PRIVATE_TOOLS:
             return
-        entry = state(session_id, turn_id)
         if not entry or not entry["local"] or (entry["telegram"] and not _owner_dm()):
             return {"action": "block", "message": LOCAL_ONLY}
         history = name in HISTORY_TOOLS or name == "personal_memory" and isinstance(params, dict) and params.get("includeHistory") is True
