@@ -164,3 +164,14 @@ microphone and speaker controls to Hermes's existing terminal chat using the
 same AgentX speech stack and personal voice settings as `/dad`. It does not
 create a second chat, provider or data store. Its reviewed generic host patch
 supplies the native chat slot context and retains explicit named-profile aliases.
+
+### Personal memory in a Telegram direct message
+
+The owner-memory-turn plugin excludes messaging by default. A personal profile
+may explicitly enable `plugins.entries.agentx-owner-memory-turn.settings.allow_telegram_dm`
+with a YAML boolean. Set `TELEGRAM_ALLOWED_USERS` and `TELEGRAM_ALLOWED_CHATS`
+to the same single numeric owner ID in the private service environment. A direct
+message needs matching chat, user and actor bindings in the native gateway.
+Multiple IDs, groups, delegated turns, external fallback routes and missing
+bindings cannot request owner notes. The dashboard option remains independent.
+Recheck binding with the native runtime test before changing Hermes versions.

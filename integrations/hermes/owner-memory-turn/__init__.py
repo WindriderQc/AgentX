@@ -2,6 +2,7 @@
 
 import ipaddress
 import json
+import os
 from threading import Lock
 from time import monotonic
 from urllib.parse import urlsplit, urlunsplit
@@ -91,6 +92,26 @@ def _private_gateway(config, server):
     return None
 
 
+def _bound(name):
+    # Never infer the person or chat from process-wide session variables.
+    try:
+        from gateway.session_context import bound_session_env
+        return bound_session_env("HERMES_SESSION_" + name)
+    except Exception:
+        # The native hook dispatcher skips a hook that raises. Treat any
+        # missing session API as an unverified identity instead.
+        return ""
+
+
+def _owner_dm(sender_id=""):
+    owner = os.environ.get("TELEGRAM_ALLOWED_USERS", "").strip()
+    return (owner.isascii() and owner.isdecimal() and not owner.startswith("0")
+            and os.environ.get("TELEGRAM_ALLOWED_CHATS", "").strip() == owner
+            and _bound("PLATFORM") == "telegram" and _bound("CHAT_TYPE") == "dm"
+            and _bound("CHAT_ID") == owner and _bound("USER_ID") == owner
+            and _bound("ACTOR_ID") == owner and (not sender_id or str(sender_id) == owner))
+
+
 def register(ctx, read=None, config=None):
     load_config = None
     if config is None:
@@ -106,13 +127,16 @@ def register(ctx, read=None, config=None):
     lock = Lock()
     turns = {}
 
-    def prepare(session_id="", turn_id="", user_message=None, platform="", parent_session_id="", **_):
+    def prepare(session_id="", turn_id="", user_message=None, platform="", parent_session_id="", sender_id="", **_):
         with lock:
             turns.pop((session_id, turn_id), None)
         if not gateway or not session_id or not turn_id or parent_session_id:
             return
         platform = getattr(platform, "value", platform)
-        if platform != "api_server" and not (platform == "tui" and ctx.get_config("allow_tui", False) is True):
+        if platform == "telegram":
+            if ctx.get_config("allow_telegram_dm", False) is not True or not _owner_dm(sender_id):
+                return
+        elif platform != "api_server" and not (platform == "tui" and ctx.get_config("allow_tui", False) is True):
             return
         if load_config:
             # Native sessions can refresh their fallback chain without
@@ -129,7 +153,7 @@ def register(ctx, read=None, config=None):
             for key in [key for key, entry in turns.items() if entry["until"] <= now]:
                 del turns[key]
             turns[(session_id, turn_id)] = {"query": user_message[:4000], "until": now + 900,
-                                            "local": False, "projection": None}
+                                            "local": False, "projection": None, "telegram": platform == "telegram"}
 
     def state(session_id, turn_id):
         with lock:
@@ -156,6 +180,9 @@ def register(ctx, read=None, config=None):
             return
         # Hermes supplies these fields afresh on every request, including a
         # provider retry. Keep the projection out of the native session.
+        entry["local"] = False
+        if entry["telegram"] and not _owner_dm():
+            return
         entry["local"] = (provider == "custom" and model == "agentx-primary" and request.get("model") == model
                           and isinstance(base_url, str) and base_url.rstrip("/") == gateway
                           and api_mode == "chat_completions" and isinstance(request.get("messages"), list))
@@ -177,7 +204,7 @@ def register(ctx, read=None, config=None):
         if not core_tool and name not in PRIVATE_TOOLS:
             return
         entry = state(session_id, turn_id)
-        if not entry or not entry["local"]:
+        if not entry or not entry["local"] or (entry["telegram"] and not _owner_dm()):
             return {"action": "block", "message": LOCAL_ONLY}
         history = name in HISTORY_TOOLS or name == "personal_memory" and isinstance(params, dict) and params.get("includeHistory") is True
         if entry["projection"] and entry["projection"][1] and history:
