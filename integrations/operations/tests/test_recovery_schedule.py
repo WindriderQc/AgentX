@@ -77,3 +77,34 @@ class CaptureScheduleTests(unittest.TestCase):
                     receipt = json.loads((root / 'capture-latest.private.json').read_text())
                     self.assertEqual(receipt['attemptState'], expected)
                 capture.assert_called_once_with(json.loads(config.read_text()), request)
+
+    def test_preparing_predecessor_defers_only_new_unstarted_check_until_resolved(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(tmp) / 'private'
+            config = root / 'config.json'
+            save(config, {'version': 1, 'root': str(root)})
+            previous, check, retry = (str(uuid.uuid4()) for _ in range(3))
+            prior = root / 'runs' / previous / 'capture.private.json'
+            active = root / 'active.private.json'
+            save(active, {'requestId': previous})
+            save(prior, {'requestId': previous, 'state': 'preparing'})
+
+            def run(key):
+                return cli.main(['capture', '--config', str(config), '--request-id', key])
+
+            with patch.object(cli, 'capture', return_value={'artifacts': []}) as capture:
+                self.assertEqual(run(check), 0)
+                result = cli.read(root / 'capture-latest.private.json')
+                self.assertEqual((result['attemptState'], result['attemptVerified']), ('deferred', False))
+                self.assertEqual((result['previousRequestId'], result['requestId']), (previous, check))
+                self.assertEqual(cli.read(active), {'requestId': previous})
+                self.assertFalse((root / 'runs' / check).exists())
+                self.assertEqual(run(previous), 3)
+                (root / 'runs' / check).mkdir()
+                self.assertEqual(run(check), 3)
+                save(prior, {'requestId': previous, 'state': 'unknown'})
+                self.assertEqual(run(retry), 3)
+                capture.assert_not_called()
+                save(prior, {'requestId': previous, 'state': 'failed'})
+                self.assertEqual(run(retry), 0)
+                capture.assert_called_once_with(cli.read(config), retry)
