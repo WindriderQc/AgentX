@@ -17,6 +17,10 @@ from .queue import Uncertain
 from .replica import replicate
 
 
+class PriorCapturePreparing(Exception):
+    """Distinct scheduled check refused before creating its own request."""
+
+
 def age(value):
     if not value:
         return None
@@ -133,8 +137,16 @@ def main(argv=None):
         with lock(root / (args.action + '.lock'), blocking=False):
             if args.action == 'capture':
                 prior = read(root / 'active.private.json')
-                if prior and read(root / 'runs' / prior['requestId'] / 'capture.private.json').get('state') not in ('complete', 'failed'):
-                    raise Uncertain('Previous capture outcome is unresolved')
+                if prior:
+                    previous = prior['requestId']
+                    receipt = read(root / 'runs' / previous / 'capture.private.json')
+                    if (previous != request_id and receipt.get('requestId') == previous
+                            and receipt.get('state') == 'preparing' and not os.path.lexists(root / 'runs' / request_id)):
+                        # An interrupted predecessor can retain its fence after
+                        # its lock is released. No effect belongs to this tick.
+                        raise PriorCapturePreparing(previous)
+                    if receipt.get('state') not in ('complete', 'failed'):
+                        raise Uncertain('Previous capture outcome is unresolved')
                 latest = read(root / 'latest.private.json')
                 due = capture_due(config, latest, datetime.now(timezone.utc)) or args.force_capture
                 if not due and config.get('refreshOnCriticalChange'):
@@ -151,6 +163,9 @@ def main(argv=None):
                               'bytes': sum(a['bytes'] for a in manifest['artifacts'])}
             else:
                 result = replicate(config)
+    except PriorCapturePreparing as blocked:
+        result = {'state': 'deferred', 'verified': False, 'code': 'PRIOR_CAPTURE_PREPARING',
+                  'requestId': request_id, 'previousRequestId': str(blocked)}
     except Uncertain:
         result, exit_code = {'state': 'unknown', 'verified': False, 'code': 'NATIVE_OUTCOME_UNKNOWN'}, 3
     except Exception as error:

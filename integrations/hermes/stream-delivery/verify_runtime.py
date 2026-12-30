@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace as Obj
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 
 def principal():
@@ -70,4 +70,38 @@ class RuntimeProbe(NativeTurn, unittest.TestCase):
         self.stub.id = "ordinary-completion"
         self.assertEqual(self.decision().action, "break")
         self.assertTrue(self.retry.restart_with_length_continuation)
-        print("agentx.stream-delivery.v1 verified", flush=True)
+        self.check_history_dispatch()
+        print("agentx.stream-delivery.v2 verified", flush=True)
+
+    def check_history_dispatch(self):
+        # Exercise the real lazy forwarders with no HTTP client or credentials.
+        from agent import chat_completion_helpers as helpers
+        from run_agent import AIAgent
+        from agent.transports.chat_completions import ChatCompletionsTransport
+        agent = principal()
+        agent.base_url = "http://127.0.0.1:1/api/llm/v1"
+        agent._interrupt_requested = False
+        rows = [{"role": "system", "content": "owner memory"}]
+        for i in range(260):
+            call = {"id": str(i), "type": "function", "function": {"name": "lookup", "arguments": "{}"}}
+            rows.extend([{"role": "assistant", "content": None, "tool_calls": [call]},
+                         {"role": "tool", "tool_call_id": str(i), "content": str(i)}])
+        request = {"model": agent.model, "messages": ChatCompletionsTransport().convert_messages(
+            rows, model=agent.model, base_url=agent.base_url, provider=agent.provider)}
+        self.assertEqual(len(request["messages"]), 521)
+        with patch.object(helpers, "should_use_direct_api_call", return_value=True), \
+                patch.object(helpers, "direct_api_call") as direct, \
+                patch.object(helpers, "_check_stale_giveup"), patch.object(helpers, "_StreamingCall") as stream:
+            AIAgent._interruptible_api_call(agent, request)
+            AIAgent._interruptible_streaming_api_call(agent, request)
+            sent = direct.call_args.args[1]["messages"]
+            self.assertEqual(sent, stream.call_args.args[1]["messages"])
+            self.assertLessEqual(len(sent), 320)
+            self.assertEqual(len(rows), 521)
+            self.assertEqual(sent[0], rows[0])
+            self.assertEqual(sent[-96:], rows[-96:])
+            for method in (AIAgent._interruptible_api_call, AIAgent._interruptible_streaming_api_call):
+                with self.assertRaisesRegex(ValueError, "History preserved"):
+                    method(agent, {"messages": [rows[0]] * 480})
+            self.assertEqual(direct.call_count, 1)
+            self.assertEqual(stream.call_count, 1)

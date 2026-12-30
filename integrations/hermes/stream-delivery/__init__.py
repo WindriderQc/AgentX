@@ -64,6 +64,8 @@ def install(native):
 
 
 def register(ctx):
-    from agent import turn_truncation
+    from agent import chat_completion_helpers, turn_truncation
+    from . import history
 
+    history.install(chat_completion_helpers)
     install(turn_truncation)

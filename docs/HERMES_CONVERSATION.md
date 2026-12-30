@@ -311,12 +311,40 @@ the original fence stays held. Content-free error codes and run identity accompa
 the error in server diagnostics, including failures after HTTP streaming began.
 These fixtures do not establish the root cause of a historical transport failure.
 
+### Bound long Hermes chat requests
+
+Core limits chat inference to 512 messages. Short tool exchanges can exhaust
+that count before Hermes reaches its token threshold. In a profile using
+`agentx-stream-delivery`, the custom `agentx-primary` route ending in
+`/api/llm/v1` packs history at **400** outgoing entries, targeting **320**.
+The check includes Telegram, API turns, retries and final summaries. It
+runs after request middleware, including ephemeral personal context.
+
+Only the outbound copy changes. The first and latest user messages, the
+latest 96 entries, system and developer messages, non-text media and private
+reasoning stay separate. Older completed tool rounds are grouped first,
+preserving call IDs, arguments and results as chronological JSON inside
+a tool result. Plain historical dialogue can also be grouped as labelled
+data. Each block must round-trip intact. The model sees a different layout
+for older exchanges and JSON quoting may add tokens. Native token compression
+remains independent. There is no new model call, session rotation or memory
+write for this count limit.
+
+At **480 or more** entries after packing, the adapter refuses locally before
+Core. Inspect prior action receipts before continuing. Keep the original
+conversation available. For exceptional histories with many protected rows,
+use native `/compress` or start a separate session. Logs contain only counts.
+Hermes middleware can skip failed hooks, so the check wraps both lazy
+`agent.chat_completion_helpers` dispatch targets. The startup probe below
+requires the checked paths to pack a 521-entry fixture and reject 480
+protected entries before either mocked transport is called.
+
 ### End a broken provider stream after delivery
 
 For a dedicated Hermes API profile, install
 [`agentx-stream-delivery`](../integrations/hermes/stream-delivery) as
 `plugins/agentx-stream-delivery` under the profile home, enable it in
-`plugins.enabled` and restart the idle gateway. The plugin targets top-level
+`plugins.enabled` and restart the idle gateway. The stream interruption check targets top-level
 `api_server` requests to `agentx-primary` through the custom chat-completions
 provider. It runs inside Hermes, where a stream lost after visible output
 and a genuine output-token limit can both appear as `finish_reason=length`.
@@ -339,13 +367,13 @@ export HERMES_DISABLE_LAZY_INSTALLS=1
 hermes --run-module unittest discover -s "$release/stream-delivery" -p verify_runtime.py
 ```
 
-Require both a zero exit code and the line `agentx.stream-delivery.v1 verified`.
+Require both a zero exit code and the line `agentx.stream-delivery.v2 verified`.
 The probe requires actual plugin discovery, a failed run without continuation
 after a broken stream or a missing terminal event, and normal continuation
-at a real output limit. An empty or skipped test run cannot qualify a build.
+at a real output limit. It also exercises both chat dispatch paths below. An empty or skipped test run cannot qualify a build.
 Keep an independently runnable, tested fallback for an incompatible update.
 Verify the enabled plugin and its target again after restoring the profile.
-The full CPU suite is `python integrations/hermes/test/test_stream_delivery.py`
+Run `python -m unittest discover -s integrations/hermes/test -p "test_*delivery.py"`
 in a Hermes environment. A real mid-stream break requires separate live
 qualification. To remove this policy, retire its startup check, disable
 the plugin and restart the idle gateway.

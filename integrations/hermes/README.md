@@ -164,3 +164,30 @@ microphone and speaker controls to Hermes's existing terminal chat using the
 same AgentX speech stack and personal voice settings as `/dad`. It does not
 create a second chat, provider or data store. Its reviewed generic host patch
 supplies the native chat slot context and retains explicit named-profile aliases.
+
+### Personal memory in a Telegram direct message
+
+The owner-memory-turn plugin excludes messaging by default. A personal profile
+may explicitly enable `plugins.entries.agentx-owner-memory-turn.settings.allow_telegram_dm`
+with a YAML boolean. Set `TELEGRAM_ALLOWED_USERS` and `TELEGRAM_ALLOWED_CHATS`
+to the same single numeric owner ID in the private service environment. A direct
+message needs matching chat, user and actor bindings in the native gateway.
+Multiple IDs, groups, delegated turns, external fallback routes and missing
+bindings cannot request owner notes. The dashboard option remains independent.
+Recheck binding with the native runtime test before changing Hermes versions.
+
+An optional `telegram_host_confirmation` setting in the same plugin entry applies
+to personal Telegram host tools. Enable it only together with the owner DM
+setting above. It takes effect on plugin load. Leave it unset to retain native
+behavior. `changes` asks about each script, shell command, file write or patch,
+delegation, process change, skill change and scheduler call, except for a short
+literal set of diagnostics and process status reads. `all` also asks about those
+shell diagnostics. A long command that cannot be shown in full may be refused
+by the native client. An approval never replaces native denials or domain grants.
+
+The hook requires the native one-shot human gate, a live notification callback
+and the same bound approval session. An incompatible gate refuses protected
+actions. Verify the plugin loads on the selected runtime. This is an approval
+step for named tool calls, not OS isolation. It does not inspect child effects
+of an approved script, slash commands, other plugins or Core operations.
+Do not grant tools based on this hook alone.

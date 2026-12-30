@@ -448,3 +448,32 @@ journal. Keep the mirror's existing delivery state when updating it.
 
 Run `node --test integrations/operations/tests/council-telegram-relay.test.js`
 to verify filtering and delivery bookkeeping without a Telegram send.
+
+## Reconciling a capture check refused before dispatch
+
+An interrupted capture can leave a preparing receipt after releasing its
+process lock. A different scheduled check with no work directory defers
+without taking ownership. It cannot start a backup until the original receipt
+becomes terminal. Missing or unknown native outcomes remain fenced.
+
+For older workers a refused check may itself be recorded as unknown. First
+reconcile the interrupted predecessor with its native owner, including
+temporary databases and the original Core release. Confirm that no process
+or native effect remains outstanding. Save the original queue response from
+Core (the JSON envelope containing data and its releaseReceipt). For a
+failed predecessor whose recorded lifetime spans the check, preview from
+the operations directory on the local worker host.
+
+```sh
+python3 -B -m host_jobs.capture_recovery --root "$WORKER_ROOT" \
+  --supervisor-root "$OPERATIONS_ROOT" --request "$REFUSED_CHECK" \
+  --previous "$FAILED_CAPTURE" --core-receipt "$SAVED_CORE_RESPONSE" --actor "$ACTOR"
+```
+
+Inspect the matching identities, times and release receipt. Repeat the same
+command with --confirm and the returned digest only for a proven refusal.
+This retains the original worker record inside a terminal failure. It never
+publishes a generation, releases a runtime or launches work. Use the normal
+supervisor reconcile command on the refused check and verify the next due
+capture, isolated imports, native release and off-host copy. An unreadable
+or conflicting record needs native investigation.

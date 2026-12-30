@@ -1,5 +1,6 @@
 """CPU checks. Run this file in the Hermes environment for the native contract."""
 import importlib.util
+import sys
 from pathlib import Path
 from types import SimpleNamespace as Obj
 import unittest
@@ -8,6 +9,7 @@ from unittest.mock import ANY, Mock, patch
 spec = importlib.util.spec_from_file_location(
     "stream_delivery", Path(__file__).resolve().parents[1] / "stream-delivery" / "__init__.py")
 plugin = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = plugin
 spec.loader.exec_module(plugin)
 
 
