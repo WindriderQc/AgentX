@@ -77,6 +77,7 @@ function productSpaces(link) {
       item('iot', 'IoT devices', '/data-toolbox#iot', 'fa-microchip'),
       item('network-genius', 'Network Genius', '/network-genius', 'fa-network-wired'),
       item('data-toolbox', 'Data Toolbox', '/data-toolbox', 'fa-database'),
+      item('skills', 'Skills', '/skills', 'fa-layer-group'),
       item('operator-skill', 'Operator skill (zip)', '/api/operator-skill/download', 'fa-file-zipper', 'core', {
         description: 'The skill that teaches an assistant to operate this instance, matching the running version.'
       }),

@@ -1,0 +1,52 @@
+<div class="bg-grid"></div>
+<main id="main-content" class="sk">
+  <header class="ax-head">
+    <h1 class="ax-head__title"><i class="fas fa-layer-group" aria-hidden="true"></i> Skills</h1>
+    <div class="ax-head__meta">
+      <p class="ax-head__eyebrow">Système · Hermes</p>
+      <p class="ax-head__sub">Origine, changements et vérifications par profil</p>
+    </div>
+    <div class="sk-actions">
+      <select id="sk-profile" aria-label="Profil Hermes" disabled></select>
+      <button id="sk-refresh" type="button"><i class="fas fa-rotate" aria-hidden="true"></i> Actualiser</button>
+    </div>
+  </header>
+  <div class="sk-status"><p id="sk-state" role="status">Lecture du catalogue…</p>
+    <a id="sk-native" hidden target="_blank" rel="noopener noreferrer">Ouvrir Hermes ↗</a>
+  </div>
+  <div id="sk-app" hidden>
+    <div class="sk-summary" id="sk-summary"></div>
+    <div class="sk-filters">
+      <input id="sk-find" type="search" placeholder="Rechercher un skill ou un sujet…" aria-label="Recherche">
+      <select id="sk-source" aria-label="Origine"></select>
+      <select id="sk-filter" aria-label="Filtrer l’état">
+        <option value="visible">Catalogue Hermes</option>
+        <option value="review">À vérifier</option>
+        <option value="adapted">Avec personnalisation</option>
+        <option value="inactive">Désactivés</option>
+        <option value="disk">Hors catalogue</option>
+        <option value="all">Tous les fichiers</option>
+      </select>
+      <button id="sk-clear" type="button">Réinitialiser</button>
+    </div>
+    <div class="sk-split">
+      <section class="sk-panel">
+        <div class="sk-line"><strong id="sk-count" aria-live="polite"></strong><span>Activité</span></div>
+        <div id="sk-list" aria-label="Résultats"></div>
+      </section>
+      <section class="sk-panel sk-detail" aria-label="Détail du skill">
+        <div id="sk-card"></div>
+        <div class="sk-tabs" id="sk-tabs" role="group" aria-label="Sections">
+          <button data-view="origin">Origine</button>
+          <button data-view="changes">Comparaison</button>
+          <button data-view="history">Historique</button>
+        </div>
+        <div id="sk-content"></div>
+      </section>
+    </div>
+    <footer>Les chiffres d’activité Hermes regroupent lectures, utilisations et modifications. Un zéro ne suffit pas pour retirer un skill.
+      <a href="/api/operator-skill/download">Télécharger le paquet Core</a>
+    </footer>
+  </div>
+  <noscript>Cette page utilise JavaScript pour consulter le catalogue.</noscript>
+</main>
