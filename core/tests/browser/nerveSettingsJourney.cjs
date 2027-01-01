@@ -47,6 +47,24 @@ async function run() {
     app.get('/api/nerve-center/config-status',(_req,res)=>res.json({data:{generatedAt:new Date(),
       services:[report('core',fixture),...['benchmark','rag','data'].map(service=>buildCatalogOnlyStatus({service}))]}}));
     app.use('/api/nerve-center/settings',require('../../routes/nerve-settings'));
+    // Serve the personal conversation and native nav with a synthetic catalogue.
+    const household=path.join(core,'surfaces/household/public');
+    const { generatedPersonas, snapshot }=require('../../surfaces/household/persona-catalog');
+    const personas=generatedPersonas().map(row=>snapshot({...row,_id:'fixture',version:1}));
+    app.get(['/dad','/panel'], (_req,res,next)=>{res.locals.familyDevicePinned=false;next();},
+      require('../../src/ui/productShell').householdPage(app,path.join(household,'index.html')));
+    app.get('/assets/household/app.js',(_req,res)=>res.type('js').send(`
+      document.addEventListener('DOMContentLoaded',async()=>{
+        window.AvatarDock=undefined;
+        const api=async url=>(await (await fetch(url)).json()).data;
+        await mountConversation({app:document.getElementById('app'),api,esc:String,autoStart:false});
+      });`));
+    app.use('/assets/household',express.static(household));
+    app.get('/api/voix/player.js',(_req,res)=>res.type('js').send(''));
+    app.get('/api/voice-personas/catalog',(_req,res)=>res.json({data:{personas,runtime:{defaultBackend:'agentx'}}}));
+    app.get('/api/voice-personas/private/agents',(_req,res)=>res.json({data:{agents:[{id:'main',name:'Main'}]}}));
+    app.get('/api/voice-personas/private/screen-pages',(_req,res)=>res.json({data:{destinations:[]}}));
+    app.get('/api/voice-personas/private/sessions/recent',(_req,res)=>res.json({data:{sessions:[]}}));
     app.use('/api',(_req,res)=>res.json({data:[]}));
     server=await new Promise(resolve=>{const listener=app.listen(0,'127.0.0.1',()=>resolve(listener));});
     const origin='http://127.0.0.1:'+server.address().port;
@@ -167,6 +185,73 @@ async function run() {
     await speak.waitFor();
     assert.equal(await section.locator('#ncs-detail').count(),0);
     await voice.close();
+    await new Promise(resolve=>setTimeout(resolve,3100)); // native unlock rate limit
+    // Reuse the grant across a fresh tab and an already locked console.
+    const context=await browser.newContext({viewport:{width:390,height:844}});
+    const errors=[],writes=[];
+    await context.route('**/*',route=>{
+      const request=route.request(),url=new URL(request.url());
+      if (url.origin!==origin) return route.abort();
+      if (request.method()==='POST' && url.pathname!=='/api/family/ambient/activity') writes.push(url.pathname);
+      return route.continue();
+    });
+    context.setDefaultTimeout(10000);
+    const locked=await context.newPage();
+    await locked.goto(origin+'/nerve-center#sectionConfig');
+    const prompt=locked.locator('#nc-settings').getByRole('button',{name:'Déverrouiller avec SuperDad'});
+    await prompt.waitFor();
+    const personal=await context.newPage();
+    personal.on('pageerror',error=>errors.push(error.message));
+    await personal.addInitScript(()=>{
+      const capture=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia=async options=>{
+        const stream=await capture(options);window.testTrack=stream.getAudioTracks()[0];return stream;
+      };
+    });
+    await personal.goto(origin+'/dad');
+    const badge=personal.locator('[data-nestor-superdad]');
+    const dialog=personal.locator('#nestor-superdad');
+    await badge.click();
+    await dialog.getByRole('button',{name:'Déverrouiller avec SuperDad'}).waitFor();
+    assert.equal(await personal.locator('#conversationPresence').getAttribute('data-state'),'paused');
+    if(process.env.NESTOR_UNLOCK_PREVIEW)await dialog.screenshot({path:process.env.NESTOR_UNLOCK_PREVIEW});
+    await dialog.getByRole('button',{name:'Déverrouiller avec SuperDad'}).click();
+    const end=dialog.getByRole('button',{name:'Terminer et déverrouiller'});
+    await end.waitFor();
+    await personal.keyboard.press('Escape');
+    await personal.waitForFunction(()=>window.testTrack.readyState==='ended');
+    assert.equal(uploads,1);
+    await badge.click();
+    await dialog.getByRole('button',{name:'Déverrouiller avec SuperDad'}).click();
+    await end.waitFor();
+    await personal.waitForTimeout(400);
+    await end.click();
+    const link=dialog.getByRole('link',{name:/Ouvrir les réglages/});
+    await link.waitFor();
+    const [opened]=await Promise.all([context.waitForEvent('page'),link.click()]);
+    await opened.locator('#nc-settings [data-tab=overview]').waitFor();
+    await locked.bringToFront();
+    await locked.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await locked.locator('#nc-settings [data-tab=overview]').waitFor();
+    const isolated=await browser.newContext();
+    try { assert.equal((await isolated.request.get(origin+'/api/nerve-center/settings/session')).status(),403); }
+    finally { await isolated.close(); }
+    assert.equal(uploads,2);
+    await personal.bringToFront();
+    if(await dialog.isVisible())await dialog.getByRole('button',{name:'Fermer'}).click();
+    await badge.click();
+    await dialog.getByRole('button',{name:'Reverrouiller'}).click();
+    await dialog.getByRole('button',{name:'Déverrouiller avec SuperDad'}).waitFor();
+    await locked.bringToFront();
+    await locked.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await prompt.waitFor();
+    assert.deepEqual(writes,['/api/nerve-center/settings/unlock','/api/nerve-center/settings/lock']);
+    assert.deepEqual(errors,[]);
+    const familyPage=await context.request.get(origin+'/panel');
+    assert.equal(familyPage.status(),200);
+    assert.doesNotMatch(await familyPage.text(),/data-nestor-superdad/);
+    await context.close();
+    console.log('Passed: personal Nestor to new and existing settings tabs with one recognition, isolated browser denied, relock, no chat upload.');
     console.log('Passed: voice-only SuperDad with a synthetic microphone, cancellation, native recognition fixture and relock.');
     console.log('Passed: served Nerve Center at two widths, diagnosis, preview, isolated apply, history, rollback, Operations and deployment plan.');
   } finally {

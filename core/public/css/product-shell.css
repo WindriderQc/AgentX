@@ -122,6 +122,19 @@
 body:is([data-avatar-view=plein], [data-avatar-view=montre]) .superdad-badge { top: max(12px, env(safe-area-inset-top)); bottom: auto; }
 body:is([data-avatar-view=plein], [data-avatar-view=montre]) .superdad-badge[data-family-scene-badge] { display: none; }
 
+/* The personal conversation shares the settings console's private microphone. */
+button.superdad-badge[data-nestor-superdad] { pointer-events: auto; cursor: pointer; min-height: 36px; padding-inline: 12px; color: var(--ax-text); }
+button.superdad-badge[data-nestor-superdad]:hover { border-color: var(--ax-cyan); }
+#nestor-superdad { width: min(28rem, 92vw); box-sizing: border-box; padding: 20px; color: var(--ax-text); background: #141915; border: 1px solid var(--ax-line); border-radius: 18px; }
+#nestor-superdad::backdrop { background: #000a; }
+#nestor-superdad header, #nestor-superdad div:not([hidden]) { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+#nestor-superdad header { flex-wrap: nowrap; justify-content: space-between; }
+#nestor-superdad h2 { margin: 0; font-size: 19px; }
+#nestor-superdad p, #nestor-superdad span { font-size: 15px; line-height: 1.5; color: var(--ax-muted); }
+#nestor-superdad button, #nestor-superdad a { padding: 10px 12px; background: #1c2e34; color: var(--ax-text); border: 1px solid var(--ax-line); border-radius: 10px; font-size: 15px; cursor: pointer; }
+#nestor-superdad a, #nestor-superdad [data-capture] button:first-child { color: #0d211e; background: var(--ax-cyan); font-weight: 600; text-decoration: none; }
+#nestor-superdad [hidden] { display: none; }
+
 /* A family device the owner unlocked: full access until the time shown. Outside the
    navigation's stacking context, above Nestor's full-page scene (z-index 110-115). */
 .family-unlock-banner { position: sticky; top: 0; z-index: 120; box-sizing: border-box; width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 16px;

@@ -21,6 +21,16 @@ Core uses the configured VoiX transport and the existing Household verifier.
 No transcript goes back to the browser or to chat. Speaker identity is not
 verified. Use the phrase away from other people.
 
+In personal Nestor (/dad or /voice), choose **SuperDad** and use the same
+private microphone control. The conversation pauses before capture and
+can be resumed manually. Say the phrase only at the private microphone
+prompt, away from other listening devices. Select **Ouvrir les réglages**
+or return to an existing Nerve Center tab in the same browser profile
+on the same origin. The panel rechecks its server session on focus.
+No second recording is needed while the grant is active. The badge alone
+never grants access. Closing the dialog keeps the grant until expiry or
+**Reverrouiller** in either view.
+
 An unpinned browser receives a settings-only HttpOnly cookie after a match.
 The server checks the existing unlock store on every request. The same
 Household expiry, refusal audit and alert policy apply. A Family device that
