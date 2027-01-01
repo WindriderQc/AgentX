@@ -696,16 +696,21 @@ checks the built application. Read the assertions and job selection before
 attributing a result to a specific surface.
 
 `.github/workflows/ci.yml` runs on selected pull request events targeting
-`main` and on manual dispatch. Drafts generally skip jobs except for branches
-starting with `agentx/coding-task-`. File selection in `scripts/ci-scope.cjs`
-excludes ordinary documentation. Bundled `skills/agentx/` references and
-Obsidian vault templates trigger service checks even for Markdown changes.
+`main`, on every push to `main` and on manual dispatch. Drafts generally skip
+jobs except for branches starting with `agentx/coding-task-`. File selection
+in `scripts/ci-scope.cjs` excludes ordinary documentation. Bundled
+`skills/agentx/` references and Obsidian vault templates trigger service
+checks even for Markdown changes.
 Core and Data changes run `node --test test/prepared-weather-journey.test.cjs`.
 Public jobs use `ubuntu-latest`. Private repositories may select `AGENTX_CI_RUNNER`.
 
-A merge does not trigger this workflow. To request all workflow scopes, use
-`gh workflow run agentx-ci --ref main` and check the revision, job results
-and skipped steps.
+A pull request runs only the scopes its files select. A merge to `main` runs
+every scope on the merged revision, which is what tests two merges together.
+One run of `main` is active at a time and it always finishes; while it runs,
+only the newest merge waits behind it, so a burst of merges gets a result
+about once per run duration and the last merge is always tested.
+`gh workflow run agentx-ci --ref <branch>` requests the same full run by
+hand: check the revision, job results and skipped steps.
 
 ## Optional surface integrations
 

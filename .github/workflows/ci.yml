@@ -4,6 +4,11 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
+  # After a merge the whole suite runs on main: without a pull request base,
+  # scripts/ci-scope.cjs puts every job in scope. A pull request is tested
+  # against its own scope only, so this run is what tests merges together.
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -12,10 +17,12 @@ permissions:
 # Private repositories may select a runner with AGENTX_CI_RUNNER.
 # Public repositories always use disposable GitHub-hosted runners.
 
-# A newer push to the same pull request cancels the run it supersedes.
+# A newer push to the same pull request cancels the run it supersedes. On main
+# a started run finishes, so a burst of merges still gets results; a newer
+# merge only replaces the run waiting behind it, and runs never pile up.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Every npm call in CI installs from the lockfile and the restored cache, with
 # no audit or funding request, and a network stall fails after one minute
