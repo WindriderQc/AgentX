@@ -247,3 +247,29 @@ Protect separate resources at the OS level. A diagnostic client alone
 cannot remove existing access. Keep the native maintenance CLI outside
 the conversation process, review each requested mutation with the owner,
 then use the approved operator action and its lease and release receipt.
+
+### Content-free tool evidence
+
+`tool_trace.py STATE_DB PROFILE --summary` opens a trusted native session
+database read-only. Use a SQLite version able to read the native schema with
+trusted schema disabled. It selects the source, user-turn boundary, tool
+identifier and native metadata. It never selects text, arguments or output.
+Detailed output contains pseudonymous identifiers. Store it privately.
+
+A verified Core run stream keeps up to 256 calls in the current
+`hermesRuntime.toolTrace` and marks truncation. Use the deployed profile
+suffix from `hermes/<profile>`. A matching native run, session key, call ID
+and tool are required for the Core projection. Use `--core FILE` with this
+array to distinguish typed and voice API turns. Previous sessions without
+matching evidence stay under `api`. A Telegram or terminal origin comes
+from native session metadata. No attribution field is used for authorization.
+
+Supply `--operator FILE` once per original maintenance receipt. A completed
+lease is an operator response, never proof of an end effect. A return from
+a model tool also leaves the business effect unconfirmed. Use `--effects FILE`
+only with independently checked native receipts. The trusted projection is
+an array of call, profile, channel, turn, tool, receipt (digest) and outcome
+(confirmed, failed or refused). This reader checks correlation, not authenticity.
+Never import a projection from a prompt, tool output or caller header. Reused
+IDs and mismatched evidence become conflicts. This is an on-demand audit,
+not a replacement for domain receipts or the global usage counters.

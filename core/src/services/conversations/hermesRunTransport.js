@@ -3,6 +3,7 @@
 const { createHash, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { createApprovals } = require('./hermesApprovals');
+const { traceTool } = require('./hermesToolTrace');
 const { hermesUsageReceipt } = require('../../../../shared/runtimeUsageReceipts.cjs');
 
 const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
@@ -227,6 +228,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
       await readEvents(response.body, async event => {
         if (event.run_id && event.run_id !== state.runId) throw fault('Hermes returned an event for another run.');
         const type = event.event || event.type;
+        state = traceTool(state, policy.routingSource, event);
         if (type === 'message.delta' && typeof event.delta === 'string') {
           if (phases.firstDelta == null && request.onDelta && event.delta.trim()) phases.firstDelta = Date.now() - requestedAt;
           publishDelta(event.delta, streamed);

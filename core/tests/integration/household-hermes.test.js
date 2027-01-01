@@ -4,13 +4,14 @@ process.env.HOUSEHOLD_HERMES_URL = 'http://hermes.fixture';
 process.env.HOUSEHOLD_HERMES_TOKEN = 'synthetic-private-server-token';
 process.env.HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND = 'hermes';
 const nativeCalls = [];
+let toolEventFixture = "";
 const originalFetch = global.fetch;
 global.fetch = jest.fn(async (url, options = {}) => {
   const path = new URL(url).pathname;
   if (!['hermes.fixture', 'reader.fixture'].includes(new URL(url).host)) throw new Error('Unexpected external request in isolated Hermes test');
   nativeCalls.push({ path, host: new URL(url).host, ...options });
   if (path === '/v1/runs') return Response.json({ run_id: 'run_fixture' });
-  if (path.endsWith('/events')) return new Response('data: {"event":"message.delta","run_id":"run_fixture","delta":"Bonjour, réponse synthétique."}\n\n');
+  if (path.endsWith('/events')) return new Response(toolEventFixture + 'data: {"event":"message.delta","run_id":"run_fixture","delta":"Bonjour, réponse synthétique."}\n\n');
   return Response.json({ run_id: 'run_fixture', status: 'completed', completed: true, partial: false,
     output: 'Bonjour, réponse synthétique.', runtime: { provider: 'openai-codex', model: 'synthetic-served-model' }, usage: { input_tokens: 10 } });
 });
@@ -42,6 +43,25 @@ test('the personal surface persists Hermes, streams through its existing reply p
   const body = JSON.parse(nativeCalls.find(call => call.path === '/v1/runs').body);
   expect(body.instructions).toContain('Hermes owns its native agent loop');
   expect(body.instructions).not.toContain('This Household conversation uses the selected OpenClaw agent');
+});
+
+test('the private journal correlates native calls without saving tool payloads in the trace', async () => {
+  const session = (await request(app).post(base).send({ packId: 'personal_operator', backend: 'hermes' }).expect(201)).body.data.session;
+  const turnId = require('node:crypto').randomUUID();
+  const call = { run_id: 'run_fixture', tool: 'lookup', tool_call_id: 'private-marker', output: 'private-result' };
+  toolEventFixture = ['tool.started', 'tool.completed'].map(event =>
+    'data: ' + JSON.stringify({ ...call, event }) + '\n\n').join('');
+  try {
+    await request(app).post(`${base}/${session.sessionId}/turns/text`)
+      .send({ text: 'Inspect the synthetic fixture.', turnId, stream: true }).expect(200);
+    const saved = await Conversation.findOne({ 'surfaceSession.sessionId': session.sessionId }).lean();
+    const trace = saved.surfaceSession.hermesRuntime.toolTrace;
+    expect(trace).toEqual([{ profile: 'nestor', channel: 'text', tool: 'lookup', outcome: 'returned',
+      turn: expect.stringMatching(/^[a-f0-9]{64}$/), call: expect.stringMatching(/^[a-f0-9]{64}$/) }]);
+    expect(JSON.stringify(trace)).not.toContain('private-');
+  } finally {
+    toolEventFixture = '';
+  }
 });
 
 test('family and open-model sessions cannot select Hermes', async () => {
