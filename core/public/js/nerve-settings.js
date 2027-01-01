@@ -57,12 +57,16 @@
     closeVoice=null;
   }
   async function checkSession() {
-    if (!data?.expiresAt || document.hidden) return;
+    if (document.hidden || (!data?.expiresAt && !closeVoice)) return;
     const cycle=epoch;
-    try { await read(api+'/session'); }
-    catch { if (epoch===cycle) lock('Accès expiré ou interrompu.'); }
+    try {
+      await read(api+'/session');
+      // An existing tab can regain focus after a SuperDad unlock in Nestor.
+      if (cycle===epoch && !data && closeVoice) await load(true);
+    } catch { if (cycle===epoch && data?.expiresAt) lock('Accès expiré ou interrompu.'); }
   }
   document.addEventListener('visibilitychange',checkSession);
+  root.addEventListener('focus',checkSession);
   async function lock(reason,offer=true) {
     stopAccess();
     ++epoch; clearTimeout(timer); message=''; reference=extra=null; filter=area=''; query=setting; selected=''; tab=setting?'technical':'overview'; pending = data = jobs = null; rows = []; changes = []; legacy.hidden = false;

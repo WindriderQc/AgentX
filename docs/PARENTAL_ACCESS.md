@@ -16,8 +16,10 @@ a trusted resolver. Native applications retain their own access rules.
 In the full profile, Core shows a small **SuperDad** badge for normal owner
 access on an unpinned browser. It remains visible in Super Dad's full-screen
 avatar, but not in Nestor Famille's full-screen scene. Leaving the Family
-scene restores the badge; navigation and settings are unchanged. The badge
-indicates access, not verified identity or the conversation's persona.
+scene restores the badge. In personal Nestor, when SuperDad is configured
+and no external owner resolver takes precedence, the badge opens the
+[settings unlock](NERVE_SETTINGS.md#access). It does not prove identity.
+The private recording uses the same settings-only session in both views.
 Pinned family browsers do not show it; temporary unlocks keep their expiry
 banner and **Relock** button instead.
 

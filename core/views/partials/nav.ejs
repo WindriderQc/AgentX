@@ -58,7 +58,24 @@
   </nav>
 </div>
 <% if (locals.service === 'core' && locals.agentxProfile === 'full' && locals.familyDevicePinned === false && !locals.familyUnlock) { %>
-  <span class="superdad-badge"<% if (locals.activePage === 'panel') { %> data-family-scene-badge<% } %> role="status" aria-label="SuperDad: full owner access on this browser" title="Full owner access on this browser">SuperDad</span>
+  <% if (locals.activePage === 'dad' && locals.householdControls && !locals.agentxResolveOwner && locals.ownerUnlock?.configured?.()) { %>
+    <button class="superdad-badge" type="button" disabled data-nestor-superdad aria-haspopup="dialog"
+      aria-controls="nestor-superdad" title="Accès aux réglages de Nerve Center">SuperDad</button>
+    <dialog id="nestor-superdad" aria-labelledby="nestor-access-title" lang="fr-CA">
+      <header><h2 id="nestor-access-title">Réglages de Nerve Center</h2>
+        <button type="button" data-close aria-label="Fermer">×</button></header>
+      <p role="status"></p>
+      <div data-capture></div>
+      <div data-actions hidden>
+        <a href="/nerve-center#sectionConfig" target="_blank" rel="noopener">Ouvrir les réglages ↗</a>
+        <button type="button" data-lock>Reverrouiller</button>
+      </div>
+    </dialog>
+    <script src="/js/nerve-superdad.js" defer></script>
+    <script src="/js/nestor-superdad.js" defer></script>
+  <% } else { %>
+    <span class="superdad-badge"<% if (locals.activePage === 'panel') { %> data-family-scene-badge<% } %> role="status" aria-label="SuperDad: full owner access on this browser" title="Full owner access on this browser">SuperDad</span>
+  <% } %>
 <% } %>
 <% if (locals.familyUnlock) { %>
   <div class="family-unlock-banner" role="status" data-family-unlock-until="<%= familyUnlock.until %>">

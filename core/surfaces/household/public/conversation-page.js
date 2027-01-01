@@ -912,12 +912,11 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   }
   const selectVoiceEngine = () => {
     if (!family && runtime?.localSpokenDialogue && !conversation.session && !engines.available(runtime, false).includes(preferredEngine) && !open.checked && selectedAgent()?.id === 'main') {
-      backendPicker.value = 'agentx';
-      restoreProfile(); describe();
+      backendPicker.value = 'agentx'; restoreProfile(); describe();
     }
   };
   const startVoice = options => {
-    if (options?.automatic && !microphoneWanted) return;
+    if ((options?.automatic && !microphoneWanted) || document.getElementById('nestor-superdad')?.open) return;
     selectVoiceEngine();
     stopPreview();
     preferences.lastVoice = chosenVoice(); savePreferences();
@@ -1017,6 +1016,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     hasCapture: drafts.hasCapture, removeCapture: drafts.removeCapture });
   const visit = family ? null : window.NestorGuidedVisit.mount({ host: app.querySelector('.conversation-toolbar'),
     onExpire: () => { if (document.hidden && !textBusy) { conversation.stop(true); void releaseOpen(); } } });
+  if (!family) window.mountNestorSuperDad?.({ conversation, stopPreview, busy: () => textBusy || visit?.active(), signal: voiceEvents.signal });
   ConversationSettings.watchVisibility({ conversation, eligible: family && autoStart, wanted: () => microphoneWanted,
     currentHost: () => voiceHost.isConnected, start: startVoice, signal: voiceEvents.signal, hide: () => {
       stopPreview();
