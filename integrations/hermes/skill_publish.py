@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import shutil
 import sys
 import uuid
 
@@ -17,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from profile_changes.review import atomic, canonical
 from profile_changes.runtime import Gateway
 from skill_release import verify, sha, hashes, read_tree
+from skill_catalog import fingerprint as package_hash
 
 
 def narrow(config, root, keep):
@@ -73,9 +75,19 @@ def plan(policy, stage, deployment, sheet, expected):
     return {p: pair for p, pair in changes.items() if pair[0] != pair[1]}
 
 
-def fingerprint(changes):
-    return sha(canonical({str(p): [sha(data) if data is not None else None for data in pair]
-                          for p, pair in changes.items()}))
+def fingerprint(changes, archives=()):
+    files = {str(p): [sha(data) if data is not None else None for data in pair]
+             for p, pair in changes.items()}
+    if archives:
+        files = dict(files=files, archives=[[str(a), str(b), digest] for a, b, digest in archives])
+    return sha(canonical(files))
+
+
+def check_move(src, dst, digest):
+    if (src.resolve(strict=True) != src or dst.parent.resolve(strict=True) != dst.parent
+            or not (src/'SKILL.md').is_file() or os.path.lexists(dst)
+            or package_hash(src/'SKILL.md') != digest):
+        raise ValueError('Archive changed or destination occupied')
 
 
 def replace(path, before, after):
@@ -87,8 +99,8 @@ def replace(path, before, after):
         atomic(path, after, (path.stat().st_mode & 0o777) if path.exists() else 0o600)
 
 
-def publish(gateway, changes, transaction, expected, validate):
-    if not changes or fingerprint(changes) != expected:
+def publish(gateway, changes, transaction, expected, validate, *, archives=()):
+    if not (changes or archives) or fingerprint(changes, archives) != expected:
         raise ValueError('Review the exact release first')
     transaction.mkdir(mode=0o700, exist_ok=False)
     row = dict(id=str(uuid.uuid4()), digest=expected, state='prepared', released=False)
@@ -104,6 +116,14 @@ def publish(gateway, changes, transaction, expected, validate):
             if (transaction / str(index)).read_bytes() != before:
                 raise ValueError('Backup verification failed')
     atomic(transaction/'paths.json', canonical([str(p) for p in changes]))
+    if archives:
+        atomic(transaction/'archives.json', canonical([[str(a), str(b), h] for a, b, h in archives]))
+        for i, (src, dst, digest) in enumerate(archives):
+            check_move(src, dst, digest)
+            copy = transaction/f'archive-{i}'
+            shutil.copytree(src, copy, symlinks=True)
+            if package_hash(copy/'SKILL.md') != digest:
+                raise ValueError('Archive backup verification failed')
     if not gateway.ready(True):
         record('busy')
         raise RuntimeError('Wait for the gateway to be idle')
@@ -113,7 +133,7 @@ def publish(gateway, changes, transaction, expected, validate):
         record('refused')
         raise RuntimeError('Maintenance lease unavailable')
     row['lease'] = lease
-    written = []
+    written, moved = [], []
     try:
         record('claimed')
         if not gateway.ready(True):
@@ -126,6 +146,10 @@ def publish(gateway, changes, transaction, expected, validate):
             for path, (before, after) in changes.items():
                 replace(path, before, after)
                 written.append(path)
+            for src, dst, digest in archives:
+                check_move(src, dst, digest)
+                src.rename(dst)
+                moved.append((src, dst, digest))
             validate(True)
             if not gateway.start():
                 raise RuntimeError('Startup failed')
@@ -133,6 +157,9 @@ def publish(gateway, changes, transaction, expected, validate):
             record('verified')
         except Exception:
             gateway.stop()
+            for src, dst, digest in reversed(moved):
+                check_move(dst, src, digest)
+                dst.rename(src)
             for path in reversed(written):
                 before, after = changes[path]
                 replace(path, after, before)
