@@ -131,7 +131,8 @@ function screenPolicy(catalog) {
   return (req, res, next) => {
     if (req.method === 'GET' && req.query.view === 'screen' && localPaths.has(req.path)) allowScreenFrame(res);
     // The WebXR station holds Nestor's conversation in a frame of its own origin (station-voice.js).
-    if (req.method === 'GET' && req.query.view === 'station' && req.path === '/dad') allowScreenFrame(res);
+    // The page keeps its navigation there: the conversation writes its runtime state into it.
+    if (req.method === 'GET' && req.query.view === 'station' && req.path === '/dad') { allowScreenFrame(res); res.locals.showNav = true; }
     const allowedOrigins = req.path === '/panel' ? familyOrigins : origins;
     if (req.method === 'GET' && ['/dad', '/voice', '/voix', '/voice.html', '/panel'].includes(req.path) && allowedOrigins.length) {
       const policy = res.getHeader('Content-Security-Policy');

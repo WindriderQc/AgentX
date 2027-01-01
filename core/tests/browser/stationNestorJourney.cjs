@@ -11,6 +11,7 @@ const path = require('node:path');
 const express = require('express');
 const { chromium } = require(process.env.AGENTX_PLAYWRIGHT_MODULE || 'playwright');
 const { createScreenServices, screenPolicy } = require('../../surfaces/household/screen-services');
+const { householdPage } = require('../../src/ui/productShell');
 const { generatedPersonas, snapshot } = require('../../surfaces/household/persona-catalog');
 
 const { STATION_TEST_DIST, STATION_XR_EMULATOR, STATION_NESTOR_OUTPUT: output } = process.env;
@@ -43,8 +44,8 @@ function serve(upstream) {
   app.use((_req, res, next) => { res.set({ 'X-Frame-Options': 'DENY', 'Content-Security-Policy': POLICY }); next(); });
   require('../../surfaces/diskx/station').register({ app, env: { STATION_MODULE_URL: upstream + '/station.html' } });
   app.use(screenPolicy(createScreenServices({ app, env: {} })));
-  app.get('/dad', (_req, res) => res.type('html').send(fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
-    .replace('<!-- product-navigation -->', '<span id="runtimePill"></span>')));
+  app.locals.agentxProfile = 'full';
+  app.get('/dad', householdPage(app, path.join(publicDir, 'index.html')));
   for (const name of ['voice-capture-worklet', 'voice-capture', 'browser-conversation'])
     app.get(`/assets/household/${name}.js`, (_req, res) => res.sendFile(path.join(core, 'public/js/voice', name + '.js')));
   app.use('/assets/household', express.static(publicDir));
@@ -122,7 +123,8 @@ function serve(upstream) {
     await page.evaluate(() => window.testHeadset.activeSession?.end());
     await mood('off');
     assert.equal(await frame.evaluate(() => document.getElementById('conversationPresence').dataset.state), 'paused');
-    assert.match(await page.textContent('#station-nestor'), /Parler à Nestor/);
+    // The button's words follow at the page's next frame.
+    await page.waitForFunction(() => /Parler à Nestor/.test(document.getElementById('station-nestor').textContent), null, { timeout: 3000 });
     const turns = seen.turns.length;
     await page.waitForTimeout(2500);
     assert.equal(seen.turns.length, turns, 'nothing is heard once closed');
