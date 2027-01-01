@@ -68,7 +68,10 @@ class ApprovalTests(unittest.TestCase):
             tokens = set_session_vars(platform="api_server", chat_id="42", session_key="unattended")
             context.set_current_session_key("unattended")
             try:
-                with patch.object(context, "_get_unattended_approval_mode", return_value="approve"):
-                    self.assertTrue(run())
+                self.assertTrue(gate._is_unattended_platform_approval_context())
+                self.assertEqual(context._get_unattended_approval_mode(), "approve")
+                self.assertTrue(run())
+                with patch.object(context, "_get_unattended_approval_mode", return_value="deny"):
+                    self.assertFalse(run())
             finally:
                 clear_session_vars(tokens)
