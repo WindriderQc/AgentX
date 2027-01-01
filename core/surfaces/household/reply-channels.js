@@ -42,6 +42,8 @@ const FAMILY_MATH_CONTRACT = 'Counting and additions up to 20 get Core\'s cube p
   + 'Core checks the formula and draws every point: explain aloud what the picture shows and what each slider changes, never list points, and do not claim the picture loaded. '
   + 'When a math card is on screen, its formula and current slider values come from the current presentation.';
 
+const PERSONAL_COMPOSITION = 'Choose the fewest useful <show> blocks in this same reply, in reading order (up to six for an overview). On follow-ups use the conversation and current screen to refocus, reorder or drop details. Lead with what matters now. Keep a comparison beside its requested reference by placing them consecutively in either order. Use only supported facts. For voice alone omit all blocks.';
+
 const VIDEO_GUIDANCE = 'Personal Nestor can show and play YouTube videos. Core lists public matches and the browser waits for the user’s choice. '
   + 'Use the available video tools on request. Never claim playback started.';
 
@@ -55,7 +57,7 @@ function contract({ family = false, math = !family, imageSources = [], personalV
   const instruction = presentationInstruction({
     family, secrets: !family, pages, imageSources, math: math ? family ? FAMILY_MATH_CONTRACT : MATH_CONTRACT : ''
   });
-  return [instruction, personalVideo && !family && VIDEO_GUIDANCE, pages && pageInstructions(pageCatalog, family)].filter(Boolean).join(' ');
+  return [instruction, !family && PERSONAL_COMPOSITION, personalVideo && !family && VIDEO_GUIDANCE, pages && pageInstructions(pageCatalog, family)].filter(Boolean).join(' ');
 }
 
 function pageInstructions(pageCatalog, family) {

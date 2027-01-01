@@ -237,7 +237,51 @@ async function journey({ context, origin, family, sample, capture, measure, comp
     report.reader = { frame, dock };
     await capture('family', page);
   } else {
+    if (compare) {
+      const group = board.locator('.reply-member');
+      const order = () => group.evaluateAll(cards => cards.sort((a, b) => {
+        const x = a.getBoundingClientRect(), y = b.getBoundingClientRect();
+        return x.top - y.top || x.left - y.left;
+      }).map(card => card.dataset.kind));
+      await send('priorite');
+      await group.locator('img').evaluate(img => img.decode());
+      assert.deepEqual(await order(), ['table', 'page', 'image', 'list']);
+      assert.equal(await board.locator('.reply-member[data-selected=true]').getAttribute('data-kind'), 'table');
+      await group.locator('.comparison-toggle').first().click();
+      await group.locator('.checklist-toggle').click();
+      await group.getByRole('checkbox').first().check();
+      await group.frameLocator('iframe').getByRole('textbox').fill('Conserver');
+      report.priority = await compare(page, board, [2160, 1200]);
+      assert.equal(report.priority.decision, 'review');
+      await board.evaluate(node => {
+        node.scrollIntoView({ block: 'start' });
+        node.querySelector('.display-board-list').scrollTop = 0;
+      });
+      await capture('priority', page);
+      await send('inverse');
+      assert.deepEqual(await order(), ['list', 'page', 'table']);
+      const first = await reader.boundingBox(), second = await table.boundingBox();
+      assert.ok(Math.abs(first.y - second.y) < 1 && first.x + first.width <= second.x);
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.deepEqual(await order(), ['list', 'page', 'table']);
+      assert.ok((await reader.boundingBox()).y < (await table.boundingBox()).y);
+      const frame = reader.locator('iframe');
+      assert.ok(Math.abs((await frame.boundingBox()).height - 844 * .65) < 1, 'keep native phone height');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.setViewportSize(report.viewport);
+      await send('preparer');
+      assert.deepEqual(await order(), ['list', 'table']);
+      await group.locator('.comparison-toggle').first().click();
+      await group.locator('.checklist-toggle').click();
+      await group.getByRole('checkbox').first().check();
+      report.checklist = await compare(page, board, [1920, 1080]);
+      assert.equal(report.checklist.decision, 'review');
+      assert.equal(calls.length, 4);
+    }
     await send('liste');
+    assert.equal(await board.locator('.reply-member, .reference-lead').count(), 0);
+    assert.equal(await board.getAttribute('data-pair'), null);
+    assert.equal(calls.length, compare ? 5 : 2);
     const items = list.locator('ul.flow-list');
     await items.waitFor();
     await list.locator('.checklist-toggle').click();

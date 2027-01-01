@@ -98,8 +98,8 @@ async function study(page, items) {
 }
 
 // Ablate only the side-by-side placement, keeping all data and controls.
-// Compare the four-card reply against the same cards with full-width rows.
-async function compareOverview(page, board) {
+// Compare the current reply against the same cards with full-width rows.
+async function compareOverview(page, board, validationSize = [2560, 1080]) {
   const before = page.viewportSize();
   const check = async ([width, height]) => {
     await page.setViewportSize({ width, height });
@@ -107,15 +107,19 @@ async function compareOverview(page, board) {
       await document.fonts.ready;
       const cards = [...region.querySelectorAll('.reply-member')];
       const frame = region.querySelector('.reply-member iframe');
-      const input = frame.contentDocument.querySelector('input');
+      const input = frame?.contentDocument.querySelector('input');
+      if (!frame && cards.length !== 2) throw Error('Missing overview reader');
       const selected = region.querySelector('.reply-member [type=checkbox]:checked');
       const pair = region.dataset.pair;
       const sample = () => {
         const boxes = cards.map(card => card.getBoundingClientRect());
         const vetoes = [];
-        if (frame.getBoundingClientRect().height < 348 || frame.contentDocument !== input.ownerDocument
-          || input.value !== 'Conserver' || !selected?.checked || !region.contains(selected)
-          || region.querySelectorAll('[data-highlighted=true]').length !== 5) vetoes.push('state or reader');
+        if (frame && (frame.getBoundingClientRect().height < 348 || frame.contentDocument !== input.ownerDocument
+          || input.value !== 'Conserver')) vetoes.push('reader');
+        if (!selected?.checked || !region.contains(selected)
+          || region.querySelectorAll('.reply-member [data-highlighted=true]').length !== 5) vetoes.push('state');
+        if (cards.some(card => [...card.querySelectorAll('li, .nestor-comparison')].some(el =>
+          el.scrollWidth > el.clientWidth + 1 || (el.matches('li') && el.getBoundingClientRect().height < 44)))) vetoes.push('readability');
         if (document.documentElement.scrollWidth > innerWidth || cards.some(card =>
           card.scrollWidth > card.clientWidth + 1 || !card.clientWidth)) vetoes.push('overflow');
         const height = Math.ceil(Math.max(...boxes.map(b => b.bottom)) - Math.min(...boxes.map(b => b.top)));
@@ -137,7 +141,7 @@ async function compareOverview(page, board) {
   try {
     const training = [];
     for (const size of [[3840, 1600], [3840, 2160]]) training.push(await check(size));
-    const validation = training.every(passes) ? await check([2560, 1080]) : null;
+    const validation = training.every(passes) ? await check(validationSize) : null;
     return { training, validation, decision: validation && passes(validation) ? 'review' : 'retain' };
   } finally { await page.setViewportSize(before); }
 }

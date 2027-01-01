@@ -42,14 +42,32 @@ test('partial blocks, companion replies and links without frames stay native', (
 });
 test('only pair adjacent comparisons and readers on complete rows, clear pairing on exit', () => {
   const ui = load(JSON.stringify(plan));
-  const region = { dataset: {} };
+  let lead;
+  const region = { dataset: {}, querySelector: () => lead };
   const pair = (...names) => {
-    ui.arrange(region, names.map(openui => ({ dataset: { openui } })));
+    ui.arrange(region, names.map((openui, index) => ({
+      dataset: { openui }, index, classList: {
+        add() { lead = { index, classList: this }; },
+        remove() { lead = undefined; }
+      }
+    })));
     return region.dataset.pair;
   };
   assert.equal(pair('columns', 'gallery', 'comparison', 'reader'), 'reference');
   assert.equal(pair('reader', 'comparison'), 'reference');
-  assert.equal(pair('gallery', 'comparison', 'reader'), undefined);
+  assert.equal(pair('comparison', 'columns'), 'reference');
+  assert.equal(pair('columns', 'comparison'), 'reference');
+  assert.equal(pair('columns', 'comparison', 'gallery'), undefined);
+  assert.equal(pair('comparison', 'gallery'), undefined);
+  assert.equal(pair('comparison', 'reader', 'gallery', 'columns'), 'reference');
+  assert.equal(pair('gallery', 'comparison', 'reader'), 'reference');
+  assert.equal(lead.index, 0);
+  assert.equal(pair('columns', 'gallery', 'columns', 'reader', 'comparison', 'gallery'), 'reference');
+  assert.equal(lead.index, 2);
+  assert.equal(pair('reader', 'gallery', 'comparison'), undefined);
+  assert.equal(lead, undefined);
+  assert.equal(pair('comparison', 'reader', 'reader'), undefined);
+  assert.equal(pair('comparison', 'reader', undefined), undefined);
   assert.equal(pair('reader', 'gallery'), undefined);
   assert.equal(pair('gallery', 'gallery'), 'gallery');
   pair();

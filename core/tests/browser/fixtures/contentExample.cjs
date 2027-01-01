@@ -16,6 +16,11 @@ function example(family, { plain = false, voice = false } = {}) {
     : { id: 'dad-day', label: 'Ma journée', href: '/dad/day', mode: 'frame' }]);
   const page = '<show kind="page">' + (family ? 'iss' : 'dad-day') + '</show>';
   const prompts = { liste: list(names), image, comparaison: table, page, ensemble: [list(names.slice(0, 6)), image, table, page].join(' ') };
+  if (!family) {
+    prompts.priorite = [table, page, image, list(names.slice(0, 6))].join(' ');
+    prompts.inverse = [list(names.slice(0, 6)), page, table].join(' ');
+    prompts.preparer = [list(names.slice(0, 6)), table].join(' ');
+  }
   if (family && voice) prompts.passages = image + ' ' + page;
   if (plain) {
     prompts.liste = '<show kind="list" title="À emporter">' + names.join('\n') + '</show>';
