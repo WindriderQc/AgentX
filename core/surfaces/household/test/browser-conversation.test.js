@@ -2028,6 +2028,69 @@ test('the holding phrase heard back is echo: it neither interrupts nor replaces 
   h.conversation.stop();
 });
 
+test('the holding phrase changes from one slow turn to the next, and none claims work', async () => {
+  const spoken = []; let slow;
+  const h = harness({ holdingDelayMs: 5, turn: () => (slow = deferred()).promise,
+    async synthesize(reply) { spoken.push(reply.text); return new ArrayBuffer(4); } });
+  await h.conversation.start({ language: 'fr' });
+  for (let turn = 0; turn < 3; turn += 1) {
+    const exchange = h.say(); await nextTimer(); await nextTimer();
+    slow.resolve({ text: 'Voici.' }); await exchange;
+  }
+  assert.deepEqual(spoken, ['Un petit instant…', 'Voici.', 'Donne-moi un moment…', 'Voici.', 'Un petit instant…', 'Voici.']);
+  h.conversation.stop();
+  for (const language of ['fr', 'en']) for (const index of [0, 1]) {
+    const phrase = holdingPhrase(language, index);
+    assert.equal(isSpokenEcho(phrase, phrase), true, phrase);
+    assert.doesNotMatch(phrase, /regarde|cherche|vérifie|consulte|travaille|check|look|search|work/i);
+  }
+});
+
+test('a surface can let a spoken notice stand in for the timed phrase, before or after it is due', async () => {
+  for (const noticeDelay of [0, 15]) {
+    const slow = deferred(), played = [], requests = [];
+    const h = harness({ holdingDelayMs: 8, holdingYieldsToNotice: true,
+      turn(_session, _text, _signal, _delta, { onNotice }) {
+        setTimeout(() => onNotice('J’ai besoin de ton accord.'), noticeDelay);
+        return slow.promise;
+      },
+      // The phrase's voice is still being prepared when the later notice arrives.
+      synthesize(reply, signal) {
+        requests.push(reply.text);
+        if (reply.text !== 'Un petit instant…') return Promise.resolve(reply.text);
+        return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
+      } });
+    h.audio.play = async bytes => { played.push(bytes); };
+    await h.conversation.start({ language: 'fr' }); const exchange = h.say();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(played, ['J’ai besoin de ton accord.']);
+    assert.equal(requests.includes('Un petit instant…'), noticeDelay > 0);
+    slow.resolve({ text: 'Voici la réponse.' }); await exchange;
+    assert.deepEqual(played, ['J’ai besoin de ton accord.', 'Voici la réponse.']);
+    h.conversation.stop();
+  }
+});
+
+test('a real consultation is still announced after the timed phrase, and the phrase never follows it', async () => {
+  for (const reactionFirst of [false, true]) {
+    const slow = deferred(), spoken = []; let react;
+    const h = harness({ holdingDelayMs: 5,
+      turn(_session, _text, _signal, _delta, { onReaction }) { react = onReaction; if (reactionFirst) react('Je vais consulter Observer.'); return slow.promise; },
+      async synthesize(reply) { spoken.push(reply.text); return new ArrayBuffer(4); } });
+    await h.conversation.start({ language: 'fr' }); const exchange = h.say();
+    await nextTimer(); await nextTimer();
+    if (!reactionFirst) { react('Je vais consulter Observer.'); await nextTimer(); }
+    slow.resolve({ text: 'Voici sa réponse.' }); await exchange;
+    assert.deepEqual(spoken, [...(reactionFirst ? [] : ['Un petit instant…']), 'Je vais consulter Observer.', 'Voici sa réponse.']);
+    h.conversation.stop();
+  }
+});
+
+test('the personal page waits five seconds before its phrase; Family keeps none', () => {
+  const page = require('node:fs').readFileSync(require.resolve('../public/conversation-page.js'), 'utf8');
+  assert.match(page, /holdingDelayMs: family \? null : 5000, holdingYieldsToNotice: true,/);
+});
+
 test('the brief bilingual holding notice remains distinguishable from a valid short answer', () => {
   for (const language of ['fr', 'en']) {
     const notice = holdingPhrase(language);
