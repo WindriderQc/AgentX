@@ -7,7 +7,7 @@ const { spawnSync } = require('node:child_process');
 function testFiles(directory) {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
     const filename = path.join(directory, entry.name);
-    return entry.isDirectory() ? testFiles(filename) : entry.name.endsWith('.test.js') ? [filename] : [];
+    return entry.isDirectory() ? testFiles(filename) : /\.test\.[cm]?js$/.test(entry.name) ? [filename] : [];
   }).sort();
 }
 
