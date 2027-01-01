@@ -273,3 +273,13 @@ an array of call, profile, channel, turn, tool, receipt (digest) and outcome
 Never import a projection from a prompt, tool output or caller header. Reused
 IDs and mismatched evidence become conflicts. This is an on-demand audit,
 not a replacement for domain receipts or the global usage counters.
+
+### Reviewable profile changes
+
+The optional [profile operator](profile_changes/README.md) handles a single
+existing file per owner decision. Keep it outside the chat namespace.
+For a local, read-only inventory, run `python3 -B skill_catalog.py ACTIVE BUNDLED OPTIONAL`
+from this directory. Pass the three skill directories for the same release.
+A former entry was seeded according to the native manifest. Unattributed
+copies remain local pending review. Fingerprints cover all regular assets,
+including references. Preserve duplicate names for manual reconciliation.

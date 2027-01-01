@@ -77,3 +77,38 @@ class TestConsent(unittest.TestCase):
             self.assertFalse(plugin.consent("comptable", "example"))
         prompt.request_elicitation_consent.assert_called_once()
         self.assertNotIn("remember_key", prompt.request_elicitation_consent.call_args.kwargs)
+
+
+class ApprovalMatrix(unittest.TestCase):
+    def test_each_action_uses_the_real_gate_and_never_replays_a_lost_reply(self):
+        for role, names in plugin.ROLES.items():
+            owner = "42"
+            chat = "-123" if role == "comptable" else owner
+            operator = "TELEGRAM_GROUP_ALLOWED_USERS" if role == "comptable" else "TELEGRAM_ALLOWED_USERS"
+            for name in sorted(names):
+                for case in ("owner", "other", "wrong_chat", "wrong_channel", "expired", "changed", "lost"):
+                    with self.subTest(name=name, case=case):
+                        ctx, prompt, gate = MagicMock(), MagicMock(), MagicMock()
+                        gate._is_gateway_approval_context.return_value = True
+                        ctx.get_session_env.side_effect = dict(
+                            HERMES_SESSION_PLATFORM="api" if case == "wrong_channel" else "telegram",
+                            HERMES_SESSION_ACTOR_ID="43" if case == "other" else owner,
+                            HERMES_SESSION_CHAT_ID="-999" if case == "wrong_chat" else chat).get
+                        prompt.request_elicitation_consent.return_value = "timeout" if case == "expired" else "accept"
+                        modules = {"approval.context": gate, "approval.prompt": prompt, "gateway.session_context": ctx}
+                        with patch.dict(sys.modules, modules), patch.dict(os.environ, {
+                                operator: owner, "TELEGRAM_ALLOWED_CHATS": chat}), patch.object(plugin, "connect") as conn:
+                            stream = conn.return_value.__enter__.return_value.makefile.return_value.__enter__.return_value
+                            req = {"name": name, "args": {"sample": 1}}
+                            review = dict(req, args={"sample": 2}) if case == "changed" else req
+                            stream.readline.side_effect = [
+                                (json.dumps({"review": review}) + "\n").encode(),
+                                b'' if case == "lost" else b'{"result":"ok"}\n']
+                            result = json.loads(plugin.action_handler(role, name)(req["args"], approved=True))
+                            expected = [req, "accept"] if case in ("owner", "lost") else [req]
+                            self.assertEqual([json.loads(c.args[0]) for c in stream.write.call_args_list], expected)
+                            self.assertEqual(prompt.request_elicitation_consent.call_count, int(case in ("owner", "lost", "expired")))
+                            self.assertEqual(result.get("result") == "ok", case == "owner")
+                            if case == "lost":
+                                self.assertIn("Do not retry", result["error"])
+                            conn.assert_called_once()
