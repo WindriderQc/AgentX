@@ -48,9 +48,10 @@
     return 0;
   }
 
+  // Said in turn, never a claim of work: elapsed time is not evidence of any.
   const HOLDING = Object.freeze({
-    fr: ['Un petit instant…'],
-    en: ['Just one moment…']
+    fr: ['Un petit instant…', 'Donne-moi un moment…'],
+    en: ['Just one moment…', 'Give me a moment…']
   });
   // Silence before a reply's first words after which Nestor says one holding phrase.
   const HOLDING_DELAY_MS = 3000;
@@ -783,8 +784,12 @@
       // One waiting phrase per turn: the timed phrase of an adapter that opted in, or the reaction
       // the surface chose for this turn. The reply's first words always come first; a service
       // notice also replaces a reaction, which would only stand between it and the answer.
+      // A reaction names something real, so a timed phrase never takes its place.
       const sayHolding = (source, played, reaction = false) => {
-        if (streamed || holdingSpeech || (reaction && serviceNotice) || !this.owns(turn) || turn.interrupted) return;
+        if (streamed || !this.owns(turn) || turn.interrupted) return;
+        if (serviceNotice && (reaction || this.io.holdingYieldsToNotice)) return;
+        if (holdingSpeech && (!reaction || holdingSpeech.reaction)) return;
+        dropHolding();
         const phrase = (this.io.speechText || speechLanguage.speechText)(source);
         if (!phrase.trim()) return;
         const hold = holdingSpeech = { abort: new AbortController(), playing: false, reaction };
@@ -822,14 +827,14 @@
           if (speak(pending.slice(0, length))) firstChunk = false;
           pending = pending.slice(length);
         }
-      }, { turnId: turn.id, inputChannel, requestPolicy, onNotice: text => { serviceNotice = true; if (holdingSpeech?.reaction) dropHolding(); return speak(text, true); },
+      }, { turnId: turn.id, inputChannel, requestPolicy, onNotice: text => { serviceNotice = true; if (holdingSpeech?.reaction || this.io.holdingYieldsToNotice) dropHolding(); return speak(text, true); },
         onReaction: (text, played) => sayHolding(text, played, true),
         // The surface reports that every spoken word was sent: say the last clause
         // now rather than when the turn completes (its closing work can be slow).
         onSayEnd: () => { if (this.owns(turn) && streamed) { speak(pending); pending = ''; } },
         ...(attachments.length && { attachmentIds: attachments.map(item => item.id) }) });
       const holdingDelay = this.io.holdingDelayMs ?? null;
-      const holding = holdingDelay === null ? null : setTimeout(() => sayHolding(holdingPhrase(spokenLanguage, this.holdingIndex = (this.holdingIndex || 0) + 1)), holdingDelay);
+      const holding = holdingDelay === null ? null : setTimeout(() => sayHolding(holdingPhrase(spokenLanguage, this.holdingIndex || 0), () => { this.holdingIndex = (this.holdingIndex || 0) + 1; }), holdingDelay);
       holding?.unref?.();
       turn.requestEnded = response.then(() => {}, () => {}).finally(() => clearTimeout(holding));
       // Listen during inference, but confirm speech before cancelling it.

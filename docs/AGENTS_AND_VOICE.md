@@ -635,9 +635,12 @@ notice; repeated discovery events do not restart its delay. Other useful tool
 and team handoff notices retain their existing immediate behavior.
 
 The loop speaks clauses and prepares at most one ahead. Timed holding phrases
-are off by default, including Household: elapsed time is not evidence
+are off by default, including Family: elapsed time is not evidence
 of delegated work. An adapter may opt in with `holdingDelayMs`; available text
-drops a phrase that has not started. `say_end` flushes the last clause before a
+drops a phrase that has not started. The personal Nestor page opts in at five
+seconds after the request: he says one short neutral phrase per turn, which
+never claims work. `holdingYieldsToNotice` keeps it silent once a notice was
+spoken; a real consultation is still announced after it. `say_end` flushes the last clause before a
 Household turn's remaining completion work. One selected language applies throughout a turn, including notices
 and holding phrases. Nestor and Family browser conversations default to Quebec
 French (`fr`, browser locale `fr-CA`); English requires an explicit selection.
