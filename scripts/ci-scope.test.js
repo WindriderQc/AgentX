@@ -2,6 +2,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { scope, runsJob, CORE_ASSET_CONSUMERS } = require('./ci-scope.cjs');
 
 const sorted = set => [...set].sort();
@@ -83,4 +87,21 @@ test('the prepared weather journey covers both services and shared contracts', (
   assert.equal(runsJob('data', data, 'tests'), true);
   assert.match(require('../package.json').scripts['setup:integrations'], /npm ci --prefix data/);
   assert.match(require('../package.json').scripts['test:integrations'], /node --test test\/prepared-weather-journey\.test\.cjs/);
+});
+
+test('a merge to main runs every job: the workflow starts on that push and the scope has no base', () => {
+  const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ci.yml'), 'utf8');
+  assert.match(workflow, /^ {2}push:\r?\n {4}branches: \[main\]\r?$/m);
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-scope-'));
+  try {
+    for (const job of ['core', 'benchmark', 'rag', 'data', 'compose']) {
+      const output = path.join(directory, job);
+      execFileSync(process.execPath, [path.join(__dirname, 'ci-scope.cjs')], {
+        env: { ...process.env, CI_SCOPE_JOB: job, CI_SCOPE_BASE: '', GITHUB_OUTPUT: output }, stdio: 'ignore'
+      });
+      assert.equal(fs.readFileSync(output, 'utf8'), 'run=true\n', job);
+    }
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });

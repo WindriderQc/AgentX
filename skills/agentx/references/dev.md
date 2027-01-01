@@ -59,7 +59,10 @@ database. Some suites need Mongo even when they look pure; a failure at the
 Mongo hook is a test-setup problem, not a product defect. Wait for completed
 results and quote the exact command and outcome. CI (`agentx-ci`) runs only the
 scopes your diff touches (`scripts/ci-scope.cjs`): Core Jest in shards, surfaces
-and integrations, Python and voice tests, plus the other services.
+and integrations, Python and voice tests, plus the other services. After a
+merge it runs every scope on `main`. A new test file must be reached by a CI
+launcher: `npm run test:shared` fails otherwise and names the file
+(`scripts/test-file-coverage.cjs`).
 
 Live checks are different: anything that calls a model, loads one, runs
 Benchmark/Profiler, renders images or holds shared compute goes through the
