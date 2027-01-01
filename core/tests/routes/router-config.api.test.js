@@ -107,19 +107,19 @@ jest.mock('../../src/services/modelRouterConfig', () => ({
     mockResetConfigState();
     return mockGetTaskConfigState();
   }),
-  resetTaskModelOverride: jest.fn(async (taskType) => {
-    delete mockOverrides[taskType];
-    mockEffectiveTaskModels[taskType] = mockClone(mockDefaultTaskModels[taskType]);
+  applyTaskModelChanges: jest.fn(async (changes) => changes.map(([taskType, entry]) => {
+    if (entry?.resetToDefault === true) {
+      delete mockOverrides[taskType];
+      mockEffectiveTaskModels[taskType] = mockClone(mockDefaultTaskModels[taskType]);
+    } else {
+      mockOverrides[taskType] = {
+        model: entry.model,
+        host: entry.host
+      };
+      mockEffectiveTaskModels[taskType] = mockClone(mockOverrides[taskType]);
+    }
     return mockGetTaskConfigState()[taskType];
-  }),
-  saveTaskModelOverride: jest.fn(async (taskType, entry) => {
-    mockOverrides[taskType] = {
-      model: entry.model,
-      host: entry.host
-    };
-    mockEffectiveTaskModels[taskType] = mockClone(mockOverrides[taskType]);
-    return mockGetTaskConfigState()[taskType];
-  })
+  }))
 }));
 
 jest.mock('../../src/services/ragServiceClient', () => ({

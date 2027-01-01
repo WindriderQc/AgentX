@@ -677,6 +677,40 @@ describe('Nerve Center API Routes', () => {
       expect(reset.body.data.isOverride).toBe(false);
       expect(reset.body.data.effective).toEqual(ORIGINAL_TASK_MODELS.quick_chat);
     });
+
+    it.each([
+      ['an unknown host', 'quick_chat', { model: 'patched:1b', host: 'no-such-host' }, 400],
+      ['a missing model', 'quick_chat', { host: 'tertiary' }, 400],
+      ['an unknown task', 'no-such-task', { model: 'patched:1b', host: 'tertiary' }, 404],
+      ['an unknown task to reset', 'no-such-task', { resetToDefault: true }, 404],
+      ['the rebuild-only embeddings task', 'embeddings', { model: 'patched:1b', host: 'tertiary' }, 409]
+    ])('releases the lease when validation refuses %s', async (_label, taskType, body, status) => {
+      const RouterTaskConfig = require('../../models/RouterTaskConfig');
+      RouterTaskConfig.findOneAndUpdate.mockClear();
+      RouterTaskConfig.deleteOne.mockClear();
+
+      await http.request.put(`/api/nerve-center/inference/routing-config/${taskType}`).send(body).expect(status);
+
+      expect(RouterTaskConfig.findOneAndUpdate).not.toHaveBeenCalled();
+      expect(RouterTaskConfig.deleteOne).not.toHaveBeenCalled();
+      expect(runtimeCoordinationService.release).toHaveBeenCalledTimes(1);
+      expect(runtimeCoordinationService.markMaintenanceUnknown).not.toHaveBeenCalled();
+    });
+
+    it('keeps the quarantine when the write itself fails', async () => {
+      const RouterTaskConfig = require('../../models/RouterTaskConfig');
+      RouterTaskConfig.findOneAndUpdate.mockRejectedValueOnce(new Error('connection closed before the write was acknowledged'));
+
+      await http.request
+        .put('/api/nerve-center/inference/routing-config/quick_chat')
+        .send({ model: 'patched:1b', host: 'tertiary' })
+        .expect(500);
+
+      expect(runtimeCoordinationService.release).not.toHaveBeenCalled();
+      expect(runtimeCoordinationService.markMaintenanceUnknown).toHaveBeenCalledWith(expect.objectContaining({
+        reason: 'connection closed before the write was acknowledged'
+      }));
+    });
   });
 
   // ════════════════════════════════════════════════════════════════════════

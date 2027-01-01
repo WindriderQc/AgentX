@@ -20,8 +20,7 @@ const {
   HOSTS,
   TASK_MODELS,
   buildRouterConfigPayload,
-  resetTaskModelOverride,
-  saveTaskModelOverride
+  applyTaskModelChanges
 } = require('../src/services/modelRouterConfig');
 const hostPrefService = require('../src/services/hostPreferenceService');
 const { modelsMatch } = require('../src/helpers/modelNameNormalization');
@@ -492,12 +491,10 @@ router.get('/inference/routing-config', async (_req, res) => {
 router.put('/inference/routing-config/:taskType', async (req, res) => {
   try {
     const { taskType } = req.params;
-    const state = await runRuntimeMutation({
+    const [state] = await runRuntimeMutation({
       principal: requestPrincipal(req),
       scope: `router-task-config:${taskType}`
-    }, () => req.body?.resetToDefault === true
-      ? resetTaskModelOverride(taskType)
-      : saveTaskModelOverride(taskType, req.body || {}));
+    }, ({ refuseBeforeEffect }) => applyTaskModelChanges([[taskType, req.body || {}]], { refuseBeforeEffect }));
 
     logger.info('[NerveCenter] inference routing-config updated', { taskType });
 

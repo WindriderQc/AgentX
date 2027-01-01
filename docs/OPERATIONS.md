@@ -583,6 +583,14 @@ leases wait everywhere until `POST …/maintenance-leases/:leaseId/recover`
 reconciles it. The other pin routes, restore and reload still take global
 maintenance.
 
+Changing task routes (`PUT /api/router/config`,
+`PUT /api/router/config/tasks/:taskType` and
+`PUT /api/nerve-center/inference/routing-config/:taskType`) takes global
+maintenance. Every change in the request is validated before the first write.
+An unknown task or host, an invalid target or the rebuild-only embeddings task
+refuses the whole request, writes nothing and releases the lease. A failure
+once a write has started leaves the lease `UNKNOWN`.
+
 A refusal stops with exit code 4 without touching a container and names each
 blocker (kind, id, hosts, owner, start, reason) with its clean cancel route:
 the Profiler panel or `POST /api/profiler/pipeline/profile/:profileId/cancel`,

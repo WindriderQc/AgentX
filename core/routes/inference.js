@@ -21,7 +21,7 @@ const { resolveTarget } = require('../src/helpers/ollamaUtils');
 const { normalizeHostUrl, validateHostUrl, getHostUrls, hostUrlKey } = require('../src/helpers/ollamaHostConfig');
 const { requireTypedConfirmation } = require('../src/helpers/typedConfirmation');
 const { runRuntimeMutation } = require('../src/services/runtimeMutationLeaseService');
-const { HOSTS, buildRouterConfigPayload, ensureTaskModelOverridesLoaded, getDefaultTaskModels, getModelForTask, resolvePreferredTaskEntry, getRoutingConfigVersion, resetAllTaskModelOverrides, resetTaskModelOverride, saveTaskModelOverride } = require('../src/services/modelRouterConfig');
+const { HOSTS, buildRouterConfigPayload, ensureTaskModelOverridesLoaded, getDefaultTaskModels, getModelForTask, resolvePreferredTaskEntry, getRoutingConfigVersion, resetAllTaskModelOverrides, applyTaskModelChanges } = require('../src/services/modelRouterConfig');
 const { getRoutingStatus, classifyQuery, getModelHealth, getAllModelsHealth, getTargetForModel, recordInference, resolveHostKey } = require('../src/services/modelRouter');
 const { getRagServiceClient } = require('../src/services/ragServiceClient');
 const { emit: emitBuddyEvent } = require('../src/services/buddyEvents');
@@ -582,20 +582,12 @@ router.put('/router/config', async (req, res) => {
     try {
       const { taskModels } = req.body || {};
 
+      // A change refused by validation wrote nothing: the lease is released.
       await runRuntimeMutation({
         principal: requestPrincipal(req),
         scope: 'router-task-config:bulk-update'
-      }, async () => {
-        if (taskModels && typeof taskModels === 'object') {
-          for (const [taskType, entry] of Object.entries(taskModels)) {
-            if (entry?.resetToDefault === true) {
-              await resetTaskModelOverride(taskType);
-            } else {
-              await saveTaskModelOverride(taskType, entry);
-            }
-          }
-        }
-      });
+      }, ({ refuseBeforeEffect }) => applyTaskModelChanges(
+        taskModels && typeof taskModels === 'object' ? Object.entries(taskModels) : [], { refuseBeforeEffect }));
 
       res.json({
         status: 'success',
@@ -626,12 +618,10 @@ router.get('/router/config/defaults', async (_req, res) => {
 router.put('/router/config/tasks/:taskType', async (req, res) => {
     try {
         const { taskType } = req.params;
-        const state = await runRuntimeMutation({
+        const [state] = await runRuntimeMutation({
             principal: requestPrincipal(req),
             scope: `router-task-config:${taskType}`
-        }, () => req.body?.resetToDefault === true
-            ? resetTaskModelOverride(taskType)
-            : saveTaskModelOverride(taskType, req.body || {}));
+        }, ({ refuseBeforeEffect }) => applyTaskModelChanges([[taskType, req.body || {}]], { refuseBeforeEffect }));
 
         res.json({
             status: 'success',
