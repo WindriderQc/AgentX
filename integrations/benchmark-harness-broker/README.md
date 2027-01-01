@@ -67,6 +67,13 @@ executor accepts only a matching local reply. The client compares turns,
 tool calls and token counts with Core's closed budget. A cloud native agent
 cannot use this profile.
 
+Hermes answers a call to an unknown tool with an error. The worker does the same
+when a call has no `path`, leaves the workspace or carries an argument missing
+from the tool's schema. Such a call never runs. The model can correct it, and it
+still counts towards the turn, tool-call and token limits. The receipt lists the
+refusals in `toolErrors` as tool, reason and count, without arguments. A failed or
+timed-out cell returns them in `failure.toolErrors`.
+
 ### Verify one repository cell
 
 Reserve the host and service window in the heavy-work queue first. From the
@@ -100,7 +107,8 @@ Each round needs its own batch id and attempt number. It holds the host for ever
 cell, then releases it once. A failed hidden test, truncated reply, exhausted
 budget or timeout is recorded against its arm. Any other error stops the round,
 because it says nothing about the model. Reconcile that round before starting
-another with a new attempt number.
+another with a new attempt number. Each cell lists its refused tool calls, and the
+summary counts them by reason for each arm.
 
 The summary compares complete pairs only. It refuses mixed targets, fixture
 versions or parameters and lists batches without a `verified` event. Attempts on

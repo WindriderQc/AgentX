@@ -19,4 +19,11 @@ describe('benchmark image scripts', () => {
             expect(fs.existsSync(path.resolve(__dirname, '..', '..', 'scripts', file))).toBe(true);
         }
     );
+
+    test('scripts the broker guide runs inside Benchmark ship in the image', () => {
+        const guide = fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'integrations', 'benchmark-harness-broker', 'README.md'), 'utf8');
+        const files = new Set([...guide.matchAll(/^node scripts\/(\S+\.js)/gm)].map(([, file]) => file));
+        expect(files).toContain('hermes-thinking-trial.js');
+        for (const file of files) expect(kept.some(pattern => pattern.test(file))).toBe(true);
+    });
 });

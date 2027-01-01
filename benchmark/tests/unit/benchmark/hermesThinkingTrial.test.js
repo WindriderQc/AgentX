@@ -1,6 +1,9 @@
 'use strict';
 
-const { trial } = require('../../../scripts/hermes-thinking-trial');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { summary, trial } = require('../../../scripts/hermes-thinking-trial');
 const { ARMS, DEFAULT_FIXTURES, exactPairedP, modelFailure, planCells, summarizeTrial } = require('../../../src/services/qualification/thinkingTrial');
 
 const host = 'http://candidate.test:11434';
@@ -109,6 +112,34 @@ test('the summary compares complete pairs and keeps incomplete ones visible', ()
     arms: { off: { cells: 3, passed: 2, outcomes: { tests_failed: 1, passed: 2 }, medianDurationMs: 1000 },
       on: { cells: 3, passed: 2, outcomes: { passed: 2, truncated: 1 }, totalDurationMs: 9000, outputTokens: 900 } },
     fixtures: { a: { pairs: 2, onlyOffPassed: 1, onlyOnPassed: 1 }, b: { pairs: 1, bothPassed: 1 } } });
+});
+
+test('refused tool calls are kept for passed and failed cells', async () => {
+  const refused = [{ tool: 'patch', code: 'PATH_MISSING', count: 2 }];
+  const outcomes = [
+    () => ({ receipt: { fingerprint: 'r', toolErrors: refused }, coreCellBudget: budget }),
+    () => { throw Object.assign(new Error('executor failed: HERMES_NATIVE_TURN_LIMIT'), { code: 'EXECUTOR_FAILED', coreCellBudget: budget, toolErrors: refused }); },
+    () => { throw Object.assign(new Error('failed'), { code: 'HARNESS_EXECUTION_FAILED', coreCellBudget: budget,
+      executionReceipt: { evidence: { tests: [{ status: 'failed' }] }, toolErrors: refused } }); },
+    () => ({ receipt: { fingerprint: 'r', toolErrors: [] }, coreCellBudget: budget })
+  ];
+  const { deps, events, cells } = setup(async () => outcomes.shift()());
+  await trial(args, deps);
+  expect(cells().map(cell => [cell.outcome, cell.toolErrors.length])).toEqual([['passed', 1], ['budget', 1], ['tests_failed', 1], ['passed', 0]]);
+  const { arms } = summarizeTrial(events);
+  expect([arms.off.refusedToolCalls, arms.on.refusedToolCalls]).toEqual([{ PATH_MISSING: 2 }, { PATH_MISSING: 4 }]);
+});
+
+test('the summary reads events out of a stream that also holds service logs', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'thinking-trial-'));
+  const file = path.join(directory, 'round.jsonl');
+  try {
+    const lines = [cell('a', 1, 'off', 'passed'), cell('a', 1, 'on', 'passed')].map(event => JSON.stringify(event));
+    fs.writeFileSync(file, ['2027-01-01 info: claim renewed', lines[0], '{"level":"info"}', lines[1], ''].join('\n'));
+    expect(summary([file])).toMatchObject({ pairs: 1, bothPassed: 1 });
+    fs.writeFileSync(file, lines[0].slice(0, -5));
+    expect(() => summary([file])).toThrow(SyntaxError);
+  } finally { fs.rmSync(directory, { recursive: true }); }
 });
 
 test('the summary refuses duplicates and mixed conditions', () => {

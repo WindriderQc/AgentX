@@ -14,7 +14,7 @@ const DEFAULT_FIXTURES = Object.freeze(['expression-evaluator', 'csv-stream-pars
   'json-patch-atomic', 'worker-plan-multifile', 'scheduler-dedup-refactor']);
 const FAILURES = Object.freeze({
   OUTPUT_TRUNCATED: 'truncated', TURN_LIMIT: 'budget', BUDGET_EXCEEDED: 'budget',
-  TOOL_DENIED: 'unfinished', RESULT_INVALID: 'unfinished', WORKER_FAILED: 'unfinished'
+  RESULT_INVALID: 'unfinished', WORKER_FAILED: 'unfinished'
 });
 
 // Alternate which arm goes first so cache warmth and drift favour neither.
@@ -63,6 +63,13 @@ function countPairs(pairs) {
   return counts;
 }
 
+// Count refused tool calls by reason. They cost a turn but do not end the cell.
+function countRefusals(cells) {
+  const counts = {};
+  for (const { code, count } of cells.flatMap(cell => cell.toolErrors || [])) counts[code] = (counts[code] || 0) + count;
+  return counts;
+}
+
 function summarizeArm(cells) {
   const passed = cells.filter(cell => cell.outcome === 'passed').length;
   const outcomes = {};
@@ -71,7 +78,8 @@ function summarizeArm(cells) {
   return { cells: cells.length, passed, passRate: passed / cells.length, wilson95: wilsonInterval(passed, cells.length),
     outcomes, medianDurationMs: median(cells.map(cell => cell.durationMs)),
     totalDurationMs: cells.reduce((sum, cell) => sum + cell.durationMs, 0),
-    outputTokens: total('outputTokens'), turns: total('turns'), toolCalls: total('toolCalls') };
+    outputTokens: total('outputTokens'), turns: total('turns'), toolCalls: total('toolCalls'),
+    refusedToolCalls: countRefusals(cells) };
 }
 
 // Read the event streams of several batches. Only complete pairs measured under

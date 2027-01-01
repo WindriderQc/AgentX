@@ -7,7 +7,7 @@ const { appendFile, mkdir, mkdtemp, readFile, rm } = require('node:fs/promises')
 const { stat } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { buildReceipt, fail, fingerprint, normalizeTarget } = require('./contract');
+const { buildReceipt, fail, fingerprint, normalizeTarget, stableSerialize } = require('./contract');
 
 const MAX_CONFIG_BYTES = 1_000_000;
 const DEFAULT_OUTPUT_BYTES = 2_000_000;
@@ -37,6 +37,23 @@ function classifyFailure(code) {
   if (code === 'EXECUTOR_FAILED') return 'adapter_error';
   if (code === 'TARGET_UNAVAILABLE') return 'infrastructure_error';
   return 'harness_error';
+}
+
+// The native Hermes executor writes one line per refused tool call, then at most
+// one failure code. Count the refusals in the order the receipt contract expects.
+function splitExecutorStderr(stderr) {
+  const counts = new Map();
+  const rest = [];
+  for (const line of stderr.split('\n')) {
+    const refused = /^HERMES_NATIVE_REFUSED ([a-zA-Z][a-zA-Z0-9_-]{0,63}) ([A-Z_]{1,40})$/.exec(line);
+    if (!refused) { rest.push(line); continue; }
+    const [, tool, code] = refused;
+    const entry = counts.get(tool + ' ' + code) || { tool, code, count: 0 };
+    entry.count += 1;
+    counts.set(tool + ' ' + code, entry);
+  }
+  return { failure: rest.join('\n').trim(),
+    toolErrors: [...counts.values()].sort((left, right) => stableSerialize(left).localeCompare(stableSerialize(right))) };
 }
 
 function validateExecutor(executor) {
@@ -381,7 +398,10 @@ async function runExecutor({ entry, request, signal }) {
       child.on('close', (code, childSignal) => {
         clearTimeout(timer); signal?.removeEventListener('abort', abort);
         if (overflow) return reject(publicError('OUTPUT_LIMIT_EXCEEDED', 'executor output exceeded its bound', 502));
-        if (timedOut) return reject(publicError('EXECUTION_TIMEOUT', 'executor exceeded its hard deadline', 504));
+        if (timedOut) {
+          const { toolErrors } = splitExecutorStderr(Buffer.concat(stderr).toString('utf8'));
+          return reject(Object.assign(publicError('EXECUTION_TIMEOUT', 'executor exceeded its hard deadline', 504), { toolErrors }));
+        }
         if (signal?.aborted) return reject(publicError('EXECUTION_CANCELLED', 'execution cancelled', 499));
         resolve({
           code,
@@ -392,9 +412,10 @@ async function runExecutor({ entry, request, signal }) {
       });
       child.stdin.end(input);
     });
+    const { failure, toolErrors } = splitExecutorStderr(outcome.stderr);
     if (outcome.code !== 0) {
-      const nativeFailure = /^(?:OPENCLAW|HERMES_SUBSCRIPTION|HERMES_NATIVE)_[A-Z_]{1,80}$/.test(outcome.stderr.trim()) ? outcome.stderr.trim() : null;
-      throw publicError('EXECUTOR_FAILED', nativeFailure ? `executor failed: ${nativeFailure}` : `executor exited ${outcome.code}`, 502);
+      const nativeFailure = /^(?:OPENCLAW|HERMES_SUBSCRIPTION|HERMES_NATIVE)_[A-Z_]{1,80}$/.test(failure) ? failure : null;
+      throw Object.assign(publicError('EXECUTOR_FAILED', nativeFailure ? `executor failed: ${nativeFailure}` : `executor exited ${outcome.code}`, 502), { toolErrors });
     }
     let result;
     try { result = JSON.parse(outcome.stdout); } catch { throw publicError('EXECUTOR_INVALID_JSON', 'executor returned invalid JSON', 502); }
@@ -451,7 +472,7 @@ async function runExecutor({ entry, request, signal }) {
     if (exceeded) fail('EXECUTION_BUDGET_EXCEEDED', 'executor usage exceeded the WorkerEnvelope budget', 409);
     const thinking = result.thinking == null ? null : String(result.thinking);
     return { output, thinking, finishReason: result.finishReason || null, actual, usage,
-      evidence: result.evidence || null, contractSatisfied: result.contractSatisfied !== false };
+      evidence: result.evidence || null, toolErrors, contractSatisfied: result.contractSatisfied !== false };
   } finally {
     await rm(sessionRoot, { recursive: true, force: true });
   }
@@ -525,7 +546,7 @@ function createBroker(options) {
           );
           return runExecutor({ entry, request, signal });
         });
-        const receipt = buildReceipt({ envelope: request.envelope, target: entry.target, actual: result.actual, usage: result.usage, output: result.output, evidence: result.evidence, contractSatisfied: result.contractSatisfied });
+        const receipt = buildReceipt({ envelope: request.envelope, target: entry.target, actual: result.actual, usage: result.usage, output: result.output, evidence: result.evidence, toolErrors: result.toolErrors, contractSatisfied: result.contractSatisfied });
         await appendAudit(auditPath, { at: new Date().toISOString(), requestId: request.requestId, batchFingerprint: request.batchFingerprint, targetId: entry.target.id, targetFingerprint: entry.target.fingerprint, envelopeFingerprint: request.envelope.fingerprint, receiptFingerprint: receipt.fingerprint, durationMs: Date.now() - started, status: receipt.finalState, failureCode: receipt.failure.code });
         return { schema: 'agentx.harness-execution/v1', schemaVersion: 1, output: result.output, thinking: result.thinking, finishReason: result.finishReason, fallbackUsed: false, receipt };
       } catch (error) {
