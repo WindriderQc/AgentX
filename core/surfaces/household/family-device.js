@@ -79,6 +79,8 @@ function register({ app, mongoose, standardJsonParser, envelope, fail, logger, o
   const cache = new Map();
   const unlock = ownerUnlock || require('./owner-unlock').createOwnerUnlock({ mongoose, logger });
 
+  app.locals.ownerUnlock = unlock;
+
   // An unlock Core cannot read while its store is down does not exist: the device stays locked.
   async function unlockedUntil(tokenHash) {
     try { return await unlock.activeUntil(tokenHash); }

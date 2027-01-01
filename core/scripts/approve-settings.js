@@ -4,6 +4,11 @@
 const mongoose = require('mongoose');
 const { approve } = require('../src/services/settingsAccess');
 async function main() {
+  if (process.env.HOUSEHOLD_OWNER_UNLOCK_PHRASE_HASH) {
+    console.error('Use the SuperDad unlock in Nerve Center on this installation.');
+    process.exitCode = 1;
+    return;
+  }
   if (!process.env.MONGODB_URI || !/^[a-f0-9]{64}$/.test(process.argv[2] || '')) {
     throw new Error('Expected Core configuration and one browser challenge');
   }

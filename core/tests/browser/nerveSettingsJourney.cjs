@@ -41,7 +41,7 @@ async function run() {
     app.use(screenPolicy({ entries:screenDestinations(app.locals) }));
     app.get('/prompts',(req,res)=>res.send(req.query.view==='screen'?'<h1>Native editor</h1>':'Invalid mode'));
     app.use(express.static(path.join(core,'public')));
-    app.use(express.json());
+    app.use(express.json(),require('cookie-parser')());
     const source=fs.readFileSync(path.join(core,'src/app.js'),'utf8');
     vm.runInNewContext(source.match(/app.get\('\/nerve-center',[\s\S]*?\n\}\);/)[0],{app});
     app.get('/api/nerve-center/config-status',(_req,res)=>res.json({data:{generatedAt:new Date(),
@@ -50,7 +50,7 @@ async function run() {
     app.use('/api',(_req,res)=>res.json({data:[]}));
     server=await new Promise(resolve=>{const listener=app.listen(0,'127.0.0.1',()=>resolve(listener));});
     const origin='http://127.0.0.1:'+server.address().port;
-    browser=await chromium.launch({executablePath:process.env.AGENTX_CHROMIUM_PATH || undefined});
+    browser=await chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'],executablePath:process.env.AGENTX_CHROMIUM_PATH || undefined});
     for(const width of [1366,390]){
       const page=await browser.newPage({viewport:{width,height:960}});
       const errors=[];
@@ -130,6 +130,44 @@ async function run() {
       assert.deepEqual(errors,[]);
       await page.close();
     }
+    delete app.locals.agentxResolveOwner;
+    const { createOwnerUnlock, hashPhrase }=require('../../surfaces/household/owner-unlock');
+    app.locals.ownerUnlock=createOwnerUnlock({mongoose,alerts:{create:async()=>{}},
+      env:{HOUSEHOLD_OWNER_UNLOCK_PHRASE_HASH:hashPhrase('fixture only')}});
+    let uploads=0;
+    app.post('/fixture-stt',express.raw({type:()=>true}), (req,res)=>{
+      assert.ok(req.body.includes(Buffer.from('name="file"')));
+      uploads++;
+      res.json({text:'Nestor SuperDad fixture only'});
+    });
+    app.locals.settingsVoice={observe:(_req,_res,next)=>next(),upstream:{send:async(_path,attempt)=>({
+      response:await attempt(origin+'/fixture-stt')
+    })}};
+    const voice=await browser.newPage({viewport:{width:390,height:920}});
+    await voice.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+    voice.setDefaultTimeout(10000);
+    await voice.goto(origin+'/nerve-center#sectionConfig');
+    const section=voice.locator('#nc-settings');
+    const speak=section.getByRole('button',{name:'Déverrouiller avec SuperDad'});
+    await speak.waitFor();
+    assert.equal(await section.locator('[data-do=access]').count(),0);
+    await speak.click();
+    const finish=section.getByRole('button',{name:'Terminer et déverrouiller'});
+    await finish.waitFor();
+    await section.getByRole('button',{name:'Annuler'}).click();
+    assert.equal(uploads,0);
+    await speak.click();
+    await finish.waitFor();
+    await voice.waitForTimeout(500);
+    await finish.click();
+    await section.locator('[data-tab=overview]').waitFor();
+    assert.equal(uploads,1);
+    assert.doesNotMatch(await section.textContent(),/fixture only/);
+    await section.locator('[data-do=lock]').click();
+    await speak.waitFor();
+    assert.equal(await section.locator('#ncs-detail').count(),0);
+    await voice.close();
+    console.log('Passed: voice-only SuperDad with a synthetic microphone, cancellation, native recognition fixture and relock.');
     console.log('Passed: served Nerve Center at two widths, diagnosis, preview, isolated apply, history, rollback, Operations and deployment plan.');
   } finally {
     await browser?.close();

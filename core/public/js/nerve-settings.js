@@ -50,12 +50,36 @@
     const json = await res.json();
     return json.data || json.config || json;
   }
-  function lock(reason) {
+  let closeVoice, monitor;
+  function stopAccess() {
+    clearInterval(monitor);
+    closeVoice?.();
+    closeVoice=null;
+  }
+  async function checkSession() {
+    if (!data?.expiresAt || document.hidden) return;
+    const cycle=epoch;
+    try { await read(api+'/session'); }
+    catch { if (epoch===cycle) lock('Accès expiré ou interrompu.'); }
+  }
+  document.addEventListener('visibilitychange',checkSession);
+  async function lock(reason,offer=true) {
+    stopAccess();
     ++epoch; clearTimeout(timer); message=''; reference=extra=null; filter=area=''; query=setting; selected=''; tab=setting?'technical':'overview'; pending = data = jobs = null; rows = []; changes = []; legacy.hidden = false;
-    base.innerHTML = '<div class="ncs-bar"><b>Gestion privée</b><span>'+e(reason)+'</span>'+button('access','Autoriser ce navigateur')+
+    base.innerHTML = '<div class="ncs-bar"><b>Gestion privée</b><span>'+e(reason)+'</span>'+
       button('refresh','Vérifier l’accès')+'</div><div role="status" id="ncs-access"></div>';
+    if(!offer)return;
+    const note=$('#ncs-access'), cycle=epoch;
+    try {
+      const {method}=await read(api+'/access');
+      if (cycle!==epoch || !note.isConnected) return;
+      if (method==='superdad') closeVoice=root.nerveSuperDad(note,()=>load(true));
+      else if (method==='host') note.innerHTML=button('access','Autoriser ce navigateur');
+      else if (method==='owner') note.textContent='Utilisez votre session propriétaire.';
+    } catch { if (cycle===epoch) note.textContent='Accès privé indisponible.'; }
   }
   async function load(reload,receipt) {
+    closeVoice?.(); closeVoice=null;
     const cycle = ++epoch;
     pending = null;
     try {
@@ -87,6 +111,8 @@
       const ttl = info.expiresAt ? Date.parse(info.expiresAt)-Date.now() : 900000;
       if (ttl <= 0) return lock('Autorisation expirée.');
       timer = setTimeout(() => lock('Autorisation expirée.'),ttl);
+      clearInterval(monitor);
+      if(info.expiresAt) monitor=setInterval(checkSession,15000);
       legacy.hidden = true;
       if (setting && !selected) selected = rows.find(r=>r.key===setting)?.id || '';
       render();
@@ -96,7 +122,8 @@
     pending = null;
     const p = data.policy, alerts = rows.filter(x => x.reason || x.state === 'Indisponible');
     const heading = '<div class="ncs-bar"><b>Réglages et effets réels</b><small>'+e(date(data.generatedAt))+' · nouveaux fils</small>'+
-      button('refresh','Actualiser')+button('lock','Fermer')+'</div>'+
+      (data.expiresAt?'<small>Accès jusqu’à '+e(new Date(data.expiresAt).toLocaleTimeString('fr-CA',{hour:'2-digit',minute:'2-digit'}))+'</small>':'')+
+      button('refresh','Actualiser')+button('lock',data.expiresAt?'Reverrouiller':'Fermer')+'</div>'+
       '<div class="ncs-tabs">'+Object.entries(tabs).map(([id,label])=>button('tab',label,'data-tab="'+id+'" aria-pressed="'+(tab===id)+'"')).join('')+'</div>'+
       '<details class="ncs-compare" '+(reference?'open':'')+'><summary>Comparer deux installations</summary>'+
       '<p>Exporter un relevé sur l’autre installation, puis le lire ici. Seulement les valeurs techniques simples admises et les préférences numériques ou oui/non. Aucun envoi au serveur.</p>'+
@@ -324,8 +351,12 @@
         note.innerHTML='<p>Depuis le terminal privé du conteneur Core, autorisez uniquement le navigateur devant vous. Puis cliquez sur « Vérifier l’accès ». Durée maximale de 15 minutes. HTTPS requis.</p><code>node scripts/approve-settings.js '+reply.challenge+'</code>';
       } catch { note.textContent='Utilisez la session propriétaire de votre installation.'; }
     } else if (a==='lock') {
-      lock('Gestion fermée.');
-      try { await read(api+'/lock',{}); } catch { $('#ncs-access').textContent='Fermeture non confirmée. Vérifiez la session native.'; }
+      lock('Fermeture…',false);
+      try {
+        const result=await read(api+'/lock',{});
+        if(result.family) return location.assign('/panel');
+        lock('Gestion fermée.');
+      } catch { lock('Fermeture non confirmée. Vérifiez votre session.'); }
     } else if (a==='refresh') { message=''; await load(true); }
     else if (a==='tab' || a==='reset' || a==='alerts') {
       if(a==='tab')tab=btn.dataset.tab;
@@ -360,7 +391,8 @@
       } finally { writing=false; }
     }
   });
-  root.addEventListener('pagehide',()=>{ if(data) lock('Gestion fermée.'); });
+  root.addEventListener('pagehide',()=>lock('Gestion fermée.',false));
+  root.addEventListener('pageshow',event=>{ if(event.persisted)load(true); });
   root.NerveSettings = { mount(payload) {
     reports=payload;
     load(false);

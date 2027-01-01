@@ -97,16 +97,16 @@ function createOwnerUnlock({ mongoose, logger, env = process.env, now = () => ne
     catch (error) { logger?.warn?.('Owner unlock audit not written', { outcome, error: error.message }); }
   }
 
-  async function alertUnlocked(label, until) {
+  async function alertUnlocked(label, until, settings) {
     const at = now();
     const fingerprint = `owner-unlock:${label}:${at.toISOString()}`;
     try {
       await alerts.create({
         _id: crypto.createHash('sha256').update(fingerprint).digest('hex').slice(0, 24),
-        ruleId: 'household_owner_unlock', ruleName: 'Owner unlock on a family device', fingerprint,
-        severity: 'info', status: 'active', title: `Full access opened on ${label}`,
+        ruleId: 'household_owner_unlock', ruleName: settings ? 'Owner unlock in Nerve Center' : 'Owner unlock on a family device', fingerprint,
+        severity: 'info', status: 'active', title: settings ? 'Nerve Center settings unlocked' : `Full access opened on ${label}`,
         message: `"Nestor superDad" unlocked ${label} until ${until.toISOString()}.`,
-        context: { component: 'household-family-device', additionalData: { label, until, path: '/panel' } },
+        context: { component: settings ? 'nerve-settings' : 'household-family-device', additionalData: { label, until, path: settings ? '/nerve-center#sectionConfig' : '/panel' } },
         channels: [], firstOccurrence: at, lastOccurrence: at
       });
     } catch (error) { logger?.warn?.('Owner unlock alert not written', { error: error.message }); }
@@ -129,14 +129,27 @@ function createOwnerUnlock({ mongoose, logger, env = process.env, now = () => ne
     const reply = { text: '', control: 'owner_unlock' };
     const device = req.familyDevice;
     if (!device || device.unverified || !tokenHash) return reply;
-    const label = device.label || 'Family device';
+    return check(trigger, tokenHash, device.label || 'Family device', false);
+  }
+
+  // Dedicated speech recognition for this console has no chat fallback.
+  // It can only issue an unlock in a namespace separate from device pins.
+  async function interceptSettings(result, digest) {
+    const trigger = splitTrigger(result?.text);
+    if (!trigger || !/^[a-f0-9]{64}$/.test(digest)) return { unlocked: false };
+    return check(trigger, 'settings:' + digest, 'Nerve Center', true);
+  }
+
+  async function check(trigger, tokenHash, label, settings) {
+    const reply = { text: '', control: 'owner_unlock' };
     const stored = env.HOUSEHOLD_OWNER_UNLOCK_PHRASE_HASH;
     if (!stored) { await audit(label, 'not-configured'); return reply; }
     if (!verifyPhrase(trigger.phrase, stored)) {
       // Recognition of a phrase still being spoken repeats; one line a minute is enough.
       const at = now().getTime();
-      if (!(lastRefusal.get(tokenHash) > at - REFUSAL_AUDIT_EVERY_MS)) {
-        lastRefusal.set(tokenHash, at);
+      const auditKey = settings ? 'settings' : tokenHash;
+      if (!(lastRefusal.get(auditKey) > at - REFUSAL_AUDIT_EVERY_MS)) {
+        lastRefusal.set(auditKey, at);
         await audit(label, 'refused');
       }
       return reply;
@@ -150,8 +163,8 @@ function createOwnerUnlock({ mongoose, logger, env = process.env, now = () => ne
       return reply;
     }
     await audit(label, 'unlocked', until);
-    await alertUnlocked(label, until);
-    logger?.info?.('Owner unlock opened on a family device', { label, until });
+    await alertUnlocked(label, until, settings);
+    logger?.info?.('Owner unlock opened', { label, until });
     return { ...reply, unlocked: true, until: until.toISOString() };
   }
 
@@ -161,7 +174,8 @@ function createOwnerUnlock({ mongoose, logger, env = process.env, now = () => ne
     return deletedCount > 0;
   }
 
-  return { activeUntil, intercept, relock, forget: (tokenHash) => Unlock.deleteMany({ tokenHash }) };
+  return { activeUntil, intercept, interceptSettings, configured: () => Boolean(env.HOUSEHOLD_OWNER_UNLOCK_PHRASE_HASH),
+    relock, forget: (tokenHash) => Unlock.deleteMany({ tokenHash }) };
 }
 
 module.exports = { createOwnerUnlock, hashPhrase, verifyPhrase, splitTrigger, normalizeSpeech, unlockMinutes };
