@@ -16,6 +16,8 @@ const POLICY = [
   // The favicon and glTF buffers are embedded. Three loads local blobs for
   // dated clouds and the images embedded in the controller models.
   "img-src 'self' data: blob:", "connect-src 'self' data: blob:",
+  // Nestor's own conversation page, so that the station has no second voice loop.
+  "frame-src 'self'",
   "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'"
 ].join('; ');
 

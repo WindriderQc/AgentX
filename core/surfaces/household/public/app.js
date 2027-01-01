@@ -590,7 +590,7 @@
       if (location.pathname === '/dad/day') return await loadDad();
       if (location.pathname === '/dad/history') return await window.mountPersonalHistory({ app, api, esc });
       if (location.pathname === '/dad/people') return await window.mountPeople({ app, api, esc });
-      if (location.pathname === '/dad') return await window.mountConversation({ app, api, esc, space: 'personal' });
+      if (location.pathname === '/dad') return await window.mountConversation({ app, api, esc, space: 'personal', autoStart: !window.AgentXStationVoice });
       if (location.pathname === '/kids/sounds') return await loadKidSounds();
       if (location.pathname === '/kids/plants') return await window.KidsPlants.mount({ app, api, esc, toast, speak, stopPlayback, setRuntime });
       if (location.pathname.startsWith('/kids')) return await loadKids();

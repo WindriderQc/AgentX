@@ -166,6 +166,17 @@ and network reads to Core, permits local blob and data resources for images
 and glTF, and grants spatial tracking to the same origin. Upstream requests
 carry no browser credentials and refuse redirects.
 
+Nestor answers inside the station through his own page. The station opens
+`/dad?view=station` in a hidden frame of the same origin, the only page this
+view allows to be framed. `station-voice.js` exposes the shipped conversation as
+`AgentXStationVoice` (version 1): `read()` gives its state and sound levels,
+`start()` and `pause()` press the page's own button. There is no second voice
+loop, session or microphone. In that frame the microphone never starts on
+arrival, the face, sky and photos are not mounted, and a hidden page does not
+pause the conversation: the station pauses it when the headset comes off or the
+immersive visit ends. Pages and images Nestor shows are not drawn in the
+station.
+
 Run the isolated browser check with `STATION_TEST_DIST` set to the release
 directory and `AGENTX_PLAYWRIGHT_MODULE` pointing to Playwright:
 

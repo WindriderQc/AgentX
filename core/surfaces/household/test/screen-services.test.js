@@ -66,6 +66,11 @@ test('frame permission is limited to known HTML pages and exact configured exter
     const res = response(); middleware({ method: 'GET', path: pathname, query: { view: 'screen' } }, res, () => {});
     assert.equal(res.headers.get('X-Frame-Options'), 'DENY');
   }
+  // The station frames Nestor's conversation, and no other page.
+  for (const [pathname, expected] of [['/dad', 'SAMEORIGIN'], ['/panel', 'DENY'], ['/dad/day', 'DENY'], ['/finance', 'DENY']]) {
+    const framed = response(); middleware({ method: 'GET', path: pathname, query: { view: 'station' } }, framed, () => {});
+    assert.equal(framed.headers.get('X-Frame-Options'), expected, pathname);
+  }
   const res = response(); middleware({ method: 'GET', path: '/dad', query: {} }, res, () => {});
   assert.match(res.headers.get('Content-Security-Policy'), /frame-src 'self' https:\/\/www\.youtube-nocookie\.com https:\/\/service.test$/);
   assert.match(res.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
