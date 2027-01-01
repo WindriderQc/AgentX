@@ -5,7 +5,7 @@ const {sourceReader, projectTeam} = require('./projection');
 const assets = path.join(__dirname, 'assets');
 const mountPath = '/owner/work';
 
-function registerWorkCockpit({express, scope, readPipeline, readTeam, readDock = null, pipelineMs = 5000, registryMs = 35000}) {
+function registerWorkCockpit({express, scope, readPipeline, readTeam, readDock = null, readHouse = null, pipelineMs = 5000, registryMs = 35000}) {
   const router = express.Router();
   // The instance's existing gateway owns the LAN boundary. Core's Household
   // middleware must already have classified this browser before either read.
@@ -27,6 +27,11 @@ function registerWorkCockpit({express, scope, readPipeline, readTeam, readDock =
   // The station's dock (V3D-A1): exact counts, the decisions waiting for a human, executors and convoys.
   const dock = readDock ? sourceReader(() => readDock(scope), pipelineMs) : null;
   if (dock) router.get('/data/dock', async (_req, res) => res.json(await dock()));
+  // The station's house (V3D-F1). Private titles: read on its own route, never in the cockpit's combined answer.
+  if (readHouse) {
+    const house = sourceReader(readHouse, pipelineMs);
+    router.get('/data/house', async (_req, res) => res.json(await house()));
+  }
   router.get('/data', async (_req, res) => {
     const [tasks, agents, docked] = await Promise.all([pipeline(), registry(), dock ? dock() : null]);
     res.json({pipeline:tasks, registry:agents, ...(docked && {dock:docked}), checkedAt:new Date().toISOString()});
