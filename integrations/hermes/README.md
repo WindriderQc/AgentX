@@ -202,3 +202,14 @@ actions. Verify the plugin loads on the selected runtime. This is an approval
 step for named tool calls, not OS isolation. It does not inspect child effects
 of an approved script, slash commands, other plugins or Core operations.
 Do not grant tools based on this hook alone.
+
+### Single-use approvals
+
+On a dedicated single-profile gateway, install `interactive-once` as
+`agentx-interactive-once` and enable it explicitly. Start a fresh process with
+an empty command allowlist and manual approval mode. The adapter limits native
+interactive approval cards to one action. An engine without the native
+`once_only` option refuses those actions. It leaves unattended resolution,
+the deny floor and slash confirmations under the profile's native controls.
+Do not enable it in a process serving multiple profiles. Run the native test
+with `TEST_HERMES_APPROVALS=1` and a disposable Hermes home on upgrades.
