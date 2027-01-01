@@ -1,0 +1,3 @@
+name: agentx-telegram-health
+version: "1.0.0"
+description: Record content-free evidence of Telegram polling progress on the local gateway.

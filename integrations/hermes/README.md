@@ -191,3 +191,19 @@ actions. Verify the plugin loads on the selected runtime. This is an approval
 step for named tool calls, not OS isolation. It does not inspect child effects
 of an approved script, slash commands, other plugins or Core operations.
 Do not grant tools based on this hook alone.
+
+### Runtime drift
+
+`python3 -B runtime_inventory.py SPEC` reads a trusted local JSON object or its
+file path. Each operator-defined name specifies an absolute or home-relative
+`path` and a `kind`. Use `git` for HEAD and a dirty flag, `packages` for installed
+distribution names in an environment, `file` for a SHA-256 digest or `tree`
+for selected source, skill and unit files. Use narrow roots with no credential,
+data or history directories. A resolved link target is part of the evidence.
+A package list identifies installed versions, not file integrity.
+
+Store the result privately. Passing `--check BASELINE` reports changed labels
+and exits 1 on a difference. Missing inputs or read failures also fail the
+command. Review differences before recording a new baseline. The inventory
+never installs packages, imports the target runtime, starts a service or calls
+a model.

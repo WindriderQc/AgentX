@@ -10,6 +10,8 @@ import datetime
 import hashlib
 import ipaddress
 import json
+from pathlib import Path
+import time
 import re
 import subprocess
 import urllib.error
@@ -55,8 +57,15 @@ def validate(raw):
                 raise ValueError('Invalid process targets')
             if kind == 'systemd':
                 allowed |= {'scope'}
-                if row.get('scope') not in ('user', 'system') or any(not t.endswith('.service') for t in targets):
+                if row.get('scope') not in ('user', 'system') or any(not t.endswith(('.service', '.socket')) for t in targets):
                     raise ValueError('Invalid service scope')
+                if 'telegramHome' in row:
+                    allowed.add('telegramHome')
+                    home = row['telegramHome']
+                    if (row['scope'] != 'user' or len(targets) != 1 or not targets[0].endswith('.service')
+                            or not isinstance(home, str) or len(home) > 240
+                            or not re.fullmatch(r'(?:/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+', home)):
+                        raise ValueError('Invalid Telegram health target')
         elif kind == 'http':
             allowed |= {'url'}
             local_url(row['url'])
@@ -113,12 +122,52 @@ def aggregate(states):
     return 'degraded' if any(s != 'online' for s in states) else 'online'
 
 
+def health_file(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('Missing local health evidence')
+    with path.open('rb') as stream:
+        data = stream.read(65537)
+    if len(data) > 65536:
+        raise ValueError('Oversized health evidence')
+    return json.loads(data)
+
+
+def telegram_check(home, pid):
+    """Reject previous processes, stale files and a stuck, nominally connected poller."""
+    try:
+        if pid <= 0 or (home / 'gateway').is_symlink():
+            return 'unknown', None
+        gateway = health_file(home / 'gateway_state.json')
+        platform = gateway['platforms']['telegram']
+        start = int(Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19])
+        if (gateway['pid'] != pid or platform['writer_pid'] != pid
+                or gateway['start_time'] != start or platform['writer_start_time'] != start):
+            return 'unknown', None
+        updated = datetime.datetime.fromisoformat(gateway['updated_at']).timestamp()
+        now = time.time()
+        if not 0 <= now - updated <= 90:
+            return 'unknown', None
+        if gateway['gateway_state'] != 'running' or platform['state'] != 'connected':
+            return 'offline', stamp(updated)
+        pulse = health_file(home / 'gateway' / 'telegram-poll.json')
+        age = now - pulse['observedAt']
+        if pulse['pid'] != pid or not 0 <= age <= 25:
+            return 'unknown', None
+        observed = stamp(min(updated, pulse['observedAt']))
+        if (pulse['accepting'] is not True or platform.get('needs_attention') or platform.get('retrying_since')
+                or type(pulse['progressAge']) not in (int, float) or not 0 <= pulse['progressAge'] <= 90 - age):
+            return 'degraded', observed
+        return 'online', observed
+    except (KeyError, OSError, TypeError, ValueError, IndexError, OverflowError, AttributeError):
+        return 'unknown', None
+
+
 def process_checks(checks, kind, scope=None):
     selected = [c for c in checks if c['kind'] == kind and (scope is None or c['scope'] == scope)]
     if not selected:
         return []
     targets = sorted({t for c in selected for t in c['targets']})
-    values = {}
+    values, pids = {}, {}
     try:
         if kind == 'docker':
             # State only: full inspect includes private environment and credentials.
@@ -131,16 +180,26 @@ def process_checks(checks, kind, scope=None):
                                             'degraded' if health in ('unhealthy', 'starting') or row.get('Restarting') or row.get('Paused') else 'online')
         else:
             data = command(['systemctl', *(['--user'] if scope == 'user' else []), 'show', '--no-pager',
-                            '--property=Id,LoadState,ActiveState,SubState', *targets])
+                            '--property=Id,LoadState,ActiveState,SubState,MainPID', *targets])
             for block in data.strip().split('\n\n'):
                 row = dict(line.split('=', 1) for line in block.splitlines() if '=' in line)
-                values[row.get('Id')] = ('unknown' if row.get('LoadState') != 'loaded' else
-                                         'online' if row.get('ActiveState') == 'active' and row.get('SubState') == 'running' else
+                name = row.get('Id', '')
+                pids[name] = int(row.get('MainPID') or 0)
+                live = ('listening', 'running') if name.endswith('.socket') else ('running',)
+                values[name] = ('unknown' if row.get('LoadState') != 'loaded' else
+                                         'online' if row.get('ActiveState') == 'active' and row.get('SubState') in live else
                                          'degraded' if row.get('ActiveState') in ('activating', 'reloading', 'deactivating') else 'offline')
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
     at = stamp()
-    return [{'id': c['id'], 'source': 'native_process', 'state': aggregate([values.get(t, 'unknown') for t in c['targets']]), 'observedAt': at if all(t in values for t in c['targets']) else None} for c in selected]
+    result = []
+    for c in selected:
+        state = aggregate([values.get(t, 'unknown') for t in c['targets']])
+        observed = at if state != 'unknown' else None
+        if state == 'online' and 'telegramHome' in c:
+            state, observed = telegram_check(Path(c['telegramHome']), pids[c['targets'][0]])
+        result.append({'id': c['id'], 'source': 'native_process', 'state': state, 'observedAt': observed})
+    return result
 
 
 def prom_vector(query):
