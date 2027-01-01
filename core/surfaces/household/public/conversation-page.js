@@ -816,7 +816,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   function renderTeam(busy = false) {
     if (family) return '';
     const backend = conversation.session?.backend || backendPicker.value;
-    companion?.configure(backend);
+    companion?.configure(backend, runtime);
     const sourceNotice = el('conversationNativeSourceNotice');
     sourceNotice.textContent = engines.sourceNotice(runtime, backend);
     sourceNotice.hidden = !sourceNotice.textContent;

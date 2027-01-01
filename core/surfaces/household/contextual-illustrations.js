@@ -29,7 +29,7 @@ function registerContextualIllustrations({ router, conversations, inference, con
   });
   registerPreferenceRoutes(router, { base: '/private/contextual-images/preferences', serviceFor: () => settings,
     onSaved: () => illustrator.reconfigure() });
-  return illustrator;
+  return { ...illustrator, settings, onSaved: () => illustrator.reconfigure() };
 }
 
 module.exports = { registerContextualIllustrations };

@@ -56,5 +56,6 @@ function installPlayground({ app, profiles, resolveOwner, authorize, ...transpor
     return { text: result.text, execution: result.execution, observed: { model: result.metadata.model || null } };
   });
   app.use('/api/playground/hermes', router);
+  app.locals.agentxResolveOwner = resolveOwner;
 }
 module.exports = { installPlayground };

@@ -1,10 +1,15 @@
 # Private LAN human access
 
-Human interfaces and APIs are accessible without an account, adult code or
+Ordinary human interfaces and APIs are accessible without an account, adult code or
 unlock session on the private LAN. This is a deliberate deployment model:
 anyone who can reach an application entry can use its human capabilities,
-including personal data and review controls. The server does not identify an
+including personal data and review controls. Ordinary requests do not identify an
 owner, parent or child. Opening Famille does not lock other pages or tabs.
+
+The [Nerve Center management console](NERVE_SETTINGS.md) additionally requires
+a verified owner or a short-lived browser approval from the Core host. A pinned
+device cannot use this console, even during an unlock. The native applications
+keep their own access rules.
 
 In the full profile, Core shows a small **SuperDad** badge for normal owner
 access on an unpinned browser. It remains visible in Super Dad's full-screen

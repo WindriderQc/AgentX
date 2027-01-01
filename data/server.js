@@ -38,6 +38,7 @@ if (process.env.NODE_ENV !== 'test') app.use(createRequestLog(log));
 
 // Health
 app.get('/', (req, res) => res.redirect('/health'));
+require('../shared/configReport').registerConfigReport(app, 'data');
 app.get('/health', (req, res) => {
   res.status(app.locals.db ? 200 : 503).json({
     ok: Boolean(app.locals.db),

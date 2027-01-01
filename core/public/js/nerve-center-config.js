@@ -34,6 +34,8 @@
     }
 
     function valueCell(variable) {
+        if (variable.state === 'unknown') return 'Non rapporté';
+        if (variable.redacted) return 'Défini · valeur masquée';
         if (variable.secret) return variable.set ? '<span class="nc-muted">secret set</span>' : '<span class="nc-muted">—</span>';
         if (variable.value !== null && variable.value !== undefined) return `<code>${esc(variable.value)}</code>`;
         if (variable.default !== null && variable.default !== undefined) return `<span class="nc-muted">default</span> <code>${esc(variable.default)}</code>`;
@@ -91,7 +93,7 @@
     }
 
     function render() {
-        const body = document.getElementById('nc-config-body');
+        const body = document.getElementById('nc-legacy-config') || document.getElementById('nc-config-body');
         if (!body || !payload) return;
         const services = payload.services || [];
         const controls = `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">
@@ -121,6 +123,7 @@
             const res = await shared.fetchJson('/api/nerve-center/config-status');
             payload = res.data || { services: [] };
             render();
+            window.NerveSettings?.mount(payload);
         } catch (err) {
             shared.renderSectionError(body, 'Configuration status unavailable');
         } finally {

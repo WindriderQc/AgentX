@@ -50,7 +50,10 @@
     if (!widget) return;
     var target = document.getElementById('section' + String(widget.dataset.scroll || '')
       .replace(/(^|-)([a-z])/g, function (_match, _separator, letter) { return letter.toUpperCase(); }));
-    if (target && target.classList.contains('nc-detail-only')) setExpanded(true, true);
+    if (target && target.classList.contains('nc-detail-only')) setExpanded(true, widget.dataset.scroll !== 'config');
+    if (target?.classList.contains('collapsed') && widget.dataset.scroll === 'config') {
+      target.querySelector('.nc-section-toggle')?.click();
+    }
   }, true);
 
   setExpanded(storedPreference() || hashTargetsDetail() || queryTargetsDetail(), false);

@@ -5,39 +5,58 @@
  *
  * Read-only configuration status for the operator: every variable of
  * shared/envCatalog.json per service, with whether it is customized, on its
- * default, or not configured. Core reports its own environment and asks
- * Benchmark for its own; services that do not report are listed from the
- * catalog. Secret values are never returned (see shared/envStatus.js).
+ * default, or not configured. Unreachable services remain in the local
+ * catalog. Values must pass the same projection on both sides.
  */
 
 const express = require('express');
 const logger = require('../config/logger');
-const { buildCatalogOnlyStatus, buildEnvStatus } = require('../../shared/envStatus');
+const { buildCatalogOnlyStatus } = require('../../shared/envStatus');
+const { report, safeValue } = require('../../shared/configReport');
 
 const router = express.Router();
 const BENCHMARK_TIMEOUT_MS = 3000;
 
 async function benchmarkStatus(fetchImpl = globalThis.fetch) {
-  const base = String(process.env.BENCHMARK_SERVICE_URL || 'http://localhost:3081').replace(/\/+$/, '');
-  try {
-    const response = await fetchImpl(`${base}/api/config/status`, { signal: AbortSignal.timeout(BENCHMARK_TIMEOUT_MS) });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const status = await response.json();
-    if (status?.schema !== 'agentx.env-status/v1' || !Array.isArray(status.variables)) throw new Error('unexpected payload');
-    return status;
-  } catch (err) {
-    logger.debug('[ConfigStatus] benchmark status unavailable', { error: err.message });
-    return buildCatalogOnlyStatus({ service: 'benchmark', reason: 'Benchmark did not answer' });
-  }
+  return serviceStatus('benchmark', process.env.BENCHMARK_SERVICE_URL || 'http://localhost:3081', fetchImpl);
 }
 
-router.get('/config-status', async (_req, res) => {
+async function serviceStatus(service, base, fetchImpl = globalThis.fetch) {
+  const unavailable = () => buildCatalogOnlyStatus({ service, reason: 'Relevé indisponible ou incompatible' });
+  if (!base) return unavailable();
+  try {
+    const response = await fetchImpl(base.replace(/\/+$/, '') + '/api/config/status',
+      { signal: AbortSignal.timeout(BENCHMARK_TIMEOUT_MS), redirect: 'error' });
+    if (!response.ok) return unavailable();
+    const report = await response.json();
+    if (report?.schema !== 'agentx.env-status/v1' || report.service !== service || report.reported !== true ||
+        !Array.isArray(report.variables)) return unavailable();
+    // Trust only known fields from the local catalog. Older peers can omit keys.
+    const result = unavailable();
+    const observations = new Map(report.variables.map(v => [v.name, v]));
+    result.reported = true;
+    delete result.reason;
+    for (const item of result.variables) {
+      const entry = observations.get(item.name);
+      if (!entry || !['off', 'default', 'custom'].includes(entry.state)) continue;
+      item.state = entry.state;
+      result.summary[item.state]++;
+      item.set = entry.set === true;
+      item.value = item.set ? safeValue(item, entry.value) : null;
+      item.redacted = item.set && item.value === null;
+    }
+    return result;
+  } catch { return unavailable(); }
+}
+
+router.use('/settings', require('./nerve-settings'));
+router.get('/config-status', require('../surfaces/household/family-device').ownerOnly, async (_req, res) => {
+  res.set('Cache-Control', 'private, no-store');
   try {
     const services = [
-      buildEnvStatus({ service: 'core' }),
-      await benchmarkStatus(),
-      buildCatalogOnlyStatus({ service: 'rag', reason: 'RAG does not report its environment yet' }),
-      buildCatalogOnlyStatus({ service: 'data', reason: 'Data does not report its environment yet' }),
+      report('core'),
+      ...await Promise.all([benchmarkStatus(), serviceStatus('rag', process.env.RAG_SERVICE_URL),
+        serviceStatus('data', process.env.DATAAPI_BASE_URL)]),
     ];
     res.json({ status: 'success', data: { generatedAt: new Date().toISOString(), services } });
   } catch (err) {
@@ -48,3 +67,4 @@ router.get('/config-status', async (_req, res) => {
 
 module.exports = router;
 module.exports.benchmarkStatus = benchmarkStatus;
+module.exports.serviceStatus = serviceStatus;

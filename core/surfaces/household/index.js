@@ -498,6 +498,10 @@ function register(api) {
   const presentationCompanion = require('./presentation-companion').registerPresentationCompanion({ router: personas,
     conversations, memory: ownerMemory, inference: runtimeServices.inference, catalog: screenPages, consumerContract: HOUSEHOLD_CONSUMER_CONTRACT,
     env: conversationEnv, envelope, fail, logger, preferenceStore, images: conversationImages });
+  if (preferenceStore) app.locals.householdSettings = { images: presentationCompanion.preferences,
+    nestor: { service: preferencesFor(false), onSaved: () => brain.reconfigure(false) },
+    family: { service: preferencesFor(true), onSaved: () => brain.reconfigure(true) }
+  };
   // The opening warm-up builds its instructions through the turn handler, so both send the same prompt prefix.
   const warmup = createVoiceWarmup({ conversations, executeConversation, conversationBackend, conversationEnv, packById, requireNativeAgent,
     agentIdFor, logger, instructions: (...args) => handlePersonaTurn.openingInstructions(...args) });

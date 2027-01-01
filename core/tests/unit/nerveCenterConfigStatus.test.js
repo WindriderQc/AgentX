@@ -50,11 +50,14 @@ describe('GET /api/nerve-center/config-status', () => {
 
   it('uses Benchmark\'s own report when it answers', async () => {
     setEnv('BENCHMARK_SERVICE_URL', 'http://benchmark.test:3081/');
-    const report = { schema: 'agentx.env-status/v1', service: 'benchmark', reported: true, summary: { total: 1 }, variables: [{ name: 'X', state: 'custom' }] };
+    const report = { schema: 'agentx.env-status/v1', service: 'benchmark', reported: true, summary: { total: 1 }, variables: [{ name: 'X', state: 'custom', value: 'foreign-fixture' }, { name: 'BENCHMARK_HARNESS_ENABLED', state: 'custom', set: true, value: 'true' }] };
     global.fetch = jest.fn(async () => ({ ok: true, status: 200, json: async () => report }));
 
     const res = await request(app()).get('/api/nerve-center/config-status').expect(200);
     expect(global.fetch).toHaveBeenCalledWith('http://benchmark.test:3081/api/config/status', expect.any(Object));
-    expect(res.body.data.services[1]).toEqual(report);
+    const benchmark = res.body.data.services[1];
+    expect(benchmark.reported).toBe(true);
+    expect(benchmark.variables.find(v => v.name === 'BENCHMARK_HARNESS_ENABLED')).toMatchObject({ value: 'true' });
+    expect(JSON.stringify(benchmark)).not.toContain('foreign-fixture');
   });
 });

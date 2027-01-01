@@ -90,6 +90,10 @@ function scanCode(root = ROOT) {
     for (const dir of dirs) {
       for (const file of walk(path.join(root, dir))) {
         const text = fs.readFileSync(file, 'utf8');
+        // Reviewed policy switches also read via dependency injection.
+        for (const m of text.matchAll(/\benv\.(HOUSEHOLD_(?:NATIVE_EXPLICIT_INPUT_ONLY|PROTECTED_SOURCES_LOCAL_ONLY|CONVERSATION_RELAY_ENABLED))\b/g)) {
+          vars.add(m[1]);
+        }
         for (const m of text.matchAll(pattern)) {
           const name = m[1] || m[2];
           if (!IGNORED.has(name)) vars.add(name);
@@ -125,7 +129,7 @@ function scan(root = ROOT) {
   for (const [service, names] of Object.entries(code)) {
     for (const name of names) {
       const fixed = compose[service] && compose[service][name] !== undefined && !parseReference(compose[service][name]);
-      if (fixed) continue;
+      if (fixed && !['MEMORY_REVIEW_MODE', 'BACKUP_SCHEDULE_ENABLED'].includes(name)) continue;
       entry(name).services.add(service);
     }
   }

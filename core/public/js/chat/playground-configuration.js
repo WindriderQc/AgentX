@@ -49,22 +49,16 @@
   directory.addEventListener('click', event => {
     const link = event.target.closest('a[data-settings-embed]');
     if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    const url = new URL(link.href);
-    if (url.origin !== location.origin) return;
+    const title = link.querySelector('span').textContent;
+    const iframe = window.AgentXSettingsFrame({ embedded: true, href: link.href, label: title });
+    if (!iframe) return;
     event.preventDefault();
     opener = link;
     directory.hidden = true;
     editor.hidden = false;
     drawer.classList.add('pg-settings-editing');
-    const title = link.querySelector('span').textContent;
     byId('playgroundServiceTitle').textContent = title;
     byId('playgroundServiceTab').href = link.href;
-    const iframe = document.createElement('iframe');
-    iframe.title = title;
-    iframe.tabIndex = 0;
-    iframe.allow = "microphone 'none'; camera 'none'";
-    url.searchParams.set('view', 'screen');
-    iframe.src = url.href;
     frame.replaceChildren(iframe);
     back.focus();
   });

@@ -70,6 +70,7 @@ function registerPresentationCompanion({ router, conversations, inference, catal
     } catch (error) { return fail(res, error.statusCode || 503, 'Presentation companion unavailable.'); }
   });
   return {
+    preferences: illustration && { service: illustration.settings, onSaved: illustration.onSaved },
     begin({ session, enabled, ...input }) {
       const turn = companion.begin({ ...input, sessionId: session.sessionId, enabled: enabled === true && eligible(session) });
       if (!turn) { illustration?.drop(session.sessionId); return null; }

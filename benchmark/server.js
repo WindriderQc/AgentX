@@ -370,7 +370,7 @@ app.use('/api/profiler', require('./routes/profiler'));
 app.use('/api/island', require('./routes/island'));
 
 // Read-only configuration status, aggregated by Core's Nerve Center
-app.get('/api/config/status', (_req, res) => res.json(buildEnvStatus({ service: 'benchmark' })));
+require('../shared/configReport').registerConfigReport(app, 'benchmark');
 
 // Start
 async function start() {
