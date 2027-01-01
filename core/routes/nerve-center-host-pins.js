@@ -4,8 +4,6 @@ const logger = require('../config/logger');
 const hostPrefService = require('../src/services/hostPreferenceService');
 const { emit: emitBuddyEvent } = require('../src/services/buddyEvents');
 const { requireTypedConfirmation } = require('../src/helpers/typedConfirmation');
-const { requestPrincipal } = require('../src/helpers/requestCaller');
-const { runRuntimeMutation } = require('../src/services/runtimeMutationLeaseService');
 const { runHostMutation } = require('../src/helpers/hostMutationLease');
 const { projectHostPreferenceForRead } = require('../src/services/hostPreferencePublicProjection');
 const pinContextApply = require('../src/services/pinContextApplyService');
@@ -17,19 +15,23 @@ const PIN_WRITE_REFUSALS = ['HOST_PIN_INVALID', 'HOST_PIN_CAPACITY', 'HOST_PIN_N
 const PIN_REFUSALS = [...PIN_WRITE_REFUSALS, ...pinContextApply.CONTEXT_APPLY_REFUSALS];
 // swapModel raises this guard before its first write or Ollama request.
 const SWAP_REFUSALS = ['HOST_MODEL_SWAP_IN_PROGRESS'];
+// The lease request names the pin action; the lease itself names the host.
+const PIN_ACTIONS = {
+  addPinnedModel: 'host-pin-add', updatePinnedModel: 'host-pin-update',
+  setPinnedModel: 'host-pin-set', removePinnedModel: 'host-pin-remove'
+};
 
 module.exports = function createHostPinRouter(resolveHostPreferenceUrl) {
   const router = express.Router();
 
   // beforeWrite may refuse (no write yet) or prepare; afterVerified runs once
   // every resident verified and throws to trigger the same verified rollback.
+  // The lease covers this host only. A refused write and a verified rollback
+  // are returned, which completes the lease; only a throw quarantines it.
   async function changePin(req, hostUrl, method, {
-    restore = true, body = req.body, beforeWrite = null, afterVerified = null
+    restore = true, body = req.body, beforeWrite = null, afterVerified = null, action = PIN_ACTIONS[method]
   } = {}) {
-    const outcome = await runRuntimeMutation({
-      principal: requestPrincipal(req),
-      scope: `host-pin:${method}:${hostUrl}`
-    }, async ({ signal, assertActive }) => {
+    const outcome = await runHostMutation(req, hostUrl, action, [], async ({ signal, assertActive }) => {
       const previous = await hostPrefService.getPinStatus(hostUrl);
       let prepared = null;
       let updated;
@@ -121,6 +123,7 @@ module.exports = function createHostPinRouter(resolveHostPreferenceUrl) {
       });
       const data = await changePin(req, hostUrl, 'updatePinnedModel', {
         body: { model: request.model, contextSize: request.contextSize },
+        action: 'host-pin-context',
         ...hooks
       });
       if (!data) return res.status(404).json({ status: 'error', message: 'Host preference not found' });
@@ -198,13 +201,11 @@ module.exports = function createHostPinRouter(resolveHostPreferenceUrl) {
     try {
       const hostUrl = resolveHostPreferenceUrl(req, res);
       if (!hostUrl) return;
-      const result = await runRuntimeMutation({
-        principal: requestPrincipal(req),
-        scope: `host-pin:restore:${hostUrl}`
-      }, ({ signal, assertActive }) => hostPrefService.restorePinnedModels(hostUrl, {
-        signal,
-        assertAuthorityActive: assertActive
-      }));
+      const result = await runHostMutation(req, hostUrl, 'host-pin-restore', [],
+        ({ signal, assertActive }) => hostPrefService.restorePinnedModels(hostUrl, {
+          signal,
+          assertAuthorityActive: assertActive
+        }));
       if (result.status === 'error') {
         return res.status(400).json({ status: 'error', message: result.error });
       }
