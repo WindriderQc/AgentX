@@ -183,7 +183,7 @@ describe('Cluster Schedule upcoming-task projection', () => {
     expect(result).toEqual([]);
   });
 
-  test('marks an occurrence inside its window as running rather than due', () => {
+  test('marks an occurrence inside its window as planned, never as running', () => {
     const [task] = upcoming.buildUpcomingTasks([{
       id: 'nightly',
       name: 'Nightly benchmark',
@@ -195,7 +195,8 @@ describe('Cluster Schedule upcoming-task projection', () => {
       todaySelected: true
     });
 
-    expect(task).toMatchObject({ running: true, msFromNow: 0 });
+    expect(task).toMatchObject({ inPlannedWindow: true, msFromNow: 0 });
+    expect(task).not.toHaveProperty('running');
   });
 
   test('reports overdue only from recorded run evidence older than a past start', () => {
@@ -368,6 +369,59 @@ describe('Cluster Schedule evidence presentation', () => {
     expect(container.innerHTML).toMatch(/Tick[\s\S]*countdown-0/);
   });
 
+  test('labels a reached planned window without claiming the job is running', () => {
+    const { context } = loadClusterScheduleContext();
+    const now = Date.parse('2026-08-28T02:30:00.000Z');
+    const entry = (id, start, durationMs, extra) => ({ id, name: id, source: 'agentx', taskType: 'benchmark',
+      scheduleType: 'cron', slots: [slot(Date.parse(start), durationMs)], ...extra });
+    const entries = [
+      entry('finished', '2026-08-28T01:00:00.000Z', 60_000),
+      // A recorded run and a host do not prove that this occurrence is executing.
+      entry('current', '2026-08-28T02:00:00.000Z', 7_200_000, { lastRun: '2026-08-28T02:00:05.000Z', host: 'gpu-a' }),
+      entry('future', '2026-08-28T02:35:00.000Z', 60_000),
+      frequentEntry({ id: 'recurring', name: 'recurring', start: Date.parse('2026-08-28T02:30:00.000Z') })
+    ];
+    context.testTasks = upcoming.buildUpcomingTasks(entries, { now, todaySelected: true });
+    const labels = vm.runInContext('testTasks.map(task => [task.name, formatUpcomingDisplay(task)])', context);
+
+    expect(Object.fromEntries(labels)).toEqual({ current: 'Planned now', recurring: 'Planned now', future: '5m 0s' });
+    vm.runInContext('nextTasksData = testTasks', context);
+    const container = { innerHTML: '' };
+    vm.runInContext('renderNextTasks', context)(container);
+    expect(container.innerHTML).not.toMatch(/running/i);
+    expect(container.innerHTML).toContain('20 remaining today');
+  });
+
+  test('keeps a selected future date on its clock time', () => {
+    const { context } = loadClusterScheduleContext();
+    context.testTasks = upcoming.buildUpcomingTasks([frequentEntry({ start: Date.parse('2026-08-29T10:00:00.000Z'), count: 1 })], {
+      now: Date.parse('2026-08-28T12:00:00.000Z'), todaySelected: false, formatTime: () => '10:00'
+    });
+
+    expect(vm.runInContext('formatUpcomingDisplay(testTasks[0])', context)).toBe('10:00');
+    expect(vm.runInContext('formatUpcomingDisplay(testTasks[0], 3_600_000)', context)).toBe('10:00');
+  });
+
+  test('moves a countdown across its planned start between two polls', () => {
+    const { context } = loadClusterScheduleContext();
+    let clock = Date.parse('2026-08-28T02:00:00.000Z');
+    const cell = { textContent: '' };
+    context.document.getElementById = id => (id === 'countdown-0' ? cell : null);
+    context.testClock = () => clock;
+    context.testTasks = upcoming.buildUpcomingTasks([frequentEntry({ start: clock + 5_000, count: 1 })], {
+      now: clock, todaySelected: true
+    });
+    vm.runInContext('Date.now = testClock; nextTasksData = testTasks; startCountdown()', context);
+    const tick = context.setInterval.mock.calls.at(-1)[0];
+
+    clock += 4_000; tick();
+    expect(cell.textContent).toBe('1s');
+    clock += 1_000; tick();
+    expect(cell.textContent).toBe('Planned now');
+    clock += 30_000; tick();
+    expect(cell.textContent).toBe('Planned now');
+  });
+
   test('uses an evidence-empty state for actual-vs-planned and retains measured zero', () => {
     const { context } = loadClusterScheduleContext();
     const render = vm.runInContext('renderActualVsPlanned', context);
@@ -475,7 +529,7 @@ describe('Cluster Schedule evidence presentation', () => {
     vm.runInContext(`
       conflictsData = testConflicts;
       liveHostsData = testHosts;
-      nextTasksData = [{ name: 'Running job', msFromNow: 0, running: true }];
+      nextTasksData = [{ name: 'Planned job', msFromNow: 0, inPlannedWindow: true }];
       overdueData = [];
     `, context);
     vm.runInContext('renderAttention', context)();

@@ -143,7 +143,8 @@
           dailyCount,
           nextRun: slot.start,
           msFromNow: Math.max(0, startMs - now),
-          running: startMs <= now,
+          // A reached start is a plan, not evidence that the job is executing.
+          inPlannedWindow: startMs <= now,
           displayMode: todaySelected ? 'countdown' : 'time',
           displayText: formatTime(slot.start),
           collapsedOccurrences: collapseOccurrences,

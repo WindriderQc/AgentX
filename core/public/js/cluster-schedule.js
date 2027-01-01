@@ -888,11 +888,7 @@ function startCountdown() {
     nextTasksData.forEach((task, i) => {
       const el = document.getElementById(`countdown-${i}`);
       if (!el) return;
-      if (task.running || task.displayMode === 'time') {
-        el.textContent = formatUpcomingDisplay(task);
-        return;
-      }
-      el.textContent = formatCountdown(Math.max(0, task.msFromNow - elapsed));
+      el.textContent = formatUpcomingDisplay(task, elapsed);
     });
   }, COUNTDOWN_TICK_MS);
 }
@@ -906,10 +902,10 @@ function buildUpcomingTasksFromTimeline(entries) {
   });
 }
 
-function formatUpcomingDisplay(task) {
-  if (task.running) return 'Running';
-  if (task.displayMode === 'time') return task.displayText || '';
-  return formatCountdown(task.msFromNow);
+function formatUpcomingDisplay(task, elapsed = 0) {
+  if (task.displayMode === 'time' && !task.inPlannedWindow) return task.displayText || '';
+  const remaining = task.msFromNow - elapsed;
+  return remaining > 0 ? formatCountdown(remaining) : 'Planned now';
 }
 
 // ── Utilities ───────────────────────────────────────────────
