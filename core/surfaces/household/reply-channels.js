@@ -1,7 +1,7 @@
 'use strict';
 
 const replyChannels = require('../../src/services/voice/replyChannels');
-const { presentationInstruction } = require('../../src/services/voice/presentation');
+const { presentationInstruction, personalComposition } = require('../../src/services/voice/presentation');
 const screenPages = require('../../public/js/screen-pages');
 
 // Math Lab (#1270): one math tool for both spaces. Core validates the formula and
@@ -42,13 +42,6 @@ const FAMILY_MATH_CONTRACT = 'Counting and additions up to 20 get Core\'s cube p
   + 'Core checks the formula and draws every point: explain aloud what the picture shows and what each slider changes, never list points, and do not claim the picture loaded. '
   + 'When a math card is on screen, its formula and current slider values come from the current presentation.';
 
-const PERSONAL_COMPOSITION = 'Compose the fewest useful <show> blocks in this same reply, in reading order (up to six for an overview). '
-  + 'Adapt to the latest request using the conversation and current screen. '
-  + 'For a remaining list, subtract completed items entirely, even as notes. '
-  + 'For a display request introduce only what was requested aloud. '
-  + 'No blocks for voice alone. '
-  + 'Use supported facts only, Markdown pipe tables with a header and separator for kind="table", and adjacent blocks for related comparisons and references.';
-
 const VIDEO_GUIDANCE = 'Personal Nestor can show and play YouTube videos. Core lists public matches and the browser waits for the user’s choice. '
   + 'Use the available video tools on request. Never claim playback started.';
 
@@ -62,7 +55,7 @@ function contract({ family = false, math = !family, imageSources = [], personalV
   const instruction = presentationInstruction({
     family, secrets: !family, pages, imageSources, math: math ? family ? FAMILY_MATH_CONTRACT : MATH_CONTRACT : ''
   });
-  return [instruction, !family && PERSONAL_COMPOSITION, personalVideo && !family && VIDEO_GUIDANCE, pages && pageInstructions(pageCatalog, family)].filter(Boolean).join(' ');
+  return [instruction, !family && personalComposition(true), personalVideo && !family && VIDEO_GUIDANCE, pages && pageInstructions(pageCatalog, family)].filter(Boolean).join(' ');
 }
 
 function pageInstructions(pageCatalog, family) {

@@ -528,6 +528,10 @@ test('shared voice guidance stays within the capability of each surface', () => 
   assert.match(family, /kind="image" source="photos"/);
   assert.doesNotMatch(family, /source="web"|kind="(?:secret|page)"/);
   assert.doesNotMatch(native, /private request|pipeline|catalogue|photos|media|kind="secret"|source="(?:scene|draw)"/);
+  assert.match(native, /fewest useful <show> blocks in this same reply/);
+  assert.doesNotMatch(native, /conversation and current screen/);
+  assert.match(contract(), /conversation and current screen/);
+  assert.doesNotMatch(directHermesBody('page question', 'voice', true).instructions, /fewest useful/);
   assert.equal(directHermesBody('another request', 'voice').instructions, native);
   assert.equal(directHermesBody('private request', 'text').instructions, '');
 });

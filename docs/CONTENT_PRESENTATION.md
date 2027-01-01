@@ -123,7 +123,9 @@ uses the product shell and verifies the visible frame bounds at desktop widths.
 Personal Nestor chooses the useful `<show>` blocks and their reading order
 in the same response as speech. On a follow-up it can change the emphasis,
 reverse the order or answer by voice alone using the existing conversation
-and selected screen context. There is no separate layout request. A voice-only
+and selected screen context where available. In explicit-input mode, personal
+Hermes voice gets fixed composition guidance without screen data. Explicit
+typed input keeps its empty instructions. There is no separate layout request. A voice-only
 answer adds no cards and does not clear the board.
 
 In the personal workspace, **Vue d’ensemble** groups two to six cards from

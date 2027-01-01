@@ -13,6 +13,15 @@ const VOICE_PRESENTATION_INSTRUCTION = [
   'Read the full text or story when asked. Otherwise keep screen details out of speech. Never speak credentials. Preserve all necessary crisis resources, safety instructions and emergency numbers aloud.'
 ].join(' ');
 
+function personalComposition(screen) {
+  return 'Compose the fewest useful <show> blocks in this same reply, in reading order (up to six for an overview). '
+    + (screen ? 'Adapt to the latest request using the conversation and current screen. ' : 'Adapt to the latest request using the conversation. ')
+    + 'For a remaining list, subtract completed items entirely, even as notes. '
+    + 'For a display request introduce only what was requested aloud. '
+    + 'No blocks for voice alone. '
+    + 'Use supported facts only, Markdown pipe tables with a header and separator for kind="table", and adjacent blocks for related comparisons and references.';
+}
+
 function imageInstruction(sources) {
   if (!sources.length) return '';
   return [
@@ -43,6 +52,7 @@ function presentationInstruction({ family = false, secrets = false, pages = fals
 const FIXED_VOICE_PRESENTATION = presentationInstruction({
   pages: true, imageSources: ['web'], math: 'For a function use <show kind="math" title="Graph">y = x^2</show>.'
 })
-  + ' Core handles local page navigation in the conversation. Never launch a browser, search or run code to open a local AgentX page. Answer any accompanying question directly without announcing navigation.';
+  + ' Core handles local page navigation in the conversation. Never launch a browser, search or run code to open a local AgentX page. Answer any accompanying question directly without announcing navigation.'
+  + ' ' + personalComposition(false);
 
-module.exports = { VOICE_PLAN_INSTRUCTION, VOICE_PRESENTATION_INSTRUCTION, FIXED_VOICE_PRESENTATION, presentationInstruction, readingRequested };
+module.exports = { VOICE_PLAN_INSTRUCTION, VOICE_PRESENTATION_INSTRUCTION, FIXED_VOICE_PRESENTATION, presentationInstruction, personalComposition, readingRequested };

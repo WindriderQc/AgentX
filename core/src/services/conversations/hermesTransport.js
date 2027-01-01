@@ -9,7 +9,8 @@ const { createHash } = require('node:crypto');
 // Frozen direct voice instructions for pending admissions only.
 const PREVIOUS_VOICE_STYLES = new Set([
   '5525a2164f9579ed62adc81e74709c7a45c66615bd7f42cab97a22a866cde954',
-  '27f1dabe8c5f039a0481a81dca1a0a75c4c90319ca2c645e3f5d771f6c9ad946'
+  '27f1dabe8c5f039a0481a81dca1a0a75c4c90319ca2c645e3f5d771f6c9ad946',
+  'a0a391127ab679db2d059a935311341af229fb924c73b8ee5f65ea43238c6859'
 ]);
 
 function configuration(env) {
