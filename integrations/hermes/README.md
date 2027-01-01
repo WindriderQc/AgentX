@@ -8,7 +8,7 @@ Install Hermes using its official installer, create a dedicated profile, configu
 the reasoning provider on the host, and install the official optional `comfyui`
 skill. Copy `skills/agentx-images` into that profile's skill directory. Keep its
 credentials and runtime state outside this repository.
-Deploy `worker.py` with `studio.py`, `text_policy.py` and `inspection.py` from the
+Deploy `worker.py` with `local_studio.py`, `studio.py`, `text_policy.py` and `inspection.py` from the
 same AgentX revision. The siblings validate lettering/budget and closed reference
 inspection evidence; they contain no provider credentials or native routing changes.
 
@@ -18,8 +18,19 @@ for the configured profile, bounds the Hermes run, and consumes the official
 stream-JSON protocol. Planning returns text containing a JSON plan; the caller
 validates the plan before submitting anything. A supplied native action key
 retains the exact plan across retries and refuses a changed brief or a changed
-version 2 inspection result. Planning and consultation expose skill tools,
-with no terminal or generation tool.
+version 2 inspection result. Planning and consultation request the skills and vision toolsets.
+The worker requests neither terminal nor generation tools.
+
+For a Linux local-only studio set `IMAGEX_LOCAL_PORT` to the trusted Core
+loopback port. Install PyYAML and bubblewrap. Pin both the profile and auxiliary
+vision to the same local Core alias and explicitly clear their fallback lists.
+The worker validates both routes, refuses unqualified cached plans and runs
+the CLI with an isolated loopback network and a private bridge to that port.
+Failure to enter the namespace stops the consultation. The routing field records
+the enforced worker policy. Only Core can attest to the inference destination
+behind that port. The standalone CLI is outside this wrapper. To exercise the
+network boundary with a simulated failure set `TEST_STUDIO_NETNS=1` when
+running `test/test_local_studio.py` on a host with user namespaces.
 An optional `request.textPolicy` carries Atelier's checkbox, strategy and exact
 labels. Enabled planning returns a `textPlan` alongside the visual prompt;
 Core and the gateway validate it before application. Hermes preserves supplied
@@ -192,6 +203,17 @@ step for named tool calls, not OS isolation. It does not inspect child effects
 of an approved script, slash commands, other plugins or Core operations.
 Do not grant tools based on this hook alone.
 
+### Single-use approvals
+
+On a dedicated single-profile gateway, install `interactive-once` as
+`agentx-interactive-once` and enable it explicitly. Start a fresh process with
+an empty command allowlist and manual approval mode. The adapter limits native
+interactive approval cards to one action. An engine without the native
+`once_only` option refuses those actions. It leaves unattended resolution,
+the deny floor and slash confirmations under the profile's native controls.
+Do not enable it in a process serving multiple profiles. Run the native test
+with `TEST_HERMES_APPROVALS=1` and a disposable Hermes home on upgrades.
+
 ### Runtime drift
 
 `python3 -B runtime_inventory.py SPEC` reads a trusted local JSON object or its
@@ -207,3 +229,47 @@ and exits 1 on a difference. Missing inputs or read failures also fail the
 command. Review differences before recording a new baseline. The inventory
 never installs packages, imports the target runtime, starts a service or calls
 a model.
+
+### Operator diagnostics
+
+Run `diagnostics/read.py --serve CONFIG` in a separate, operator-owned
+socket-activated unit with the accepted socket on stdin and stdout. Keep the
+socket private. The trusted JSON selects a compose project, unit, absolute
+maintenance action executable and a `reads` map from approved service aliases
+to container names. Install executable copies named `docker`, `systemctl` and
+`agentx-action` in the gateway's read-only path. Set
+`AGENTX_DIAGNOSTIC_SOCKET` inside that gateway.
+
+The reader permits project listings, bounded logs, container state, one
+unit's status and operator status. The caller cannot pass an environment,
+compose file, arbitrary Docker arguments or a mutation to the operator.
+Protect separate resources at the OS level. A diagnostic client alone
+cannot remove existing access. Keep the native maintenance CLI outside
+the conversation process, review each requested mutation with the owner,
+then use the approved operator action and its lease and release receipt.
+
+### Content-free tool evidence
+
+`tool_trace.py STATE_DB PROFILE --summary` opens a trusted native session
+database read-only. Use a SQLite version able to read the native schema with
+trusted schema disabled. It selects the source, user-turn boundary, tool
+identifier and native metadata. It never selects text, arguments or output.
+Detailed output contains pseudonymous identifiers. Store it privately.
+
+A verified Core run stream keeps up to 256 calls in the current
+`hermesRuntime.toolTrace` and marks truncation. Use the deployed profile
+suffix from `hermes/<profile>`. A matching native run, session key, call ID
+and tool are required for the Core projection. Use `--core FILE` with this
+array to distinguish typed and voice API turns. Previous sessions without
+matching evidence stay under `api`. A Telegram or terminal origin comes
+from native session metadata. No attribution field is used for authorization.
+
+Supply `--operator FILE` once per original maintenance receipt. A completed
+lease is an operator response, never proof of an end effect. A return from
+a model tool also leaves the business effect unconfirmed. Use `--effects FILE`
+only with independently checked native receipts. The trusted projection is
+an array of call, profile, channel, turn, tool, receipt (digest) and outcome
+(confirmed, failed or refused). This reader checks correlation, not authenticity.
+Never import a projection from a prompt, tool output or caller header. Reused
+IDs and mismatched evidence become conflicts. This is an on-demand audit,
+not a replacement for domain receipts or the global usage counters.

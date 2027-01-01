@@ -1,0 +1,3 @@
+name: agentx-interactive-once
+version: "1.0.0"
+description: "Limit native interactive host approvals to one call in a dedicated gateway."

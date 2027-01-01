@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from local_studio import local_command, check_profile
 from studio import describe, resource, communicate_events
 from text_policy import planning_instruction, budget_instruction
 
@@ -157,6 +158,9 @@ def run(payload, emit=None, serialized=None):
         return describe(home)
     if payload.get('action') == 'resource':
         return {'ok': True, 'expert': 'hermes', 'resource': resource(home, payload.get('id'), True)}
+    local_port = os.environ.get('IMAGEX_LOCAL_PORT')
+    if local_port is not None:
+        check_profile(home, int(local_port))
     prompt = query(payload, serialized)
     key = payload.get('actionKey') if payload.get('action') == 'plan' else None
     if key is not None and (not isinstance(key, str) or not re.fullmatch('[a-f0-9]{64}', key)):
@@ -177,6 +181,8 @@ def run(payload, emit=None, serialized=None):
             saved = json.loads(cache.read_text())
             if saved.get('sourceHash') != source_hash:
                 raise ValueError('This request identity belongs to a different image brief')
+            if local_port is not None and saved.get('localOnly') is not True:
+                raise ValueError('Legacy plan has no local routing evidence')
             return saved['result']
         binary = os.environ.get('HERMES_BIN', str(Path.home() / '.local' / 'bin' / 'hermes'))
         command = [binary, '-p', profile, 'chat', '--query-file', '-', '--format', 'stream-json',
@@ -185,21 +191,22 @@ def run(payload, emit=None, serialized=None):
         if os.environ.get('IMAGEX_RUN_BUDGET_SOURCE') != 'profile':
             command.extend(('--run-budget', '120'))
         command.extend(('--source', 'tool'))
-        child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                 text=True, cwd=home / 'workspace', start_new_session=True)
-        try:
-            output, _ = communicate_events(child, prompt, emit) if emit else child.communicate(prompt, timeout=150)
-        except BaseException:
-            os.killpg(child.pid, signal.SIGTERM)
-            if emit:
-                # communicate() must not try to flush the already closed stdin.
-                child.stdin = None
+        with local_command(command, home, local_port) as command:
+            child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     text=True, cwd=home / 'workspace', start_new_session=True)
             try:
-                child.communicate(timeout=5)
-            except subprocess.TimeoutExpired:
-                os.killpg(child.pid, signal.SIGKILL)
-                child.communicate()
-            raise
+                output, _ = communicate_events(child, prompt, emit) if emit else child.communicate(prompt, timeout=150)
+            except BaseException:
+                os.killpg(child.pid, signal.SIGTERM)
+                if emit:
+                    # communicate() must not try to flush the already closed stdin.
+                    child.stdin = None
+                try:
+                    child.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(child.pid, signal.SIGKILL)
+                    child.communicate()
+                raise
         if child.returncode != 0 or len(output.encode()) > 1048576:
             raise ValueError('Hermes consultation did not complete')
         events = [json.loads(line) for line in output.splitlines() if line.strip().startswith('{')]
@@ -211,12 +218,14 @@ def run(payload, emit=None, serialized=None):
         value = {'ok': True, 'expert': 'hermes', 'profile': profile, 'model': model,
                 'sessionId': result.get('session_id'), 'text': result['text'],
                 'tokens': result.get('tokens'), 'durationMs': result.get('duration_ms')}
+        if local_port is not None:
+            value['route'] = {'policy': 'local-only', 'gateway': 'core', 'externalFallback': False}
         if cache:
             cache.parent.mkdir(mode=0o700, exist_ok=True)
             fd, temporary = tempfile.mkstemp(dir=cache.parent)
             try:
                 with os.fdopen(fd, 'w') as file:
-                    json.dump({'sourceHash': source_hash, 'result': value}, file)
+                    json.dump({'sourceHash': source_hash, 'result': value, 'localOnly': local_port is not None}, file)
                     file.flush()
                     os.fsync(file.fileno())
                 os.replace(temporary, cache)

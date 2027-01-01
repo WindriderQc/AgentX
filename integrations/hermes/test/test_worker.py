@@ -43,6 +43,7 @@ class WorkerTests(unittest.TestCase):
         binary.chmod(0o700)
         self.env = {**os.environ, 'IMAGEX_HOME': str(self.home), 'HERMES_BIN': str(binary)}
         self.env.pop('IMAGEX_RUN_BUDGET_SOURCE', None)
+        self.env.pop('IMAGEX_LOCAL_PORT', None)
 
     def tearDown(self):
         self.temp.cleanup()
@@ -75,6 +76,26 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertFalse(changed['ok'])
         self.assertEqual((self.home / 'workspace/count').read_text(), '1')
+
+    @unittest.skipUnless(os.environ.get("TEST_STUDIO_NETNS") == "1", "requires Linux network namespaces")
+    def test_local_worker_records_routing_policy_and_never_relaunches_an_unqualified_plan(self):
+        route = dict(provider="custom", base_url="http://127.0.0.1:3180/api/llm/v1")
+        config = dict(model=dict(route, default="agentx-primary"), fallback_providers=[],
+                      auxiliary=dict(vision=dict(route, model="agentx-primary", fallback_chain=[])))
+        (self.home / 'config.yaml').write_text(json.dumps(config))
+        before = dict(action='plan', request={'prompt': 'lake'}, actionKey='a' * 64)
+        self.assertEqual(self.call(before)[0], 0)
+        self.env['IMAGEX_LOCAL_PORT'] = '3180'
+        self.assertEqual(self.call(before)[0], 1)
+        local = dict(before, actionKey='b' * 64)
+        code, first = self.call(local)
+        self.assertEqual(code, 0, first)
+        self.assertEqual(first['route'], {'policy': 'local-only', 'gateway': 'core', 'externalFallback': False})
+        self.assertEqual(self.call(local), (0, first))
+        config['fallback_providers'] = [{'provider': 'other'}]
+        (self.home / 'config.yaml').write_text(json.dumps(config))
+        self.assertEqual(self.call(local)[0], 1)
+        self.assertEqual((self.home / 'workspace/count').read_text(), '2')
 
     def test_inspected_plan_replay_requires_identical_evidence(self):
         request = {**vision_fixture(), 'actionKey': 'c' * 64}
