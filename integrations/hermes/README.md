@@ -8,7 +8,7 @@ Install Hermes using its official installer, create a dedicated profile, configu
 the reasoning provider on the host, and install the official optional `comfyui`
 skill. Copy `skills/agentx-images` into that profile's skill directory. Keep its
 credentials and runtime state outside this repository.
-Deploy `worker.py` with `studio.py`, `text_policy.py` and `inspection.py` from the
+Deploy `worker.py` with `local_studio.py`, `studio.py`, `text_policy.py` and `inspection.py` from the
 same AgentX revision. The siblings validate lettering/budget and closed reference
 inspection evidence; they contain no provider credentials or native routing changes.
 
@@ -18,8 +18,19 @@ for the configured profile, bounds the Hermes run, and consumes the official
 stream-JSON protocol. Planning returns text containing a JSON plan; the caller
 validates the plan before submitting anything. A supplied native action key
 retains the exact plan across retries and refuses a changed brief or a changed
-version 2 inspection result. Planning and consultation expose skill tools,
-with no terminal or generation tool.
+version 2 inspection result. Planning and consultation request the skills and vision toolsets.
+The worker requests neither terminal nor generation tools.
+
+For a Linux local-only studio set `IMAGEX_LOCAL_PORT` to the trusted Core
+loopback port. Install PyYAML and bubblewrap. Pin both the profile and auxiliary
+vision to the same local Core alias and explicitly clear their fallback lists.
+The worker validates both routes, refuses unqualified cached plans and runs
+the CLI with an isolated loopback network and a private bridge to that port.
+Failure to enter the namespace stops the consultation. The routing field records
+the enforced worker policy. Only Core can attest to the inference destination
+behind that port. The standalone CLI is outside this wrapper. To exercise the
+network boundary with a simulated failure set `TEST_STUDIO_NETNS=1` when
+running `test/test_local_studio.py` on a host with user namespaces.
 An optional `request.textPolicy` carries Atelier's checkbox, strategy and exact
 labels. Enabled planning returns a `textPlan` alongside the visual prompt;
 Core and the gateway validate it before application. Hermes preserves supplied
