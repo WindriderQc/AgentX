@@ -60,6 +60,19 @@ function topologyMatches(state, topology) {
       && !(state?.hostControls || []).some(item => item.active));
 }
 
+// One host's resources, as inference admission resolves them, for a reader
+// that holds only the coordination document. Null when the mapping is invalid
+// or changed under held admissions: nothing can then say which hosts a host
+// lease covers, so the reader counts it as covering all of them.
+function hostResources(state, host) {
+  try {
+    const topology = resourceTopology();
+    return topologyMatches(state, topology) ? resourcesFor(topology, [host]) : null;
+  } catch {
+    return null;
+  }
+}
+
 function resourceFailure(cause) {
   return { acquired: false, reason: cause === 'runtime_resource_configuration_changed'
     ? 'Physical resource mapping changed while runtime admissions remain held'
@@ -73,4 +86,6 @@ function overlaps(item, host, resources) {
     || (item.resourceIds || []).some(id => resources.includes(id));
 }
 
-module.exports = { resourceTopology, resourcesFor, topologyGuard, topologyMatches, resourceFailure, overlaps };
+module.exports = {
+  resourceTopology, resourcesFor, hostResources, topologyGuard, topologyMatches, resourceFailure, overlaps
+};

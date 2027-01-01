@@ -104,4 +104,36 @@ describe('getAdvisoryModelForTask with a fallback ladder', () => {
     const result = await routerConfig.getAdvisoryModelForTask('quick_chat');
     expect(result.degraded).toBeUndefined();
   });
+
+  describe('next to a real host maintenance lease', () => {
+    const runtime = require('../../src/services/runtimeCoordinationService');
+    const previousResources = process.env.AGENTX_RUNTIME_RESOURCES_JSON;
+    async function quarantinedLease(host) {
+      const held = await runtime.acquireMaintenance({ principal: 'operator', requestId: 'lease-1', scope: 'host', hosts: [host] });
+      expect(held).toMatchObject({ acquired: true, scope: 'host', hosts: [host] });
+      await runtime.markMaintenanceUnknown({ id: held.leaseId, generation: held.generation,
+        principal: held.principal, reason: 'the operation did not verify' });
+    }
+
+    beforeEach(() => { delete process.env.AGENTX_RUNTIME_RESOURCES_JSON; });
+    afterAll(() => {
+      if (previousResources === undefined) delete process.env.AGENTX_RUNTIME_RESOURCES_JSON;
+      else process.env.AGENTX_RUNTIME_RESOURCES_JSON = previousResources;
+    });
+
+    it('degrades a light task whose primary host is quarantined to its rung on another host', async () => {
+      await quarantinedLease(PRIMARY);
+      const result = await routerConfig.getAdvisoryModelForTask('quick_chat');
+      expect(result).toMatchObject({ host: 'tertiary', url: TERTIARY, source: 'task_fallback_ladder' });
+      expect(result.degraded).toMatchObject({ degraded: true, reason: 'quarantined', fallbackTo: { host: 'tertiary' } });
+    });
+
+    it('keeps the primary, and counts no exhausted ladder, while another host is quarantined', async () => {
+      await quarantinedLease(TERTIARY);
+      const result = await routerConfig.getAdvisoryModelForTask('quick_chat');
+      expect(result).toMatchObject({ host: 'primary', url: PRIMARY });
+      expect(result.degraded).toBeUndefined();
+      expect(ladder.getTaskFallbackStats().exhausted).toBe(0);
+    });
+  });
 });

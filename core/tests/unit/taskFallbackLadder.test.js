@@ -400,4 +400,89 @@ describe('task fallback ladder routing', () => {
     // An admission recorded before model keys still counts.
     expect(probe(running(null))).toBe('primary_busy');
   });
+
+  describe('next to a maintenance lease', () => {
+    const previousResources = process.env.AGENTX_RUNTIME_RESOURCES_JSON;
+    const { coordinationBlock } = ladder._internal;
+    const hostLease = (key, fields = {}) => ({
+      state: 'ACTIVE', scope: 'host', hosts: [HOST_URLS[key]], resourceIds: [], ...fields,
+    });
+    const under = maintenance => ({ maintenance, workloads: [], inferences: [] });
+    const refusedPrimary = { model: PRIMARY_MODEL, host: 'primary', url: HOST_URLS.primary, degraded: null };
+
+    beforeEach(() => { delete process.env.AGENTX_RUNTIME_RESOURCES_JSON; });
+    afterAll(() => {
+      if (previousResources === undefined) delete process.env.AGENTX_RUNTIME_RESOURCES_JSON;
+      else process.env.AGENTX_RUNTIME_RESOURCES_JSON = previousResources;
+    });
+
+    it('degrades a task whose primary host is under a quarantined host lease to a rung on another host', async () => {
+      const deps = world({ runtime: under(hostLease('primary', { state: 'UNKNOWN' })) });
+      const result = await ladder.applyTaskFallbackLadder('quick_chat', primaryRecommendation(), deps);
+      expect(result).toMatchObject({ model: FALLBACK_MODEL, host: 'tertiary', url: HOST_URLS.tertiary });
+      expect(result.degraded).toMatchObject({ reason: 'quarantined', fallbackTo: { host: 'tertiary' } });
+      expect(ladder.getTaskFallbackStats().exhausted).toBe(0);
+    });
+
+    it('degrades after the short wait while the lease on the primary host is still held', async () => {
+      process.env.AGENTX_TASK_FALLBACK_WAIT_MS = '1500';
+      const deps = world({ runtime: under(hostLease('primary')) });
+      const result = await ladder.applyTaskFallbackLadder('quick_chat', primaryRecommendation(), deps);
+      expect(deps.sleep).toHaveBeenCalledTimes(3);
+      expect(result.degraded).toMatchObject({ reason: 'admission_blocked', fallbackTo: { host: 'tertiary' } });
+    });
+
+    it('picks a rung on another host after the leased primary refused before any output', async () => {
+      const deps = world({ runtime: under(hostLease('primary', { state: 'UNKNOWN' })) });
+      const result = await ladder.fallbackAfterRefusal('nestor_answer_light',
+        { ...refusedPrimary, reason: 'quarantined' }, deps);
+      expect(result).toMatchObject({ host: 'secondary', source: 'task_fallback_ladder' });
+      expect(result.degraded).toMatchObject({ reason: 'quarantined', rung: 1 });
+    });
+
+    it('leaves a primary on another host available, without waiting, whether the lease is held or quarantined', async () => {
+      for (const state of ['ACTIVE', 'UNKNOWN']) {
+        const deps = world({ runtime: under(hostLease('secondary', { state })) });
+        const primary = primaryRecommendation();
+        await expect(ladder.applyTaskFallbackLadder('quick_chat', primary, deps)).resolves.toBe(primary);
+        expect(deps.sleep).not.toHaveBeenCalled();
+      }
+      expect(ladder.getTaskFallbackStats().exhausted).toBe(0);
+    });
+
+    it('skips the rung the lease covers and takes the next one', async () => {
+      const deps = world({ offline: ['primary'], runtime: under(hostLease('secondary', { state: 'UNKNOWN' })) });
+      const result = await ladder.applyTaskFallbackLadder('nestor_answer_light', primaryRecommendation(), deps);
+      expect(result.degraded).toMatchObject({ reason: 'host_down', fallbackTo: { host: 'tertiary' }, rung: 2 });
+    });
+
+    it('keeps the other endpoint of the same device blocked with the leased host', () => {
+      process.env.AGENTX_RUNTIME_RESOURCES_JSON = JSON.stringify([
+        { id: 'shared-device', endpoints: [HOST_URLS.primary, HOST_URLS.secondary] },
+      ]);
+      const state = under(hostLease('primary', { resourceIds: ['shared-device'] }));
+      expect(coordinationBlock(state, HOST_URLS.primary, 0)).toBe('admission_blocked');
+      expect(coordinationBlock(state, HOST_URLS.secondary, 0)).toBe('admission_blocked');
+      expect(coordinationBlock(state, HOST_URLS.tertiary, 0)).toBeNull();
+    });
+
+    it('keeps every host blocked under a lease that names no host', () => {
+      expect(coordinationBlock(under({ state: 'ACTIVE', scope: 'runtime-deploy', hosts: [] }), HOST_URLS.tertiary, 0))
+        .toBe('admission_blocked');
+      expect(coordinationBlock(under({ state: 'UNKNOWN', scope: 'core-recreate', hosts: [] }), HOST_URLS.tertiary, 0))
+        .toBe('quarantined');
+    });
+
+    it('keeps every host blocked under a host lease once the resource mapping cannot be resolved', () => {
+      const state = under(hostLease('primary', { state: 'UNKNOWN' }));
+      process.env.AGENTX_RUNTIME_RESOURCES_JSON = '{ not a resource list';
+      expect(coordinationBlock(state, HOST_URLS.tertiary, 0)).toBe('quarantined');
+      // A mapping changed under a held admission is no better.
+      process.env.AGENTX_RUNTIME_RESOURCES_JSON = JSON.stringify([{ id: 'device', endpoints: [HOST_URLS.tertiary] }]);
+      const held = { ...state, resourceTopologyHash: 'another-mapping', inferences: [
+        { host: HOST_URLS.secondary, state: 'ACTIVE', mode: 'shared', expiresAt: new Date(10_000) },
+      ] };
+      expect(coordinationBlock(held, HOST_URLS.tertiary, 0)).toBe('quarantined');
+    });
+  });
 });

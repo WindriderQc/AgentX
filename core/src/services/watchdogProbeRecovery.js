@@ -52,7 +52,7 @@
 const RuntimeCoordination = require('../../models/RuntimeCoordination');
 const { exactParentForHost, parentPredicate } = require('./benchmarkCallerAbortDrain');
 const { fencesHost, maintenanceAdmitsHost } = require('./runtimeDeployGate');
-const { resourceTopology, resourcesFor, topologyMatches } = require('./runtimePhysicalResources');
+const { hostResources, resourceTopology, resourcesFor } = require('./runtimePhysicalResources');
 const { hostUrlKey } = require('../../../shared/ollamaHostConfig');
 
 const PROBE_KIND = 'watchdog-probe';
@@ -103,18 +103,6 @@ function residentAtRequest(models, entry) {
   const numCtx = entry.residencySpec?.runner?.num_ctx;
   const resident = (models || []).find(m => (m.name || m.model) === entry.model);
   return Boolean(resident) && (!Number.isSafeInteger(numCtx) || resident.context_length === numCtx);
-}
-
-// The host's physical resources, as inference admission resolves them. Null
-// when the mapping is invalid or changed under held admissions: nothing can
-// then say which hosts a lease covers, so it counts as covering all of them.
-function hostResources(state, hostUrl) {
-  try {
-    const topology = resourceTopology();
-    return topologyMatches(state, topology) ? resourcesFor(topology, [hostUrl]) : null;
-  } catch {
-    return null;
-  }
 }
 
 /**

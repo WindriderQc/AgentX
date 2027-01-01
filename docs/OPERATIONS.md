@@ -1863,6 +1863,14 @@ answer tries `secondary` next.
   re-checked for up to `AGENTX_TASK_FALLBACK_WAIT_MS` (default 2000, at most
   10000) before the task degrades with reason `primary_busy`,
   `benchmark_claim` or `admission_blocked`. Strict tasks keep queueing.
+- A host maintenance lease counts only on the hosts it covers, its own and
+  the other endpoints of their device. A task whose primary host is under
+  such a lease degrades to a rung on another host (`admission_blocked` while
+  the lease is held, `quarantined` once it is `UNKNOWN`), and a lease held
+  elsewhere makes neither the primary nor a rung unavailable. A lease of any
+  other scope blocks every host, and so does a host lease while
+  `AGENTX_RUNTIME_RESOURCES_JSON` is invalid or was changed under held
+  admissions.
 - Each rung faces the same checks and must list the model among the host's
   installed models; the first rung that passes serves the request through the
   usual admission and claim guard. When no rung passes, the caller gets its
