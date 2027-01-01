@@ -319,3 +319,32 @@ test('direct addressing keeps memory private to the chat, resumes after restart 
     expect(other.continuity.sessionKey).not.toBe(answer.continuity.sessionKey);
   } finally { spy.mockRestore(); }
 });
+
+// A consultation is explicitly addressed. These cases exercise dispatch and
+// evidence retention, independently of model quality or keyword inference.
+test.each([
+  ['main', 'Quelle décision figure dans la note A ?', 'Note A, 2030-01-02. Option B retenue, motif inconnu.'],
+  ['leadx', 'État de la tâche A dans Pipeline ?', 'Pipeline, 2030-01-03. En revue, livraison inconnue.'],
+  ['networkx', 'Inventaire tronqué. Combien de clients ?', 'Collecteur, 2030-01-04. Extrait de 12 clients. Total et présence actuelle inconnus.'],
+  ['comptable', 'Quelle période couvre le registre ?', 'Registre, 2030-01-05. Décembre seulement. Solde annuel inconnu.'],
+  ['secretary', 'Le fil A contient-il une réponse ?', 'Index courrier, 2030-01-06. Dernier message incomplet. Réponse inconnue.'],
+  ['reviewer', 'Extrait A du 7 janvier, attendu x+1, obtenu x-1. Avis ?', 'Extrait A, 2030-01-07. Signe incorrect. Tests inconnus.']
+])('read-only %s keeps the exact excerpt, scope, dates and unknowns on replay', async (member, question, output) => {
+  const { service, fetchImpl, native } = fixture({ observe: () => Response.json({ ...receipt, output }) });
+  const roles = ['main', 'leadx', 'networkx', 'comptable', 'secretary', 'reviewer'];
+  const bindings = Object.fromEntries(roles.map(role => [role, { profile: role, access: 'read',
+    token: 'fixture-' + role, url: 'http://' + role + '.fixture',
+    ...(role === 'networkx' && { names: ['NetworkX'], expertise: 'Network inventory' }) }]));
+  const env = { AGENTX_TEAM_HERMES_JSON: JSON.stringify(bindings), HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true' };
+  const input = { ...request(), member, question };
+  const client = service(env);
+  await client.operate(input);
+  const answer = await client.operate(status(input));
+  expect(answer).toMatchObject({ member, profile: member, access: 'read', state: 'completed', answer: output });
+  expect(await service(env).operate(input)).toEqual(answer);
+  const writes = fetchImpl.mock.calls.filter(([, opts]) => opts.method !== 'GET');
+  expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toBe(bindings[member].url + '/v1/runs');
+  expect(JSON.parse(writes[0][1].body)).toEqual({ input: [{ role: 'user', content: question }], instructions: '' });
+  expect(native).not.toHaveBeenCalled();
+});
