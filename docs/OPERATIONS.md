@@ -567,18 +567,21 @@ maintenance. Only a 409 with `code: RUNTIME_MUTATION_LEASE_DENIED` proves
 that Core refused the unload before dispatch. If a response is lost or the
 terminal receipt is invalid, reconcile the original operation before retrying.
 
-`POST …/host-preferences/:hostUrl/swap`, `POST …/host-preferences/:hostUrl/reload`,
-`PUT …/host-preferences/:hostUrl` and the whole-host
-`DELETE …/host-preferences/:hostUrl/pin` take the same host lease. They need
-only their own host idle, and other hosts keep serving while the lease is
-held. A refusal raised before the first write or Ollama request releases the
-lease: `HOST_MODEL_SWAP_IN_PROGRESS` for a swap, a `HOST_PIN_*` refusal for a
-clear, `HOST_PIN_INVALID` or `HOST_PIN_CAPACITY` for an update. A reload has
-no such refusal. Any later failure leaves the lease `UNKNOWN`: inference is
-then refused on that host and its device only, while new workloads and other
-maintenance leases wait everywhere until
+Every route that changes one host under `…/host-preferences/:hostUrl` takes
+the same host lease: `PUT` on the host itself, `POST …/swap`, `POST …/reload`,
+`POST …/restore` and the pin routes (`POST`, `PUT`, `PATCH` and `DELETE …/pin`,
+`POST …/pin/context`). They need only their own host idle, and other hosts
+keep serving while the lease is held. The lease is released when the request
+is refused before its first write (`HOST_MODEL_SWAP_IN_PROGRESS` for a swap, a
+`HOST_PIN_*` refusal for a pin route, `HOST_PIN_INVALID` or
+`HOST_PIN_CAPACITY` for an update), when a pin that failed to load was rolled
+back to verified pins, and when a reload or a restore returns its per-model
+result, failed or not. Any other failure (a lost write, an expired Ollama
+request, a swap or a rollback that did not verify) leaves the lease `UNKNOWN`:
+inference is then refused on that host and its device only, while new
+workloads and other maintenance leases wait everywhere until
 `POST …/maintenance-leases/:leaseId/recover`
-reconciles it. The other pin routes and restore still take global
+reconciles it. The watchdog and the principal-model selection still take global
 maintenance.
 
 Changing task routes (`PUT /api/router/config`,
