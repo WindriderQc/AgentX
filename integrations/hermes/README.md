@@ -229,3 +229,21 @@ and exits 1 on a difference. Missing inputs or read failures also fail the
 command. Review differences before recording a new baseline. The inventory
 never installs packages, imports the target runtime, starts a service or calls
 a model.
+
+### Operator diagnostics
+
+Run `diagnostics/read.py --serve CONFIG` in a separate, operator-owned
+socket-activated unit with the accepted socket on stdin and stdout. Keep the
+socket private. The trusted JSON selects a compose project, unit, absolute
+maintenance action executable and a `reads` map from approved service aliases
+to container names. Install executable copies named `docker`, `systemctl` and
+`agentx-action` in the gateway's read-only path. Set
+`AGENTX_DIAGNOSTIC_SOCKET` inside that gateway.
+
+The reader permits project listings, bounded logs, container state, one
+unit's status and operator status. The caller cannot pass an environment,
+compose file, arbitrary Docker arguments or a mutation to the operator.
+Protect separate resources at the OS level. A diagnostic client alone
+cannot remove existing access. Keep the native maintenance CLI outside
+the conversation process, review each requested mutation with the owner,
+then use the approved operator action and its lease and release receipt.
