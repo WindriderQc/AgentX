@@ -2086,9 +2086,27 @@ test('a real consultation is still announced after the timed phrase, and the phr
   }
 });
 
-test('the personal page waits five seconds before its phrase; Family keeps none', () => {
+test('a slow Family reply gets the phrase once, and its echo is not taken as a new request', async () => {
+  const slow = deferred(), spoken = []; let transcriptions = 0, turns = 0;
+  const h = harness({ holdingDelayMs: 5, holdingYieldsToNotice: true, naturalFamilySpeech: true, repairConversation: true,
+    transcribe: async () => ++transcriptions === 1 ? 'Raconte-moi une histoire de dragon' : spoken[0],
+    turn: () => { turns += 1; return slow.promise; },
+    async synthesize(reply) { spoken.push(reply.text); return new ArrayBuffer(4); },
+    interrupt: () => assert.fail('the phrase must not cancel the turn') });
+  h.audio.canInterrupt = true;
+  await h.conversation.start({ language: 'fr' }); const exchange = h.say();
+  await nextTimer(); await nextTimer();
+  assert.deepEqual(spoken, ['Un petit instant…']);
+  h.beginSpeech(); await h.say();
+  assert.equal(turns, 1);
+  slow.resolve({ text: 'Il était une fois un dragon.' }); await exchange;
+  assert.deepEqual(spoken, ['Un petit instant…', 'Il était une fois un dragon.']);
+  h.conversation.stop();
+});
+
+test('the personal and Family pages wait the same five seconds before their phrase', () => {
   const page = require('node:fs').readFileSync(require.resolve('../public/conversation-page.js'), 'utf8');
-  assert.match(page, /holdingDelayMs: family \? null : 5000, holdingYieldsToNotice: true,/);
+  assert.match(page, /holdingDelayMs: 5000, holdingYieldsToNotice: true,\n\s+holdingLateMs: 6000,/);
 });
 
 test('the brief bilingual holding notice remains distinguishable from a valid short answer', () => {

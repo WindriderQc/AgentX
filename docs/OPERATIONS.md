@@ -1399,9 +1399,9 @@ turn before another starts, and anything else resumes the remaining audio. A
 click, a keyboard or a door never pauses a reply. A reply that has not started
 yet waits for a candidate to be recognized, a moment, so it does not begin over
 a person who is speaking.
-A slow ordinary answer stays in the visual thinking state. On the personal
-Nestor page, a voice reply with no text five seconds after the request also gets
-one neutral spoken phrase; Family gets none. Specific admitted-work notices can still be spoken.
+A slow ordinary answer stays in the visual thinking state. In both the
+personal and Family conversations, a voice reply with no text five seconds after
+the request also gets one neutral spoken phrase. Specific admitted-work notices can still be spoken.
 An adapter that explicitly configures a holding phrase keeps its echo rejection. Cancelling an OpenClaw turn before it
 streamed content, a tool call or reasoning settles at once; after that, Core waits
 for the run's native end and otherwise pauses the conversation with a French notice.
