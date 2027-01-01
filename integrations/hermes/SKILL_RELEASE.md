@@ -82,3 +82,57 @@ Verify the pending identity with the normal operator command. Reuse that
 identity on reconciliation. A restoration needs a fresh decision on the
 current bytes. Native activation, deactivation and explicit editing remain
 in Hermes. A draft never authorizes any of these actions.
+
+## Retire and refresh selected skills
+
+Use an independent operator account with a verified backup and a private
+transaction directory for each phase. The selection is a JSON object with
+`schema` set to 1, the policy's `profile` and a list of `entries`. Each entry
+pins the relative `path` ending in `SKILL.md`, its `installed` tree fingerprint
+from `skill_catalog.py` and an `action`. Choose `disable` for optional skills,
+`archive` for retired packages and `update` for optional single-file guides.
+An update also pins the optional package fingerprint in `source`. Verify the
+origin of every package before approving the plan.
+
+```sh
+python3 -IB integrations/hermes/skill_selection.py "$POLICY" "$ENGINE" \
+  "$SELECTION" "$PRIVATE/first" disable
+```
+
+Review the digest, configuration delta, guide changes and backups. The
+operator applies this phase with `--apply-reviewed-digest DIGEST` after
+approval. This also disables the retirement candidates. Check availability,
+the effective catalogue and the released transaction before proceeding.
+For retirements, repeat the review with a new destination and phase
+`archive`. This moves intact directories into the existing `skills/.archive`
+and removes only those names from the disabled list. Preserve both receipts.
+For an interrupted move, reconcile `archives.json`, the numbered archive
+copies and both paths before proceeding. Restoration requires fresh approval.
+
+## Preserve links in Office PDF exports
+
+The Hermes exporter uses the Word character style `Hyperlink` for both web
+links and citation anchors. LibreOffice can drop the links if the template
+omits this style. For a private, unpooled documents environment, the operator
+can inspect the selected generation and prepare a reversible template fix.
+
+```sh
+python3 -IB integrations/hermes/office_template.py "$HOME_DIR" "$PRIVATE/original.docx"
+```
+
+Use a private backup path outside the profile. Review the generation and
+hashes before applying under a maintenance lease with
+`--apply-reviewed-digest DIGEST`. Keep the original file and returned receipt.
+The operation replaces a single data file and preserves the package cache.
+The template must match the reviewed python-docx 1.2.0 distribution.
+Restoring it takes separate approval and `--restore-reviewed-digest DIGEST`.
+Recheck the template whenever the documents environment is rebuilt.
+
+Run this optional round trip with LibreOffice, python-docx and pypdf installed,
+using the original template. Then export a report through the dashboard and
+verify the hyperlinks and repeated citations in the resulting PDF.
+
+```sh
+HERMES_OFFICE_STOCK_TEMPLATE="$PRIVATE/original.docx" \
+  python3 -IB -m unittest discover -s integrations/hermes/test -p test_office_template.py -v
+```
