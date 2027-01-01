@@ -108,25 +108,20 @@ compares the catalog with compose and the code, and the shared test suite fails 
 you add or remove a variable, run `node scripts/env-catalog.cjs --write`, then describe
 each new forwarded entry.
 
-The Nerve Center **Configuration** section (`GET /api/nerve-center/config-status`)
-shows each setting per service with one of these states:
-- *customized*: set, and different from its default;
-- *default*: unset or equal to its default, so the default applies;
-- *not configured*: unset with no default, so the option is off;
-- *not reported*: the service does not report its environment. RAG and Data do not yet.
-
-The default filter lists the forwarded options that are not configured, so an
-opt-in feature is not forgotten. Core and Benchmark also log a one-line summary at
-startup. Secret values are never shown, only whether they are set. The view is
-read-only: edit the instance env file, then recreate the service.
+The [Nerve Center settings console](NERVE_SETTINGS.md) combines the filtered
+environment inventory with owner-only diagnostics, native preferences,
+Operations schedules, comparison, review and history. Core, Benchmark, RAG
+and Data report the settings they recognize. Missing reports stay unknown.
+Secret values and free-form process values remain hidden. Deployment changes
+require a reviewed instance change and service recreation.
 
 The same launcher is the deployment path: select a reviewed checkout and external
 instance configuration, then run `./agentx up --build` (or `./agentx.ps1 up --build`).
 It waits for container and published HTTP health. Builds receive the Git revision,
 with a dirty suffix when appropriate, unless the operator supplies an explicit
 build revision. This checkout has no automatic production pull/deploy scheduler.
-Configure [private LAN access](PARENTAL_ACCESS.md) at the HTTPS gateway. Human
-interfaces and APIs require no account or code; the network is their boundary.
+Configure [private LAN access](PARENTAL_ACCESS.md) at the HTTPS gateway. The network
+protects ordinary human interfaces. The settings console also verifies owner access.
 
 ### Playground configuration
 

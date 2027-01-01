@@ -169,6 +169,7 @@ async function checkVectorStoreHealth() {
   return new QdrantVectorStore().healthCheck(2000);
 }
 
+require('../shared/configReport').registerConfigReport(app, 'rag');
 app.get('/health', async (req, res) => {
   const dbReady = require('mongoose').connection.readyState === 1;
   const vectorStore = await checkVectorStoreHealth();

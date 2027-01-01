@@ -1,0 +1,141 @@
+'use strict';
+// Served page and settings API, disposable preference store, synthetic services.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const express = require('express');
+const mongoose = require('mongoose');
+const { MongoMemoryServer } = require('mongodb-memory-server');
+const { chromium } = require(process.env.AGENTX_PLAYWRIGHT_MODULE || 'playwright');
+const { report } = require('../../../shared/configReport');
+const { buildCatalogOnlyStatus } = require('../../../shared/envStatus');
+const { createConversationPreferences } = require('../../src/services/conversationPreferences/service');
+const { familyToolFields } = require('../../surfaces/household/family-tools');
+const core = path.resolve(__dirname, '../..');
+
+async function run() {
+  const db = await MongoMemoryServer.create({ binary:{ version:process.env.MONGOMS_VERSION || '7.0.24' } });
+  let server, browser;
+  try {
+    await mongoose.connect(db.getUri());
+    const app=express(), fixture = { HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY:'true', HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND:'hermes',
+      HOUSEHOLD_HERMES_URL:'http://127.0.0.1:1', HOUSEHOLD_HERMES_TOKEN:'synthetic-fixture-only',
+      HOUSEHOLD_FAMILY_TOOLS:'source_read', HOUSEHOLD_BRAIN_ENABLED:'true', HOUSEHOLD_BRAIN_FAMILY:'false' };
+    const store=createConversationPreferences({env:fixture});
+    const own=surface=>store.forOwner({ownerId:'default',surface,switches:surface==='family'?familyToolFields(fixture):[]});
+    const nestor=own('nestor'), family=own('family');
+    const job={id:'fixture',name:'Routine synthétique',enabled:true,owner:'operations',state:'completed',
+      kind:'fixture',schedule:{type:'daily',at:'08:00',timezone:'UTC'}};
+    let revision=1;
+    app.set('views',path.join(core,'views')).set('view engine','ejs');
+    Object.assign(app.locals,require('../../../shared/productNavigation'),{
+      agentxProfile:'full', trustedRuntimeNavItems:[], agentxConversationEnv:fixture,
+      agentxResolveOwner:()=>({role:'owner',verified:true,ownerId:'fixture'}),
+      householdSettings:{nestor:{service:nestor},family:{service:family}},
+      settingsOperations:{read:async()=>({operationsAvailable:true,revision,sources:[{id:'operations',available:true}],jobs:[job]}),
+        patch:async(id,body)=>{assert.equal(id,job.id);assert.equal(revision,body.revision);Object.assign(job,body);return {jobId:id,revision:++revision};}}
+    });
+    const { screenPolicy } = require('../../surfaces/household/screen-services');
+    const { screenDestinations } = require('../../../shared/screenDestinations');
+    app.use(screenPolicy({ entries:screenDestinations(app.locals) }));
+    app.get('/prompts',(req,res)=>res.send(req.query.view==='screen'?'<h1>Native editor</h1>':'Invalid mode'));
+    app.use(express.static(path.join(core,'public')));
+    app.use(express.json());
+    const source=fs.readFileSync(path.join(core,'src/app.js'),'utf8');
+    vm.runInNewContext(source.match(/app.get\('\/nerve-center',[\s\S]*?\n\}\);/)[0],{app});
+    app.get('/api/nerve-center/config-status',(_req,res)=>res.json({data:{generatedAt:new Date(),
+      services:[report('core',fixture),...['benchmark','rag','data'].map(service=>buildCatalogOnlyStatus({service}))]}}));
+    app.use('/api/nerve-center/settings',require('../../routes/nerve-settings'));
+    app.use('/api',(_req,res)=>res.json({data:[]}));
+    server=await new Promise(resolve=>{const listener=app.listen(0,'127.0.0.1',()=>resolve(listener));});
+    const origin='http://127.0.0.1:'+server.address().port;
+    browser=await chromium.launch({executablePath:process.env.AGENTX_CHROMIUM_PATH || undefined});
+    for(const width of [1366,390]){
+      const page=await browser.newPage({viewport:{width,height:960}});
+      const errors=[];
+      page.on('pageerror',err=>errors.push(err.message));
+      await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+      page.setDefaultTimeout(6000);
+      await page.goto(origin+'/nerve-center');
+      await page.locator('a[data-scroll=config]').click();
+      const box=page.locator('#nc-settings');
+      const click=async sel=>box.locator(sel).first().click();
+      await box.locator('[data-tab=overview]').waitFor();
+      await click('[data-do=row][data-id=display]');
+      await box.locator('#ncs-detail .ncs-warning').waitFor();
+      assert.equal(await box.evaluate(node=>node.scrollWidth<=node.clientWidth+2),true);
+      if(process.env.NERVE_SETTINGS_PREVIEW && width>800) {
+        await box.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+        await box.screenshot({path:process.env.NERVE_SETTINGS_PREVIEW});
+      }
+      await click('.ncs-compare summary');
+      const downloading=page.waitForEvent('download');
+      await click('[data-do=export]');
+      const file=await downloading;
+      const exported=fs.readFileSync(await file.path(),'utf8');
+      assert.doesNotMatch(exported,/synthetic-fixture|127\.0\.0\.1|HERMES_TOKEN|HERMES_URL/);
+      const ref=JSON.parse(exported);
+      ref.values['family/historyContext']=false;
+      await box.locator('#ncs-reference').setInputFiles({name:'comparison.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(ref))});
+      await click('[data-do=diff]');
+      assert.match(await box.locator('#ncs-count').textContent(),/^1 sur /);
+      await click('[data-do=clear]');
+      assert.equal((await family.read()).values.historyContext,true);
+      await click('[data-tab=services]');
+      assert.equal(await box.locator('iframe').count(),0);
+      await click('[data-id="services//prompts"]');
+      await click('[data-do=console]');
+      await page.frameLocator('#nc-settings iframe').getByText('Native editor').waitFor();
+      assert.match(await box.locator('iframe').getAttribute('allow'),/microphone 'none'/);
+      await click('[data-do=back]');
+      await click('[data-tab=features]');
+      await click('[data-id="family/historyContext"]');
+      await box.locator('select[name=value]').selectOption('false');
+      await click('[data-edit=value] button[type=submit]');
+      await box.locator('[data-do=apply]').waitFor();
+      assert.equal((await family.read()).values.historyContext,true);
+      await click('[data-do=apply]');
+      await box.locator('#ncs-note').filter({hasText:'confirmée'}).waitFor();
+      assert.equal((await family.read()).values.historyContext,false);
+      assert.equal((await nestor.read()).revision,0);
+      await click('[data-tab=history]');await click('[data-do=undo]');await click('[data-do=apply]');
+      await box.locator('#ncs-note').filter({hasText:'rév. '+(width>800?2:4)}).waitFor();
+      assert.equal((await family.read()).values.historyContext,true);
+      await click('[data-tab=jobs]');await box.locator('select[name=value]').selectOption(String(!job.enabled));
+      const enabled=job.enabled;
+      await click('[data-edit=value] button[type=submit]');await click('[data-do=apply]');
+      await box.locator('#ncs-note').filter({hasText:'Routine synthétique'}).waitFor();
+      assert.equal(job.enabled,!enabled);
+      await box.locator('[name=type]').selectOption('weekly');
+      await box.locator('[name=weekday]').selectOption({label:'Lundi'});
+      await click('[data-edit=schedule] button');
+      await click('[data-do=apply]');
+      await box.locator('#ncs-note').filter({hasText:'rév. '+revision}).waitFor();
+      assert.equal(job.schedule.weekday,0);
+      await click('[data-tab=history]');await click('[data-do=undo]');await click('[data-do=apply]');
+      await box.locator('#ncs-note').filter({hasText:'Routine synthétique'}).waitFor();
+      assert.equal(job.schedule.type,'daily');
+      await click('[data-tab=technical]');
+      await box.locator('input[type=search]').fill('HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY');
+      await box.locator('select[name=value]').selectOption('false');
+      await click('[data-edit=value] button[type=submit]');
+      await box.locator('[data-do=download]').waitFor();
+      assert.match(await box.locator('#ncs-preview').textContent(),/Affichage contextuel/);
+      assert.equal(await box.locator('[data-do=apply]').count(),0);
+      assert.equal(fixture.HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY,'true');
+      await click('[data-do=lock]');
+      await box.locator('[data-do=refresh]').waitFor();
+      assert.equal(await box.locator('#ncs-detail').count(),0);
+      assert.deepEqual(errors,[]);
+      await page.close();
+    }
+    console.log('Passed: served Nerve Center at two widths, diagnosis, preview, isolated apply, history, rollback, Operations and deployment plan.');
+  } finally {
+    await browser?.close();
+    server?.closeAllConnections();
+    if(server)await new Promise(resolve=>server.close(resolve));
+    await mongoose.disconnect();await db.stop();
+  }
+}
+run().catch(err=>{console.error(err);process.exitCode=1;});

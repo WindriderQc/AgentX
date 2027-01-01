@@ -9,7 +9,11 @@
     const status = document.createElement('small'); status.className = 'presentation-companion-status'; status.setAttribute('role', 'status');
     const controls = document.createElement('div');
     controls.className = 'presentation-companion-controls';
-    controls.append(label);
+    const reason = document.createElement('a');
+    reason.href = '/nerve-center?setting=HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY#sectionConfig';
+    reason.textContent = 'Entrée explicite seulement · Pourquoi ?';
+    reason.hidden = true;
+    controls.append(label, reason);
     host.append(controls);
     const imageSettings = root.NestorContextualImagesSettings?.mount({ host: controls, api });
     controls.append(status);
@@ -69,7 +73,7 @@
       epoch++; clear(); observations?.stop(); paused = true; enabledForTurn = false; sessionId = turnId = null; status.textContent = '';
     }
     return {
-      enabled: session => toggle.checked && session?.backend === 'hermes' && !session.ephemeral,
+      enabled: session => !toggle.disabled && toggle.checked && session?.backend === 'hermes' && !session.ephemeral,
       begin(session, id) {
         const previous = sessionId, previousTurn = turnId; clear(); observations?.stop(); epoch++; paused = board.canFollow?.() === false; fingerprint = null;
         sessionId = session.sessionId; turnId = id;
@@ -81,7 +85,12 @@
       follow() { if (enabledForTurn) { observations?.begin(sessionId, turnId); void poll(epoch); } },
       pinned: () => paused,
       explicit: pause,
-      configure(backend) {
+      configure(backend, runtime) {
+        toggle.disabled = Boolean(runtime?.nativeExplicitInputOnly || runtime?.protectedSourcesLocalOnly);
+        reason.hidden = !toggle.disabled;
+        reason.textContent = runtime?.protectedSourcesLocalOnly ? 'Sources locales seulement · Pourquoi ?' : 'Entrée explicite seulement · Pourquoi ?';
+        reason.href = '/nerve-center?setting=' + (runtime?.protectedSourcesLocalOnly
+          ? 'HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY' : 'HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY') + '#sectionConfig';
         const visible = backend === 'hermes';
         controls.hidden = !visible;
         imageSettings?.visible(visible);

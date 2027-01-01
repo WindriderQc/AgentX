@@ -33,9 +33,12 @@ function createContextualIllustrationSettings({ preferenceStore, options }) {
       if (!available.sizes.has(values.size)) values.size = defaults.size;
       return { revision: view.revision, defaults, values, catalog: view.catalog };
     };
-    return { read: async () => effective(await service.read()), save: async input => effective(await service.save(input)) };
+    return { inspect: async () => {
+      const raw = await service.inspect();
+      return { ...raw, ...effective(raw) };
+    }, read: async () => effective(await service.read()), save: async input => effective(await service.save(input)) };
   }
-  return { read: () => configured().read(), save: input => configured().save(input) };
+  return { inspect: () => configured().inspect(), read: () => configured().read(), save: input => configured().save(input) };
 }
 
 module.exports = { createContextualIllustrationSettings };

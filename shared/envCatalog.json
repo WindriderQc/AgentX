@@ -4078,6 +4078,61 @@
       "category": "household",
       "secret": false,
       "description": "Private instance JSON mapping ecosystem graph node IDs to host-name/address hints for family standby alert visits. First matching node wins; only node IDs reach the browser. Unset or invalid: no machine links; critical alert counts remain available."
+    },
+    "BACKUP_SCHEDULE_ENABLED": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "storage",
+      "secret": false,
+      "description": "Active le cycle de sauvegarde Core. La réplication et la restauration sont distinctes.",
+      "fallback": "false"
+    },
+    "HOUSEHOLD_CONVERSATION_RELAY_ENABLED": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "Autorise le relais de conversation requis par le profil Hermes de Famille.",
+      "fallback": "false"
+    },
+    "HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "Limite les tours natifs au texte fourni. Les apports de contexte de Core et les illustrations automatiques sont alors écartés.",
+      "fallback": "false"
+    },
+    "HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "Réserve les tours protégés à AgentX. Les sessions natives incompatibles sont refusées.",
+      "fallback": "false"
+    },
+    "MEMORY_REVIEW_MODE": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "memory",
+      "secret": false,
+      "description": "Définit la portée de la revue mémoire. Le mode apply reste soumis aux autorisations natives.",
+      "fallback": "shadow"
     }
   }
 }

@@ -22,7 +22,11 @@ function createConversationPreferences({ Model = require('../../../models/Conver
     const allowed = new Map(catalog.map(item => [item.key, item]));
     const view = row => ({ contract: CONTRACT, surface, revision: row?.revision || 0, defaults: initial,
       overrides: row?.values || {}, values: { ...initial, ...row?.values }, catalog });
-    async function read() { return view(await Model.findOne(scope).lean()); }
+    async function read() { return view(await Model.findOne(scope, { changes: 0 }).lean()); }
+    async function inspect() {
+      const row = await Model.findOne(scope).lean();
+      return { ...view(row), changes: row?.changes || [] };
+    }
     async function save(body) {
       if (!body || Object.keys(body).some(key => !['revision', 'values'].includes(key)) || !Number.isSafeInteger(body.revision) || body.revision < 0
         || !body.values || typeof body.values !== 'object' || Array.isArray(body.values)) throw invalid('Les réglages et leur version sont requis.');
@@ -30,17 +34,28 @@ function createConversationPreferences({ Model = require('../../../models/Conver
         if (!validValue(allowed.get(key), value)) throw invalid('Une option est inconnue, indisponible ou sa valeur est invalide.');
       }
       if (Model.createIndexes) await (indexes ||= Model.createIndexes().catch(error => { indexes = null; throw error; }));
+      // Record only reversible typed overrides. Never copy free-form instructions.
+      const prior = await read();
+      if (prior.revision !== body.revision) throw conflict();
+      const deltas = [];
+      for (const field of catalog) {
+        const key = field.key, from = prior.overrides[key] ?? null, to = body.values[key] ?? null;
+        if (from === to || field.type === 'text') continue;
+        if (from !== null && !validValue(field, from)) continue;
+        deltas.push({ key, from, to, revision: body.revision + 1, at: new Date() });
+      }
       let row;
       try {
         row = await Model.findOneAndUpdate({ ...scope, revision: body.revision || { $exists: false } },
-          { $set: { ...scope, values: body.values, revision: body.revision + 1 } },
+          { $set: { ...scope, values: body.values, revision: body.revision + 1 },
+            ...(deltas.length && { $push: { changes: { $each: deltas, $slice: -100 } } }) },
           { new: true, upsert: body.revision === 0, runValidators: true, setDefaultsOnInsert: true }).lean();
       } catch (error) { if (error.code === 11000) throw conflict(); throw error; }
       if (!row) throw conflict();
       return view(row);
     }
-    return Object.freeze({ read, save });
+    return Object.freeze({ read, save, inspect });
   }
   return Object.freeze({ forOwner });
 }
-module.exports = { CONTRACT, createConversationPreferences };
+module.exports = { CONTRACT, createConversationPreferences, validValue };

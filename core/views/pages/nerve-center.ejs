@@ -7,7 +7,7 @@
       <header class="ax-head">
           <h1 class="ax-head__title"><i class="fas fa-brain" aria-hidden="true"></i> Nerve Center</h1>
           <div class="ax-head__meta">
-              <p class="ax-head__eyebrow">AgentX • Command &amp; Control</p>
+              <p class="ax-head__eyebrow">AgentX • Command &amp; Control · <a href="#sectionConfig" data-scroll="config">Gérer les réglages</a></p>
               <p class="ax-head__sub">What runs on each GPU and Ollama host, live, and where to change it</p>
           </div>
       </header>
@@ -315,15 +315,16 @@
               <button class="nc-section-toggle" type="button" data-section="sectionConfig" aria-expanded="true" aria-controls="nc-config-body" aria-labelledby="sectionConfigTitle"></button>
               <div class="nc-section-title-group ax-head ax-head--section">
                   <h2 class="ax-head__title" id="sectionConfigTitle"><i class="fas fa-sliders nc-section-icon" aria-hidden="true"></i> Configuration</h2>
-                  <div class="ax-head__meta"><p class="ax-head__sub">Instance settings per service: customized, on their default, or not configured</p></div>
+                  <div class="ax-head__meta"><p class="ax-head__sub">Réglages, effets réels et automatisations</p></div>
               </div>
               <div class="nc-section-actions">
                   <i class="fas fa-chevron-down nc-collapse-icon" aria-hidden="true"></i>
               </div>
           </div>
           <div class="nc-section-body" id="nc-config-body" aria-busy="true">
+              <div id="nc-settings" class="ncs" lang="fr-CA"></div><div id="nc-legacy-config">
               <div class="nc-section-placeholder" role="status" aria-live="polite" aria-atomic="true">
-                  <i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Loading configuration status...
+                  <i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Lecture des réglages…</div>
               </div>
           </div>
       </div>

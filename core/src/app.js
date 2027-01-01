@@ -569,7 +569,7 @@ app.get('/nerve-center', (req, res) => {
     bodyClass: 'nerve-center-page',
     headCss: [
       '<link rel="stylesheet" href="/styles.css">',
-      '<link rel="stylesheet" href="/css/nerve-center.css"><link rel="stylesheet" href="/css/nerve-center-diagnostics.css"><link rel="stylesheet" href="/css/nerve-center-controls.css"><link rel="stylesheet" href="/css/nerve-center-live.css"><link rel="stylesheet" href="/css/nerve-center-model.css">',
+      '<link rel="stylesheet" href="/css/nerve-center.css"><link rel="stylesheet" href="/css/nerve-settings.css"><link rel="stylesheet" href="/css/nerve-center-diagnostics.css"><link rel="stylesheet" href="/css/nerve-center-controls.css"><link rel="stylesheet" href="/css/nerve-center-live.css"><link rel="stylesheet" href="/css/nerve-center-model.css">',
       '<script src="/vendor/chart.js/4.5.1/chart.umd.js"></script>'
     ].join('\n'),
     footerJs: [
@@ -584,7 +584,7 @@ app.get('/nerve-center', (req, res) => {
       '<script src="/js/nerve-center-inference.js"></script>',
       '<script src="/js/nerve-center-inference-health.js"></script>',
       '<script src="/js/nerve-center-alerts.js"></script>',
-      '<script src="/js/nerve-center-rag.js"></script><script src="/js/nerve-center-embeddings.js"></script><script src="/js/nerve-center-config.js"></script>'
+      '<script src="/js/nerve-center-rag.js"></script><script src="/js/nerve-center-embeddings.js"></script><script src="/js/settings-frame.js"></script><script src="/js/nerve-settings-catalog.js"></script><script src="/js/nerve-settings.js"></script><script src="/js/nerve-center-config.js"></script>'
     ].join('\n')
   });
 });
