@@ -1,0 +1,84 @@
+# Reviewed operator skills
+
+The Skills page at `/skills` combines the visitor's existing same-origin Hermes
+catalogue with an observation from the host. The operator package is still
+produced by Core. The browser never receives the host's credentials. This page
+adds no server-side mutation endpoint. An authenticated user of the native
+Hermes editor retains the permissions of that separate interface.
+
+## Prepare a release
+
+Use the reviewed product checkout and an independent operator account with
+Python 3.11+, PyYAML, Git and Node. Keep the staging directory private and
+outside any conversation mount. Supply absolute paths. From the product root:
+
+```sh
+umask 077
+node integrations/agent-skills/build-instance.cjs "$INSTANCE_SOURCE" "$PRIVATE/package.zip"
+python3 -IB integrations/hermes/skill_release.py "$PRIVATE/package.zip" \
+  "$PATCH" "$DESCRIPTIONS" "$HOME_DIR/skills/agentx" "$BASELINE" "$PRIVATE/stage" "$INSTANCE_REVISION"
+```
+
+The package contains the reviewed instance sheet and the product revision.
+Supply `config/operator-skill/release.json` from the previous delivery as
+`BASELINE`. For the first delivery, use an independently verified backup of
+the existing composed skill. Produce a private JSON object with one field,
+`generated`, containing the SHA-256 of each file keyed by relative path.
+The host refuses a bootstrap if the active bytes have changed. Check local
+edits against the source before attesting the initial baseline.
+
+Review `review.diff`, `candidate`, the source sheet, the one allowed external
+directory and the manifest. The generated file hashes remain separate from
+the merged hashes. This preserves an edit on subsequent deliveries. Changes
+on both sides of the same file, new or missing files and an altered release
+receipt need explicit reconciliation. An existing local edit is carried forward
+as data. Its presence does not establish who approved it.
+
+## Publish and recover
+
+From an independent operator session, run the preflight with the digest
+printed by the previous command. The deployment file names the shared root
+(`externalRoot`), the one retained skill directory (`keep`) and the destination
+of the operator sheet (`sheet`). The existing review policy drives the native
+maintenance lease, startup verification and preservation checks.
+
+```sh
+python3 -IB integrations/hermes/skill_publish.py "$POLICY" "$DEPLOYMENT" \
+  "$PRIVATE/stage" "$INSTANCE_SOURCE/config/operator-skill/instance.md" "$MANIFEST_DIGEST"
+```
+
+Review the displayed paths and digest against the approved changes. Only after
+independent approval repeat the same command with `--apply-reviewed-digest`
+and the exact preflight digest. Anyone running this command is acting as the
+operator. Never expose the command to an agent. The operator runs it when the
+gateway is idle. It takes a lease, backs up each target, stops the gateway,
+compares the sources again, writes files atomically one at a time, then checks
+startup. A failed restart restores only the files actually written. A concurrent
+edit blocks restoration over that file. The transaction directory is single-use.
+After interruption or a missing receipt, inspect `transaction/receipt.json`,
+the native lease, the targets in `paths.json` and the numbered backups. Reconcile
+that operation with its owner before any retry. A successful result requires
+`verified` and a confirmed lease release. Check the served ZIP against the
+source hashes, excluding the regenerated `references/served.md`.
+
+## Observe and request a change
+
+Run `skill_inventory.py CONFIG OUTPUT` from this directory on the host after
+publication and periodically. The config specifies the installed `engine` and
+a `profiles` map. Each profile supplies `home`, optional trusted `externalRoots`,
+an `origins` map, `customDescriptions`, and optionally `manifest` and `reviews`.
+Core reads the resulting `config/operator-skill/inventory.json` from its
+existing instance mount. The adapter observes file hashes, distribution,
+and at most 100 recent skill decisions per profile. It never exports proposals
+or backups. The UI identifies stale observations. The Core package entry
+is also available in the existing ZIP. Current profile text is fetched by
+the browser from the native editor only on explicit comparison.
+
+Download a draft from the comparison tab or, for a verified applied change,
+request a restoration from history. Keep the downloaded file private. Import
+it with `python3 -IB integrations/hermes/skill_request.py POLICY DRAFT`.
+This only proposes a change in the independent [review store](profile_changes/README.md).
+Verify the pending identity with the normal operator command. Reuse that
+identity on reconciliation. A restoration needs a fresh decision on the
+current bytes. Native activation, deactivation and explicit editing remain
+in Hermes. A draft never authorizes any of these actions.

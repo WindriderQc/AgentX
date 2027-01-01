@@ -6,6 +6,7 @@
  */
 
 const express = require('express');
+const { readInventory } = require('../src/services/skillInventory');
 const { buildOperatorSkill, archive } = require('../src/services/operatorSkill');
 const { createServiceIdentity } = require('../../shared/serviceIdentity');
 
@@ -35,6 +36,19 @@ function createOperatorSkillRouter(options = {}) {
     } catch (error) { return next(error); }
   });
 
+  router.get('/catalog', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      const skill = await build(req);
+      if (!skill) return missing(res);
+      const data = await readInventory((options.env || process.env).AGENTX_INSTANCE_ROOT, skill);
+      if (!data) return res.status(404).json({ ok: false, error: { code: 'INVENTORY_NOT_CONFIGURED' } });
+      return res.json({ ok: true, data });
+    } catch {
+      return res.status(503).json({ ok: false, error: { code: 'INVENTORY_UNAVAILABLE' } });
+    }
+  });
+
   router.get('/download', async (req, res, next) => {
     try {
       const skill = await build(req);
@@ -53,6 +67,14 @@ function createOperatorSkillRouter(options = {}) {
 }
 
 function mount(app) {
+  app.get('/skills', (req, res) => {
+    res.render('layouts/main', {
+      pageView: '../pages/skills', title: 'AgentX • Skills', pageLanguage: 'fr',
+      service: 'core', activePage: 'skills',
+      headCss: '<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/css/skills.css">',
+      footerJs: '<script src="/js/skills.js"></script>'
+    });
+  });
   app.use('/api/operator-skill', createOperatorSkillRouter());
 }
 
