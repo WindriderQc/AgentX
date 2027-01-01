@@ -330,12 +330,14 @@ function getHostPinFollowers() {
     return [...HOST_PIN_FOLLOWERS.keys()];
 }
 
+function unknownTaskError(taskType) {
+    const error = new Error(`Unknown task type: ${taskType}`);
+    error.statusCode = 404;
+    return error;
+}
+
 function normalizeTaskOverride(taskType, entry, { requireTopology = false } = {}) {
-    if (!isKnownTaskType(taskType)) {
-        const error = new Error(`Unknown task type: ${taskType}`);
-        error.statusCode = 404;
-        throw error;
-    }
+    if (!isKnownTaskType(taskType)) throw unknownTaskError(taskType);
 
     // A route names either a host or a topology role, never both (#360).
     const roleTarget = roleRouting.normalizeRoleTarget(entry, { requireTopology });
@@ -473,11 +475,7 @@ async function saveTaskModelOverride(taskType, entry) {
 }
 
 async function resetTaskModelOverride(taskType) {
-    if (!isKnownTaskType(taskType)) {
-        const error = new Error(`Unknown task type: ${taskType}`);
-        error.statusCode = 404;
-        throw error;
-    }
+    if (!isKnownTaskType(taskType)) throw unknownTaskError(taskType);
 
     const RouterTaskConfig = require('../../models/RouterTaskConfig');
     await RouterTaskConfig.deleteOne({ taskType });
@@ -485,6 +483,37 @@ async function resetTaskModelOverride(taskType) {
     taskOverridesLoaded = true;
     rebuildTaskModels();
     return getTaskModelConfigState()[taskType];
+}
+
+// Every refusal a task route change can raise, checked without a write: it
+// reads the request, this module's memory and the topology declaration only.
+function assertTaskModelChange(taskType, entry) {
+    if (entry?.resetToDefault === true) {
+        if (!isKnownTaskType(taskType)) throw unknownTaskError(taskType);
+        return;
+    }
+    normalizeTaskOverride(require('./routing/editableTasks').assertEditableTask(taskType), entry,
+        { requireTopology: true });
+}
+
+// Apply `[taskType, entry]` changes in order; an entry is a route or
+// `{ resetToDefault: true }`. Every change is validated before the first
+// write, so an invalid request changes nothing. Only that validation is
+// attested to the caller's lease (refuseBeforeEffect): once a write has
+// started, a failure is left for the lease to treat as ambiguous.
+async function applyTaskModelChanges(changes, { refuseBeforeEffect = error => error } = {}) {
+    try {
+        for (const [taskType, entry] of changes) assertTaskModelChange(taskType, entry);
+    } catch (error) {
+        throw refuseBeforeEffect(error);
+    }
+    const states = [];
+    for (const [taskType, entry] of changes) {
+        states.push(entry?.resetToDefault === true
+            ? await resetTaskModelOverride(taskType)
+            : await saveTaskModelOverride(taskType, entry));
+    }
+    return states;
 }
 
 async function resetAllTaskModelOverrides() {
@@ -848,6 +877,7 @@ module.exports = {
     ensureTaskModelOverridesLoaded,
     saveTaskModelOverride,
     resetTaskModelOverride,
+    applyTaskModelChanges,
     resetAllTaskModelOverrides,
     buildRouterConfigPayload,
     getTargetForModel,
