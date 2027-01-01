@@ -203,3 +203,24 @@ download. Core accepts a single 2:1 PNG, JPEG or WebP image up to 4096×2048
 and 16 MiB. It verifies the digest and decodes the image before replacing
 its in-memory copy. Invalid, older or future publications leave the previous
 copy and its dates unchanged. Restarting Core requires a valid pair on disk.
+
+### Personal gateway checks
+
+A systemd target may also be a socket. A listening or running socket proves
+availability of the listener. Map its matching service as a separate check to
+distinguish a stopped relay. Keep the dashboard separate from worker checks.
+
+For a dedicated user service, add `telegramHome` as the absolute Hermes home
+on a single-service check. Install and enable the optional
+`integrations/hermes/telegram-health` plugin as `agentx-telegram-health`.
+The plugin samples the existing adapter every five seconds. No token, chat,
+message, offset or endpoint goes into the sample. An idle successful long poll
+counts as progress. The observer checks the unit PID and Linux process start
+time against the native gateway writer. A network retry, unconfirmed generation
+or 90 seconds without a successful response degrades the check. A disconnected
+gateway is offline. Missing or stale evidence (sample over 25 seconds or
+gateway heartbeat over 90 seconds) returns unknown. The observer only reports
+state on refresh. There is no new scheduler, external alert or polling client.
+
+After upgrading Hermes, verify both adapter lifecycle signatures and receipt of
+fresh progress. An unsupported runtime may leave this observation unknown.

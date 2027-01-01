@@ -213,3 +213,19 @@ interactive approval cards to one action. An engine without the native
 the deny floor and slash confirmations under the profile's native controls.
 Do not enable it in a process serving multiple profiles. Run the native test
 with `TEST_HERMES_APPROVALS=1` and a disposable Hermes home on upgrades.
+
+### Runtime drift
+
+`python3 -B runtime_inventory.py SPEC` reads a trusted local JSON object or its
+file path. Each operator-defined name specifies an absolute or home-relative
+`path` and a `kind`. Use `git` for HEAD and a dirty flag, `packages` for installed
+distribution names in an environment, `file` for a SHA-256 digest or `tree`
+for selected source, skill and unit files. Use narrow roots with no credential,
+data or history directories. A resolved link target is part of the evidence.
+A package list identifies installed versions, not file integrity.
+
+Store the result privately. Passing `--check BASELINE` reports changed labels
+and exits 1 on a difference. Missing inputs or read failures also fail the
+command. Review differences before recording a new baseline. The inventory
+never installs packages, imports the target runtime, starts a service or calls
+a model.
