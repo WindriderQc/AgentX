@@ -71,11 +71,19 @@ async function requestOllama(host, path, {
   return data;
 }
 
+// What a mutation changes decides what its lease covers. A start or a stop
+// changes what the host's device holds in memory: a host lease, which fences
+// that host and the other endpoints of its device. A pull or a delete changes
+// the host's model store, which an endpoint on another device may read (a CPU
+// instance pointed at the GPU instance's store) and which Core keeps no record
+// of: global maintenance.
+const DEVICE_ACTIONS = new Set(['start', 'stop']);
+
 async function runRuntimeMutation({ host, name, action, principal, signal, timeoutMs }, task) {
   const lifecycle = await beginRuntimeMutation({
     principal: principal || 'core-runtime-mutation',
     requestId: `ollama-${action}:${crypto.randomUUID()}`,
-    ...(action === 'stop'
+    ...(DEVICE_ACTIONS.has(action)
       ? { scope: HOST_SCOPE, hosts: [host] }
       : { scope: `ollama-${action}:${host}:${name}` }),
     ttlMs: timeoutMs,
