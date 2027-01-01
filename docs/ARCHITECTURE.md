@@ -736,7 +736,8 @@ moves under the workshop while keeping its historical receipt contract.
 The shared loop speaks a reply clause by clause while it is generated and
 prepares at most one clause ahead of the sound. Timed holding phrases are off
 by default: ordinary latency does not announce work or a handoff to Main.
-The personal Nestor page opts in with a neutral phrase after five seconds.
+Nestor's conversation page, personal and Family alike, opts in with a neutral
+phrase after five seconds.
 An adapter can opt in with `holdingDelayMs`; an explicitly requested phrase is
 dropped when reply text arrives before it plays. Actual work states and host
 admission notices remain separate, evidence-backed events.

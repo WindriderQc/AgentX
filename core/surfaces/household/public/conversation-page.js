@@ -639,8 +639,9 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const conversation = new NestorConversation.Conversation({
     recoverCapture: true, repairConversation: family, naturalFamilySpeech: family, microphoneIntent: rememberVoiceIntent,
     // Nestor can think for a long time. Past this silence he says one neutral phrase, unless a notice already spoke.
-    holdingDelayMs: family ? null : 5000, holdingYieldsToNotice: true,
-    holdingLateMs: family ? undefined : 6000, // A cold personal voice can take over a second. The first delta still cancels it.
+    // The same in both spaces: what differs between them is access, not how a wait sounds.
+    holdingDelayMs: 5000, holdingYieldsToNotice: true,
+    holdingLateMs: 6000, // A cold voice can take over a second. The first delta still cancels it.
     canReopenDevice: family && ConversationSettings.canReopenFamilyDevice, selectedInputDevice: () => window.AgentXVoiceSettings?.inputDevice('family'),
     canResumeRecognition: () => !voiceHost.isConnected || !microphoneWanted ? null : !document.hidden && navigator.onLine !== false,
     requestPolicy: requestPrivacy, prepareTurnSession: sessions.prepare,
