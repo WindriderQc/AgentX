@@ -712,6 +712,11 @@ about once per run duration and the last merge is always tested.
 `gh workflow run agentx-ci --ref <branch>` requests the same full run by
 hand: check the revision, job results and skipped steps.
 
+`scripts/test-file-coverage.test.cjs` (in `npm run test:shared`) fails when a
+tracked test file is run by no CI launcher. Wire a new test file into a
+launcher, or record in `NOT_RUN_IN_CI` (`scripts/test-file-coverage.cjs`) why
+CI cannot run it. `node scripts/test-file-coverage.cjs` lists such files.
+
 ## Optional surface integrations
 
 Data is available through Compose profile `data`. Set `COMPOSE_PROFILES=data`
