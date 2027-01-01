@@ -150,6 +150,12 @@ async function runRuntimeMutation(options, operation) {
   }
 
   const lifecycle = await beginRuntimeMutation(options);
+  // Only the callback knows where its first effect is. It attests a refusal
+  // raised before that point by throwing refuseBeforeEffect(error). The
+  // attestation binds this lease to that exact error object, so an error
+  // raised anywhere else keeps the fail-closed default below.
+  let attested = false;
+  let refusal;
   try {
     lifecycle.assertActive();
     // This generic wrapper cannot observe the first persistence write inside
@@ -162,20 +168,40 @@ async function runRuntimeMutation(options, operation) {
       generation: lifecycle.generation,
       principal: lifecycle.principal,
       signal: lifecycle.signal,
-      assertActive: () => lifecycle.assertActive()
+      assertActive: () => lifecycle.assertActive(),
+      refuseBeforeEffect(error) {
+        attested = true;
+        refusal = error;
+        return error;
+      }
     });
     await lifecycle.complete();
     return result;
   } catch (error) {
+    let failure = error;
+    if (attested && error === refusal) {
+      // Nothing was written or sent: the refusal is a terminal outcome. End
+      // the lease through the verified release a success takes; a lost lease
+      // or an unverified release still quarantines and is what the caller sees.
+      let released = false;
+      try {
+        await lifecycle.complete();
+        released = true;
+      } catch (releaseError) {
+        releaseError.cause = error;
+        failure = releaseError;
+      }
+      if (released) throw error;
+    }
     try {
-      await lifecycle.abandon(error);
+      await lifecycle.abandon(failure);
     } catch (abandonError) {
       logger.error('Runtime mutation cleanup failed closed', {
         leaseId: lifecycle.leaseId,
         error: abandonError.message
       });
     }
-    throw error;
+    throw failure;
   }
 }
 

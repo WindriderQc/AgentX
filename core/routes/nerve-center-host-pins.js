@@ -1,4 +1,5 @@
 'use strict';
+const crypto = require('crypto');
 const express = require('express');
 const logger = require('../config/logger');
 const hostPrefService = require('../src/services/hostPreferenceService');
@@ -6,15 +7,40 @@ const { emit: emitBuddyEvent } = require('../src/services/buddyEvents');
 const { requireTypedConfirmation } = require('../src/helpers/typedConfirmation');
 const { requestPrincipal } = require('../src/helpers/requestCaller');
 const { runRuntimeMutation } = require('../src/services/runtimeMutationLeaseService');
+const { HOST_SCOPE } = require('../src/services/runtimeDeployGate');
 const { projectHostPreferenceForRead } = require('../src/services/hostPreferencePublicProjection');
 const pinContextApply = require('../src/services/pinContextApplyService');
 const { contextChangeRefusal } = require('../src/services/pinContextGuard');
 
-const PIN_REFUSALS = ['HOST_PIN_INVALID', 'HOST_PIN_CAPACITY', 'HOST_PIN_NOT_FOUND', 'HOST_PIN_CONFLICT',
-  ...pinContextApply.CONTEXT_APPLY_REFUSALS];
+// hostPinService raises these before a pin is written: validation, or a
+// compare-and-set that matched no document.
+const PIN_WRITE_REFUSALS = ['HOST_PIN_INVALID', 'HOST_PIN_CAPACITY', 'HOST_PIN_NOT_FOUND', 'HOST_PIN_CONFLICT'];
+const PIN_REFUSALS = [...PIN_WRITE_REFUSALS, ...pinContextApply.CONTEXT_APPLY_REFUSALS];
+// swapModel raises this guard before its first write or Ollama request.
+const SWAP_REFUSALS = ['HOST_MODEL_SWAP_IN_PROGRESS'];
 
 module.exports = function createHostPinRouter(resolveHostPreferenceUrl) {
   const router = express.Router();
+
+  // One service call that changes a single host. The lease names that host, so
+  // other hosts keep serving while it is held or quarantined. `refusals` are
+  // codes the service raises only before its first effect: they release the
+  // lease, and every other failure keeps the fail-closed quarantine.
+  function runHostMutation(req, hostUrl, action, refusals, call) {
+    return runRuntimeMutation({
+      principal: requestPrincipal(req),
+      requestId: `${action}:${crypto.randomUUID()}`,
+      scope: HOST_SCOPE,
+      hosts: [hostUrl]
+    }, async proof => {
+      try {
+        return await call(proof);
+      } catch (error) {
+        if (refusals.includes(error?.code)) throw proof.refuseBeforeEffect(error);
+        throw error;
+      }
+    });
+  }
 
   // beforeWrite may refuse (no write yet) or prepare; afterVerified runs once
   // every resident verified and throws to trigger the same verified rollback.
@@ -175,10 +201,8 @@ module.exports = function createHostPinRouter(resolveHostPreferenceUrl) {
         return res.json({ status: 'success', data: projectHostPreferenceForRead(data) });
       }
       if (!requireTypedConfirmation(req, res, 'CLEAR HOST PIN', hostUrl)) return;
-      const pref = await runRuntimeMutation({
-        principal: requestPrincipal(req),
-        scope: `host-pin:clear:${hostUrl}`
-      }, () => hostPrefService.clearPinnedModel(hostUrl));
+      const pref = await runHostMutation(req, hostUrl, 'host-pin-clear', PIN_WRITE_REFUSALS,
+        () => hostPrefService.clearPinnedModel(hostUrl));
       if (!pref) {
         return res.status(404).json({ status: 'error', message: 'Host preference not found' });
       }
@@ -223,13 +247,11 @@ module.exports = function createHostPinRouter(resolveHostPreferenceUrl) {
       if (!model) {
         return res.status(400).json({ status: 'error', message: 'model is required' });
       }
-      const result = await runRuntimeMutation({
-        principal: requestPrincipal(req),
-        scope: `host-model:swap:${hostUrl}:${model}`
-      }, ({ signal, assertActive }) => hostPrefService.swapModel(hostUrl, model, {
-        signal,
-        assertAuthorityActive: assertActive
-      }));
+      const result = await runHostMutation(req, hostUrl, 'host-model-swap', SWAP_REFUSALS,
+        ({ signal, assertActive }) => hostPrefService.swapModel(hostUrl, model, {
+          signal,
+          assertAuthorityActive: assertActive
+        }));
       emitBuddyEvent('model_swapping', 'infrastructure', `Swapping to ${model} on ${hostUrl}`, 'normal');
       logger.info('[NerveCenter] Model swap triggered', { hostUrl, model });
       res.json({ status: 'success', data: result });

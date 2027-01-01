@@ -606,10 +606,22 @@ describe('hostPreferenceService', () => {
         status: 'swapping'
       });
 
-      await expect(service.swapModel(hostUrl, 'new:model')).rejects.toMatchObject({
-        code: 'HOST_MODEL_SWAP_IN_PROGRESS',
-        statusCode: 409
-      });
+      // The swap route releases its lease on this code: the guard must stay
+      // ahead of the first write and of the first Ollama request.
+      const originalFetch = global.fetch;
+      global.fetch = jest.fn();
+      const writes = ['findOneAndUpdate', 'updateOne', 'updateMany'].map(method => jest.spyOn(HostPreference, method));
+      try {
+        await expect(service.swapModel(hostUrl, 'new:model')).rejects.toMatchObject({
+          code: 'HOST_MODEL_SWAP_IN_PROGRESS',
+          statusCode: 409
+        });
+        expect(global.fetch).not.toHaveBeenCalled();
+        for (const write of writes) expect(write).not.toHaveBeenCalled();
+      } finally {
+        writes.forEach(write => write.mockRestore());
+        global.fetch = originalFetch;
+      }
     });
 
     it('releases an idle resident pin for an exclusive cross-model handoff without deleting the pin', async () => {
