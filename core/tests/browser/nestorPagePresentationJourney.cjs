@@ -19,8 +19,8 @@ const template = source.match(/app.innerHTML = (`[\s\S]*?`);\n  const el/)[1];
 const fixtureWindow = {};
 new Function('window', source)(fixtureWindow);
 new Function('window', fs.readFileSync(core + '/surfaces/household/public/opencode-model-picker.js', 'utf8'))(fixtureWindow);
-const markup = new Function('family', 'personas', 'agents', 'runtime', 'esc', 'window', 'engines', `return ${template}`)(
-  false, [], [], {}, String, fixtureWindow, fixtureWindow.ConversationEngines);
+const markup = new Function('family', 'personas', 'agents', 'runtime', 'esc', 'window', 'engines', 'openCode', `return ${template}`)(
+  false, [], [], {}, String, fixtureWindow, fixtureWindow.ConversationEngines, fixtureWindow.ConversationEngines.available({}, false).includes('opencode'));
 const styles = ['app', 'avatar-dock', 'display-board', 'conversation-experience', 'workflow-cockpit', 'page-presentation'];
 let server, browser;
 (async () => {

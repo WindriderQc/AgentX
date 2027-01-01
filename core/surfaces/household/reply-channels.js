@@ -1,7 +1,7 @@
 'use strict';
 
 const replyChannels = require('../../src/services/voice/replyChannels');
-const { presentationInstruction } = require('../../src/services/voice/presentation');
+const { presentationInstruction, personalComposition } = require('../../src/services/voice/presentation');
 const screenPages = require('../../public/js/screen-pages');
 
 // Math Lab (#1270): one math tool for both spaces. Core validates the formula and
@@ -55,7 +55,7 @@ function contract({ family = false, math = !family, imageSources = [], personalV
   const instruction = presentationInstruction({
     family, secrets: !family, pages, imageSources, math: math ? family ? FAMILY_MATH_CONTRACT : MATH_CONTRACT : ''
   });
-  return [instruction, personalVideo && !family && VIDEO_GUIDANCE, pages && pageInstructions(pageCatalog, family)].filter(Boolean).join(' ');
+  return [instruction, !family && personalComposition(true), personalVideo && !family && VIDEO_GUIDANCE, pages && pageInstructions(pageCatalog, family)].filter(Boolean).join(' ');
 }
 
 function pageInstructions(pageCatalog, family) {

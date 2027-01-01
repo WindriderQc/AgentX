@@ -133,8 +133,13 @@ winner runs at 1200×1080. Every trial restores the original styles.
 
 A separate paired comparison measures total height for a list, image,
 table and page in one reply, with and without the shared table and page
-row. Both wide formats must improve before a check at 2560×1080. It checks
-the reader height, overflow, checkbox, highlight and form state. The report
+row. Both wide formats must improve before a check at 2560×1080. A follow-up
+puts the comparison and page first, with a separate check at 2160×1200.
+The next answer reverses the pair after a single list, then narrows to a
+checklist and comparison (validated at 1920×1080) and finally one list.
+The journey checks visual order, reader height, overflow, checkbox,
+highlight and form state. It counts simulated turn requests. Model choices
+and inference latency require a separate evaluation. The report
 includes measurements and a review decision. No trial edits a production
 layout, changes a model or publishes a winner. Keep new validation examples
 separate from cases used to design the next change.

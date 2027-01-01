@@ -168,6 +168,7 @@ for (const [label, channel, instructions, allowed, history = []] of [
   ['legacy empty voice', 'voice', '', true],
   ['previous voice', 'voice', oldVoiceStyle, true],
   ['voice before local page routing', 'voice', HERMES_VOICE_STYLE.split(' Core handles local page navigation')[0], true],
+  ['voice before personal composition', 'voice', HERMES_VOICE_STYLE.split(' Compose the fewest useful')[0], true],
   ['current voice', 'voice', HERMES_VOICE_STYLE, true],
   ['text', 'text', '', true],
   ['previous voice on text', 'text', oldVoiceStyle, false],

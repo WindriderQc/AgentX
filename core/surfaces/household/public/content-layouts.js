@@ -123,14 +123,20 @@
     if (!plan) return;
     delete region.dataset.openui;
     delete region.dataset.pair;
+    region.querySelector('.reference-lead')?.classList.remove('reference-lead');
     if (!ordered.length) return;
     const layouts = ordered.map(card => card.dataset.openui);
     if (!layouts.some(Boolean)) return;
     region.dataset.openui = plan.mixed;
-    const pair = layouts.slice(-2);
-    if ([2, 4].includes(ordered.length) && pair.includes('reader') && pair.includes('comparison')
-      && layouts.slice(0, -2).every(view => view === 'columns' || view === 'gallery')) {
+    // A two-card comparison can also share the row with a list.
+    const beside = layouts.length === 2 && layouts.includes('columns') ? 'columns' : 'reader';
+    const reference = layouts.indexOf(beside), table = layouts.indexOf('comparison');
+    const start = Math.min(reference, table);
+    if (start >= 0 && Math.abs(reference - table) === 1 && layouts.every((view, i) =>
+      i === reference || i === table || view === 'columns' || view === 'gallery')) {
       region.dataset.pair = 'reference';
+      // Finish an odd prefix on its own row so the pair stays together.
+      if (start % 2) ordered[start - 1].classList.add('reference-lead');
     } else if (layouts.every(view => view === 'gallery')) {
       region.dataset.pair = 'gallery';
     }

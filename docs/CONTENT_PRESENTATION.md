@@ -120,6 +120,14 @@ available. The two Family boards keep their own catalogue and permissions.
 The [Family browser journey](../core/tests/browser/nestorFamilyViewsJourney.cjs)
 uses the product shell and verifies the visible frame bounds at desktop widths.
 
+Personal Nestor chooses the useful `<show>` blocks and their reading order
+in the same response as speech. On a follow-up it can change the emphasis,
+reverse the order or answer by voice alone using the existing conversation
+and selected screen context where available. In explicit-input mode, personal
+Hermes voice gets fixed composition guidance without screen data. Explicit
+typed input keeps its empty instructions. There is no separate layout request. A voice-only
+answer adds no cards and does not clear the board.
+
 In the personal workspace, **Vue d’ensemble** groups two to six cards from
 the latest complete live reply. The browser matches blocks by object identity
 within the request, checks the final turn and revision, then uses the order
@@ -160,10 +168,12 @@ this plan. Replayed history, partial blocks and companion cards stay native.
   or more columns the first stays visible while scrolling horizontally.
 * The page keeps its native frame, status and tab action. In the Family menu
   a wrapped external domain uses space from the frame to keep its notice visible.
-* In personal **Vue d’ensemble**, a final table and page can share a row in
-  either order if the workspace is at least 1500 CSS pixels wide. The first
-  row, if present, contains two lists or images in any combination. Narrow
-  screens keep the ordinary stack. Separate replies never become a gallery.
+* In personal **Vue d’ensemble**, one comparison and one reader can share
+  a row anywhere in the written order when adjacent and the workspace is
+  at least 1500 CSS pixels wide. Other cards must be lists or images. An odd
+  number of preceding cards leaves the last one full width. With just two
+  cards the comparison can also sit beside a list in either order. Narrow screens
+  keep the ordinary layout. Separate replies never become a gallery.
 
 [AutoResearch](AUTORESEARCH.md) compares list, overview and kiosk frame
 geometry in isolated browsers. Its personal review page uses its own entry

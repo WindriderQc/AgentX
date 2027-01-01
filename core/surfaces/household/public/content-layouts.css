@@ -73,31 +73,29 @@
 }
 .display-block[data-openui=reader] .display-page-holder[data-state=visible] .display-block-note::before { background: var(--green); }
 .display-block[data-openui=reader] .display-page-holder[data-state=unavailable] .display-block-note::before { background: var(--amber); }
-/* Keep the reader open next to the comparison, preserving written order. */
-@container (min-width: 1500px) {
-  .page-presentation[data-pair=reference]:not(.is-expanded) .display-board-list {
+/* Query the workspace even inside a card, which is itself a container. */
+.household-product .conversation-stage { container-name: nestor-stage; }
+@container nestor-stage (min-width: 1500px) {
+  .page-presentation.is-overview[data-pair=reference]:not(.is-expanded) .display-board-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .page-presentation[data-pair=reference]:not(.is-expanded) .display-board-list > .reply-member[data-openui] {
     grid-column: auto;
   }
-  .page-presentation[data-pair=reference]:not(.is-expanded) {
-    --paired-page: max(348px, 40dvh);
-    --paired-image: clamp(240px, 26dvh, 480px);
+  .page-presentation[data-pair=reference]:not(.is-expanded) .display-board-list > .reply-member.reference-lead[data-openui] {
+    grid-column: 1 / -1;
+  }
+  .page-presentation[data-pair=reference]:not(.is-expanded) .reply-member[data-openui=reader] iframe:not(.is-expanded) {
+    height: calc(max(348px, 40dvh) / var(--presentation-text-zoom, 1));
+  }
+  .page-presentation[data-pair=reference]:not(.is-expanded) .reply-member[data-openui=gallery] .image-viewport img {
+    max-height: clamp(240px, 26dvh, 480px);
   }
   .page-presentation[data-pair=gallery]:not(.is-expanded) .display-board-list:has(.reply-member ~ .reply-member ~ .reply-member ~ .reply-member ~ .reply-member) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
-/* The size query applies to the stage. Each card is also a container, so
-   pass dimensions down instead of testing the reduced card width again. */
-.page-presentation[data-pair=reference]:not(.is-expanded) .reply-member[data-openui=reader] iframe:not(.is-expanded) {
-  height: calc(var(--paired-page, max(420px, 72dvh)) / var(--presentation-text-zoom, 1));
-}
-.page-presentation[data-pair=reference]:not(.is-expanded) .reply-member[data-openui=gallery] .image-viewport img {
-  max-height: var(--paired-image, min(32dvh, 320px));
-}
 @container content-card (min-width: 1100px) {
   .display-block[data-openui] .display-block-title { font-size: clamp(1.1rem, 1.4cqw, 1.5rem); }
   .display-block[data-openui=columns] li { font-size: clamp(1rem, 1.25cqw, 1.4rem); }

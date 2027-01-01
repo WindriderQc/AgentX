@@ -274,6 +274,18 @@ test('stored display redacts secrets and history shows the model its own blocks'
   assert.equal(historyText('Seul.', undefined), 'Seul.');
 });
 
+test('personal composition uses the same streamed answer and leaves family instructions unchanged', () => {
+  assert.match(contract(), /fewest useful <show> blocks in this same reply/);
+  assert.doesNotMatch(contract({ family: true }), /fewest useful/);
+  const table = '<show kind="table">| A | B |\n|---|---|\n| 10 | 25 |</show>';
+  const list = '<show kind="list">- Lampe\n- Gants</show>';
+  for (const parts of [[table, list], [list, table], [list], []]) {
+    const reply = run(chunks('D’accord. ' + parts.join(' '), 2));
+    assert.equal(reply.streamed.trim(), 'D’accord.');
+    assert.deepEqual(reply.shown.map(b => b.kind), parts.map(s => s === list ? 'list' : 'table'));
+  }
+});
+
 test('the prompt contract offers secrets only outside Famille', () => {
   assert.match(contract(), /kind="secret"/);
   assert.doesNotMatch(contract({ family: true }), /\|secret/);
@@ -516,6 +528,10 @@ test('shared voice guidance stays within the capability of each surface', () => 
   assert.match(family, /kind="image" source="photos"/);
   assert.doesNotMatch(family, /source="web"|kind="(?:secret|page)"/);
   assert.doesNotMatch(native, /private request|pipeline|catalogue|photos|media|kind="secret"|source="(?:scene|draw)"/);
+  assert.match(native, /fewest useful <show> blocks in this same reply/);
+  assert.doesNotMatch(native, /conversation and current screen/);
+  assert.match(contract(), /conversation and current screen/);
+  assert.doesNotMatch(directHermesBody('page question', 'voice', true).instructions, /fewest useful/);
   assert.equal(directHermesBody('another request', 'voice').instructions, native);
   assert.equal(directHermesBody('private request', 'text').instructions, '');
 });

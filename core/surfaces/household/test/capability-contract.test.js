@@ -54,6 +54,29 @@ test('review the composed public, private and restricted repertoires independent
   for (const action of screen.actions) assert.equal(actions.has(action), !['openTab', 'show'].includes(action), action);
 });
 
+test('personal follow-ups compose the answer in one inference per turn with shortcuts disabled', async () => {
+  const table = '<show kind="table">| A | B |\n|---|---|\n| 10 | 25 |</show>';
+  const gear = '<show kind="list">- Lampe\n- Gants</show>';
+  const replies = ['D’accord. ' + table + gear, 'Bien sûr. ' + gear + table, 'Deux articles.'];
+  const h = harness({ ...base, response: () => replies.shift() });
+  const cases = [
+    ['Compare mes deux sites et liste mon matériel.', ['table', 'list']],
+    ['Inverse les deux pour que je commence par mon sac.', ['list', 'table']],
+    ['Dis-moi seulement combien il y a d’articles à voix haute.', []]
+  ];
+  for (const [i, [text, kinds]] of cases.entries()) {
+    const result = await h.turn(text, i ? 'voice' : 'text');
+    assert.equal(h.sent.length, i + 1);
+    assert.match(h.sent[i].prefix, /fewest useful <show> blocks in this same reply/);
+    const blocks = result.display || [];
+    assert.deepEqual(blocks.map(b => b.kind), kinds);
+    assert.deepEqual(result.written.segments.filter(s => s.kind === 'display').map(s => s.blockId), blocks.map(b => b.id));
+    assert.doesNotMatch(result.reply.text, /Lampe|Gants|<show/);
+  }
+  const history = h.sent[1].messages.find(m => m.role === 'assistant');
+  assert.match(history.content, /kind="table"[\s\S]+kind="list"/);
+});
+
 async function probe(text, selected, channel = 'voice', overrides = {}) {
   const h = harness({ ...base, ...overrides });
   const events = [];
