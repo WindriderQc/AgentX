@@ -4,8 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const express = require('express');
+const request = require('supertest');
 const pages = require('../../../public/js/screen-pages');
 const { loadServices, createScreenServices, screenPolicy } = require('../screen-services');
+const { householdPage } = require('../../../src/ui/productShell');
 const { buildProductNavigation } = require('../../../../shared/productNavigation');
 const { productPageConfig } = require('../../../../shared/productPageConfig');
 const { screenContext } = require('../screen-context');
@@ -141,4 +144,16 @@ test('the configured Math Lab numbers frame is opt-in and keeps Earth and ISS av
   }
   write([...valid.slice(0,2),{...valid[2],id:'other',href:'https://workshop.example/math-lab.html?level=numbers'}]); assert.deepEqual(loadServices(env),[],'query exception belongs only to Math Lab');
  } finally {fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('the page the station frames is the whole conversation page, navigation included', async () => {
+  const server = express(); server.locals.agentxProfile = 'full';
+  server.use((_req, res, next) => { res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'"); next(); });
+  server.use(screenPolicy(createScreenServices({ app, env: {} })));
+  server.get('/dad', householdPage(server, path.join(__dirname, '../public/index.html')));
+  for (const url of ['/dad', '/dad?view=station']) {
+    const { text, headers } = await request(server).get(url).expect(200);
+    assert.match(text, /id="runtimePill"/, url + ': conversation-page.js writes into it');
+    assert.match(headers['content-security-policy'], url === '/dad' ? /frame-ancestors 'none'/ : /frame-ancestors 'self'/);
+  }
 });
