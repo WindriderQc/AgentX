@@ -108,3 +108,31 @@ For retirements, repeat the review with a new destination and phase
 and removes only those names from the disabled list. Preserve both receipts.
 For an interrupted move, reconcile `archives.json`, the numbered archive
 copies and both paths before proceeding. Restoration requires fresh approval.
+
+## Preserve links in Office PDF exports
+
+The Hermes exporter uses the Word character style `Hyperlink` for both web
+links and citation anchors. LibreOffice can drop the links if the template
+omits this style. For a private, unpooled documents environment, the operator
+can inspect the selected generation and prepare a reversible template fix.
+
+```sh
+python3 -IB integrations/hermes/office_template.py "$HOME_DIR" "$PRIVATE/original.docx"
+```
+
+Use a private backup path outside the profile. Review the generation and
+hashes before applying under a maintenance lease with
+`--apply-reviewed-digest DIGEST`. Keep the original file and returned receipt.
+The operation replaces a single data file and preserves the package cache.
+The template must match the reviewed python-docx 1.2.0 distribution.
+Restoring it takes separate approval and `--restore-reviewed-digest DIGEST`.
+Recheck the template whenever the documents environment is rebuilt.
+
+Run this optional round trip with LibreOffice, python-docx and pypdf installed,
+using the original template. Then export a report through the dashboard and
+verify the hyperlinks and repeated citations in the resulting PDF.
+
+```sh
+HERMES_OFFICE_STOCK_TEMPLATE="$PRIVATE/original.docx" \
+  python3 -IB -m unittest discover -s integrations/hermes/test -p test_office_template.py -v
+```
