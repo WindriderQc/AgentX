@@ -85,6 +85,12 @@ whole number in full, so “Le code est A12” reaches the worker as “Le code 
 A douze”. Leading zeroes, version prefixes, URLs and longer identifiers
 retain their written form.
 
+In French prose, the relay also sends the product name `Hermes` as “Hermès”.
+The list is in `app/tts/pocket_names.py`; the displayed reply, other languages,
+paths, addresses and compound identifiers such as `hermes-profile` do not change.
+This selects the spoken spelling only: the sound itself is accepted by listening
+on the actual device.
+
 ## Readiness and interruption
 
 The relay checks `/health` before synthesis. An unreachable or warming worker,
