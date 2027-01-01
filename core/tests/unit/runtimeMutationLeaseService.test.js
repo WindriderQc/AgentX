@@ -133,6 +133,70 @@ describe('runtime mutation maintenance lifecycle', () => {
     }));
   });
 
+  test('releases the lease when the callback attests a refusal raised before any effect', async () => {
+    const refusal = Object.assign(new Error('another swap is unresolved'), { code: 'HOST_MODEL_SWAP_IN_PROGRESS', statusCode: 409 });
+    await expect(runRuntimeMutation({
+      principal: 'operator-token', requestId: 'request-a', scope: 'host', hosts: ['http://host-a.test:11434']
+    }, async ({ refuseBeforeEffect }) => { throw refuseBeforeEffect(refusal); })).rejects.toBe(refusal);
+    expect(runtime.acquireMaintenance).toHaveBeenCalledWith(expect.objectContaining({
+      scope: 'host', hosts: ['http://host-a.test:11434']
+    }));
+    expect(runtime.release).toHaveBeenCalledWith('maintenance', {
+      id: 'lease-a', generation: 'generation-a', principal: 'operator-token'
+    });
+    expect(runtime.markMaintenanceUnknown).not.toHaveBeenCalled();
+  });
+
+  test('an attestation covers only the exact error it was given', async () => {
+    const refusal = new Error('refused before the write');
+    const later = new Error('write outcome lost');
+    await expect(runRuntimeMutation({
+      principal: 'operator-token', requestId: 'request-a', scope: 'host-preference:update'
+    }, async ({ refuseBeforeEffect }) => {
+      refuseBeforeEffect(refusal);
+      throw later;
+    })).rejects.toBe(later);
+    expect(runtime.release).not.toHaveBeenCalled();
+    expect(runtime.markMaintenanceUnknown).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'lease-a', generation: 'generation-a', principal: 'operator-token', reason: 'write outcome lost'
+    }));
+  });
+
+  test('an attested refusal still quarantines when its release is not acknowledged', async () => {
+    runtime.release.mockResolvedValueOnce({ released: false, reason: 'release receipt missing' });
+    const refusal = new Error('refused before the write');
+    const rejection = await runRuntimeMutation({
+      principal: 'operator-token', requestId: 'request-a', scope: 'host', hosts: ['http://host-a.test:11434']
+    }, async ({ refuseBeforeEffect }) => { throw refuseBeforeEffect(refusal); }).catch(error => error);
+    expect(rejection).toMatchObject({ code: 'RUNTIME_MUTATION_RELEASE_UNVERIFIED', statusCode: 409 });
+    expect(rejection.cause).toBe(refusal);
+    expect(runtime.markMaintenanceUnknown).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'lease-a', generation: 'generation-a', principal: 'operator-token', reason: 'release receipt missing'
+    }));
+  });
+
+  test('an attested refusal cannot reopen a lease whose heartbeat was already lost', async () => {
+    jest.useFakeTimers();
+    try {
+      runtime.heartbeat.mockResolvedValueOnce({ heartbeat: false, reason: 'generation replaced' });
+      const refusal = new Error('refused before the write');
+      const rejection = await runRuntimeMutation({
+        principal: 'operator-token', requestId: 'request-a', scope: 'host', hosts: ['http://host-a.test:11434']
+      }, async ({ signal, refuseBeforeEffect }) => {
+        // The lease is lost while the callback runs: the heartbeat quarantines it.
+        await jest.advanceTimersByTimeAsync(60_000);
+        expect(signal.aborted).toBe(true);
+        throw refuseBeforeEffect(refusal);
+      }).catch(error => error);
+      expect(rejection).toMatchObject({ code: 'RUNTIME_MUTATION_LEASE_LOST', message: 'generation replaced' });
+      expect(rejection.cause).toBe(refusal);
+      expect(runtime.release).not.toHaveBeenCalled();
+      expect(runtime.markMaintenanceUnknown).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('does not dispatch a configuration writer while workload or inference authority is active', async () => {
     runtime.acquireMaintenance.mockResolvedValueOnce({
       acquired: false,
