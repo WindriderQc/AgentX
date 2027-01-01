@@ -60,6 +60,7 @@ test('the browser and upstream both get live=core, with only build-declared sibl
   assert.match(policy, /img-src 'self' data: blob:;/);
   assert.match(policy, /connect-src 'self' data: blob:;/);
   assert.match(policy, /frame-ancestors 'none'/);
+  assert.match(policy, /frame-src 'self';/);
   assert.doesNotMatch(policy, /https:|unsafe-eval/);
   for (const path of [script, '/api/station/assets/three.module-test.js', script]) {
     const js = await owner.get(path).set('Authorization', 'Bearer private').expect(200, 'export {};');
