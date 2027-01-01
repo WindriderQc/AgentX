@@ -7,9 +7,11 @@ including personal data and review controls. Ordinary requests do not identify a
 owner, parent or child. Opening Famille does not lock other pages or tabs.
 
 The [Nerve Center management console](NERVE_SETTINGS.md) additionally requires
-a verified owner or a short-lived browser approval from the Core host. A pinned
-device cannot use this console, even during an unlock. The native applications
-keep their own access rules.
+a verified owner. On a household installation with SuperDad, the console
+uses the existing live unlock of a pinned browser or offers a settings-only
+voice unlock on an unpinned one. It uses the same expiry and owner phrase.
+The host approval fallback is limited to installations without SuperDad or
+a trusted resolver. Native applications retain their own access rules.
 
 In the full profile, Core shows a small **SuperDad** badge for normal owner
 access on an unpinned browser. It remains visible in Super Dad's full-screen

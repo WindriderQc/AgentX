@@ -7,13 +7,29 @@ preferences, schedule jobs, start a model, change a pin or deploy a service.
 
 ## Access
 
-The original filtered environment inventory follows [private LAN access](PARENTAL_ACCESS.md).
-The management console and every endpoint under `/api/nerve-center/settings`
-require the full product profile and an unpinned browser. A temporary Family
-unlock is insufficient. An installed Playground owner resolver must return its
-verified owner. A denial or resolver failure cannot fall through to host approval.
+The original filtered inventory follows [private LAN access](PARENTAL_ACCESS.md).
+The management console requires the full profile. A trusted Playground owner
+resolver remains authoritative wherever it is installed. The LAN badge alone
+does not prove identity. A locked Family browser stays on Family pages.
 
-On a LAN-only installation without that resolver, use HTTPS. Choose **Autoriser
+When SuperDad is configured, open the HTTPS page directly and choose
+**Déverrouiller avec SuperDad**. Allow microphone access. Once prompted, say
+“Nestor SuperDad” followed by the existing owner phrase. Choose **Terminer et
+déverrouiller** or wait for the ten-second recording limit. **Annuler** before
+submission discards the capture. The application submits audio only to Core.
+Core uses the configured VoiX transport and the existing Household verifier.
+No transcript goes back to the browser or to chat. Speaker identity is not
+verified. Use the phrase away from other people.
+
+An unpinned browser receives a settings-only HttpOnly cookie after a match.
+The server checks the existing unlock store on every request. The same
+Household expiry, refusal audit and alert policy apply. A Family device that
+already has a live SuperDad unlock uses its remaining time directly. It gets
+no extra session. **Reverrouiller** closes settings or relocks the Family
+device as applicable. The console never extends the deadline. Native
+applications retain their own access rules.
+
+Only on an installation without either SuperDad or an owner resolver, use HTTPS. Choose **Autoriser
 ce navigateur**. In the running Core container, from the application directory,
 run the command shown on your own screen, then click **Vérifier l’accès**.
 
@@ -24,7 +40,7 @@ node scripts/approve-settings.js <browser-challenge>
 Only approve a browser you control. The command requires the same MongoDB URI
 as Core. The displayed challenge is a digest. The secret stays in an HttpOnly,
 Secure, SameSite Strict cookie scoped to the console. The host stores an expiring
-approval in `nerve_settings_approvals`. It grants at most 15 minutes. **Fermer**
+approval in `nerve_settings_approvals`. It grants at most 15 minutes. **Reverrouiller**
 clears the screen and revokes the local grant. A verified external session still
 belongs to its own issuer. Existing native consoles keep their own access rules.
 Restrict the network and container shell accordingly.

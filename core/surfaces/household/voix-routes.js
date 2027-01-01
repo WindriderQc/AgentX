@@ -19,6 +19,7 @@ function registerVoixRoutes(app, {
   const quiet = require('./voice-quiet').createVoiceQuiet();
   // The deploy gate reads this same signal immediately before taking a lease.
   app.locals.isVoiceQuiet = quiet.isQuiet;
+  app.locals.settingsVoice = { observe: quiet.observe, upstream: voixUpstream };
   voix.use(['/transcribe', '/synthesize'], quiet.observe);
   app.use('/api/voice-personas/family/sessions/:id/turns', quiet.observe);
   voix.get('/quiet', quiet.status);

@@ -41,6 +41,76 @@ test('fails closed for unidentified clients, unverified actors, Family, demo and
   await post(app(),'/apply',{}).set('origin','https://invalid.example').expect(403);
   expect(await Model.countDocuments()).toBe(0);
 });
+test('a live SuperDad device unlock opens and relocks settings without an independent approval', async () => {
+  const server=express();
+  server.locals.agentxProfile='full';
+  server.use(express.json(),require('cookie-parser')());
+  const { createOwnerUnlock, hashPhrase }=require('../../surfaces/household/owner-unlock');
+  const ownerUnlock=createOwnerUnlock({mongoose,alerts:{create:jest.fn()},env:{HOUSEHOLD_OWNER_UNLOCK_PHRASE_HASH:hashPhrase('fixture')}});
+  const devices=require('../../surfaces/household/family-device');
+  devices.register({app:server,mongoose,ownerUnlock,standardJsonParser:express.json(),
+    envelope:(res,data,status=200)=>res.status(status).json(data),fail:(res,status)=>res.sendStatus(status)});
+  server.use('/api/nerve-center/settings',router);
+  const tablet=request.agent(server);
+  const pin=await tablet.post('/api/household/family-device/pin').send({label:'Fixture'}).expect(201);
+  const cookie=pin.headers['set-cookie'][0].split(';')[0];
+  const tokenHash=devices.hashToken(cookie.split('=')[1]);
+  const base='/api/nerve-center/settings';
+  await tablet.get(base).set('Cookie',cookie).expect(403);
+  const answer=await ownerUnlock.intercept({familyDevice:{label:'Fixture'}},{text:'Nestor SuperDad fixture'},{tokenHash});
+  const opened=await tablet.get(base).set('Cookie',cookie).expect(200);
+  expect(opened.body.data.expiresAt).toEqual(answer.until);
+  await tablet.post(base+'/access').set('Cookie',cookie).set('X-AgentX-Settings','1').send({}).expect(403);
+  await tablet.post(base+'/lock').set('Cookie',cookie).set('X-AgentX-Settings','1').send({}).expect(200);
+  await tablet.get(base).set('Cookie',cookie).expect(403);
+  expect(await ownerUnlock.activeUntil(tokenHash)).toBeNull();
+});
+
+test('console accepts only native recognition, never client text, and uses SuperDad expiry, audit and revocation', async () => {
+  const server=app({resolver:null});
+  const { createOwnerUnlock, hashPhrase }=require('../../surfaces/household/owner-unlock');
+  const env={HOUSEHOLD_OWNER_UNLOCK_PHRASE_HASH:hashPhrase('fixture only'),HOUSEHOLD_OWNER_UNLOCK_MINUTES:'7'};
+  const alerts={create:jest.fn()};
+  server.locals.ownerUnlock=createOwnerUnlock({mongoose,env,alerts});
+  const send=jest.fn(async()=>({response:{ok:true,json:async()=>({text:'Nestor SuperDad fixture only'})}}));
+  server.locals.settingsVoice={observe:(_req,_res,next)=>next(),upstream:{send}};
+  expect((await request(server).get('/access')).body.method).toBe('superdad');
+  await post(server,'/access',{}).expect(403);
+  await post(server,'/unlock',{text:'Nestor SuperDad fixture only'}).set('sec-fetch-site','same-origin').expect(415);
+  const say=()=>request(server).post('/unlock').set('X-AgentX-Settings','1').set('sec-fetch-site','same-origin').type('audio/webm').send(Buffer.from('synthetic'));
+  await say().set('Origin','https://invalid.example').expect(403);
+  expect(send).not.toHaveBeenCalled();
+  const start=Date.now();
+  const reply=await say().expect(200);
+  expect(send.mock.calls[0][0]).toBe('/v1/audio/transcriptions');
+  expect(Date.parse(reply.body.expiresAt)-start).toBeGreaterThanOrEqual(419000);
+  expect(Date.parse(reply.body.expiresAt)-start).toBeLessThan(425000);
+  expect(JSON.stringify([reply.body,alerts.create.mock.calls])).not.toContain('fixture only');
+  const cookie=reply.headers['set-cookie'][0].split(';')[0];
+  expect(reply.headers['set-cookie'][0]).toMatch(/HttpOnly.*Secure.*SameSite=Strict/);
+  await request(server).get('/').expect(403);
+  await request(server).get('/').set('Cookie',cookie).expect(200);
+  await say().expect(429);
+  await post(server,'/lock',{}).set('Cookie',cookie).expect(200);
+  await request(server).get('/session').set('Cookie',cookie).expect(403);
+  expect(await Model.countDocuments()).toBe(0);
+});
+test('the native verifier never returns an ordinary transcript or a failed owner phrase to the settings client', async () => {
+  const { createOwnerUnlock, hashPhrase }=require('../../surfaces/household/owner-unlock');
+  const service=createOwnerUnlock({mongoose,alerts:{create:jest.fn()},env:{HOUSEHOLD_OWNER_UNLOCK_PHRASE_HASH:hashPhrase('synthetic')}});
+  const id='a'.repeat(64);
+  for(const text of ['unrelated words','Nestor SuperDad wrong words','Nestor SuperDad']) {
+    const result=await service.interceptSettings({text},id);
+    expect(result.unlocked).toBeFalsy();
+    expect(result.text || '').toBe('');
+    expect(JSON.stringify(result)).not.toContain('words');
+  }
+  expect(await service.activeUntil('settings:'+id)).toBeNull();
+  const verified=app({resolver:()=>null});
+  verified.locals.ownerUnlock=service;
+  await post(verified,'/access',{}).expect(403);
+  await post(verified,'/unlock',{}).expect(403);
+});
 test('host approval is browser-bound, expiring, revocable and never a settings write', async () => {
   const server=app({resolver:null});
   const {body,headers}=await post(server,'/access',{}).expect(200);
