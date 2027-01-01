@@ -572,15 +572,18 @@ maintenance. Only a 409 with `code: RUNTIME_MUTATION_LEASE_DENIED` proves
 that Core refused the unload before dispatch. If a response is lost or the
 terminal receipt is invalid, reconcile the original operation before retrying.
 
-`POST …/host-preferences/:hostUrl/swap` and the whole-host
+`POST …/host-preferences/:hostUrl/swap`, `POST …/host-preferences/:hostUrl/reload`,
+`PUT …/host-preferences/:hostUrl` and the whole-host
 `DELETE …/host-preferences/:hostUrl/pin` take the same host lease. They need
 only their own host idle, and other hosts keep serving while the lease is
 held. A refusal raised before the first write or Ollama request releases the
 lease: `HOST_MODEL_SWAP_IN_PROGRESS` for a swap, a `HOST_PIN_*` refusal for a
-clear. Any later failure leaves the lease `UNKNOWN`: inference is then refused
-on that host and its device only, while new workloads and other maintenance
-leases wait everywhere until `POST …/maintenance-leases/:leaseId/recover`
-reconciles it. The other pin routes, restore and reload still take global
+clear, `HOST_PIN_INVALID` or `HOST_PIN_CAPACITY` for an update. A reload has
+no such refusal. Any later failure leaves the lease `UNKNOWN`: inference is
+then refused on that host and its device only, while new workloads and other
+maintenance leases wait everywhere until
+`POST …/maintenance-leases/:leaseId/recover`
+reconciles it. The other pin routes and restore still take global
 maintenance.
 
 A refusal stops with exit code 4 without touching a container and names each

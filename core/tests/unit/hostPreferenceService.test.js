@@ -1165,6 +1165,24 @@ describe('hostPreferenceService', () => {
         expect((await service.getByHost(HOST_URL)).pinnedModels).toHaveLength(2);
       });
 
+      it('refuses an invalid pin update before any write', async () => {
+        await service.addPinnedModel(HOST_URL, 'gemma:latest');
+        const write = jest.spyOn(HostPreference, 'findOneAndUpdate');
+        try {
+          for (const [updates, code] of [
+            [{ maxConcurrentModels: 0 }, 'HOST_PIN_INVALID'],
+            [{ pinnedModels: 'gemma:latest' }, 'HOST_PIN_INVALID'],
+            [{ pinnedModels: [{ model: 'bge-m3' }, { model: 'bge-m3' }] }, 'HOST_PIN_INVALID'],
+            [{ pinnedModels: [{ model: 'gemma:latest' }, { model: 'bge-m3' }], maxConcurrentModels: 1 }, 'HOST_PIN_CAPACITY']
+          ]) {
+            await expect(service.updatePreference(HOST_URL, updates)).rejects.toMatchObject({ code, statusCode: 400 });
+          }
+          expect(write).not.toHaveBeenCalled();
+        } finally {
+          write.mockRestore();
+        }
+      });
+
       it('updates only the requested model options and preserves the other resident', async () => {
         await service.addPinnedModel(HOST_URL, 'gemma:latest', { contextSize: 32768, keepAlive: 300 });
         await service.addPinnedModel(HOST_URL, 'qllama/bge-m3:f16');

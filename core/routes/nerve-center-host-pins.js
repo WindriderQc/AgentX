@@ -1,5 +1,4 @@
 'use strict';
-const crypto = require('crypto');
 const express = require('express');
 const logger = require('../config/logger');
 const hostPrefService = require('../src/services/hostPreferenceService');
@@ -7,7 +6,7 @@ const { emit: emitBuddyEvent } = require('../src/services/buddyEvents');
 const { requireTypedConfirmation } = require('../src/helpers/typedConfirmation');
 const { requestPrincipal } = require('../src/helpers/requestCaller');
 const { runRuntimeMutation } = require('../src/services/runtimeMutationLeaseService');
-const { HOST_SCOPE } = require('../src/services/runtimeDeployGate');
+const { runHostMutation } = require('../src/helpers/hostMutationLease');
 const { projectHostPreferenceForRead } = require('../src/services/hostPreferencePublicProjection');
 const pinContextApply = require('../src/services/pinContextApplyService');
 const { contextChangeRefusal } = require('../src/services/pinContextGuard');
@@ -21,26 +20,6 @@ const SWAP_REFUSALS = ['HOST_MODEL_SWAP_IN_PROGRESS'];
 
 module.exports = function createHostPinRouter(resolveHostPreferenceUrl) {
   const router = express.Router();
-
-  // One service call that changes a single host. The lease names that host, so
-  // other hosts keep serving while it is held or quarantined. `refusals` are
-  // codes the service raises only before its first effect: they release the
-  // lease, and every other failure keeps the fail-closed quarantine.
-  function runHostMutation(req, hostUrl, action, refusals, call) {
-    return runRuntimeMutation({
-      principal: requestPrincipal(req),
-      requestId: `${action}:${crypto.randomUUID()}`,
-      scope: HOST_SCOPE,
-      hosts: [hostUrl]
-    }, async proof => {
-      try {
-        return await call(proof);
-      } catch (error) {
-        if (refusals.includes(error?.code)) throw proof.refuseBeforeEffect(error);
-        throw error;
-      }
-    });
-  }
 
   // beforeWrite may refuse (no write yet) or prepare; afterVerified runs once
   // every resident verified and throws to trigger the same verified rollback.

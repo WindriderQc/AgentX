@@ -20,11 +20,12 @@ const { emit: emitBuddyEvent } = require('../src/services/buddyEvents');
 const { requestPrincipal } = require('../src/helpers/requestCaller');
 const runtimeCoordinationService = require('../src/services/runtimeCoordinationService');
 const runtimeDrainIntent = require('../src/services/runtimeDrainIntent');
-const { runRuntimeMutation } = require('../src/services/runtimeMutationLeaseService');
+const { runHostMutation } = require('../src/helpers/hostMutationLease');
 const { projectHostPreferenceForRead } = require('../src/services/hostPreferencePublicProjection');
 const { contextChangeRefusal } = require('../src/services/pinContextGuard');
 
-
+// updatePreference raises these while it validates the pins, before its write.
+const PIN_VALIDATION_REFUSALS = ['HOST_PIN_INVALID', 'HOST_PIN_CAPACITY'];
 
 function resolveHostPreferenceUrl(req, res) {
   let rawHostUrl;
@@ -640,10 +641,8 @@ router.put('/host-preferences/:hostUrl(*)', async (req, res) => {
       const refusal = contextChangeRefusal((await hostPrefService.getPinStatus(hostUrl)).pinnedModels, filtered.pinnedModels);
       if (refusal) throw refusal;
     }
-    const data = await runRuntimeMutation({
-      principal: requestPrincipal(req),
-      scope: 'host-preference:update'
-    }, () => hostPrefService.updatePreference(hostUrl, filtered));
+    const data = await runHostMutation(req, hostUrl, 'host-preference-update', PIN_VALIDATION_REFUSALS,
+      () => hostPrefService.updatePreference(hostUrl, filtered));
     emitBuddyEvent('host_preference_updated', 'infrastructure', `Host preference updated: ${data.displayName || hostUrl}`, 'normal');
     logger.info('[NerveCenter] Host preference updated', { hostUrl, updates: Object.keys(filtered) });
     res.json({ status: 'success', data: projectHostPreferenceForRead(data) });
@@ -670,13 +669,12 @@ router.post('/host-preferences/:hostUrl(*)/reload', async (req, res) => {
     if (!entries.length) {
       return res.status(400).json({ status: 'error', message: 'No pinned models configured for this host' });
     }
-    const results = await runRuntimeMutation({
-      principal: requestPrincipal(req),
-      scope: `host-pin:reload:${hostUrl}`
-    }, ({ signal, assertActive }) => hostPrefService.warmHost(hostUrl, {
-      signal,
-      assertAuthorityActive: assertActive
-    }));
+    // Warming touches this host only; nothing here is refused before an effect.
+    const results = await runHostMutation(req, hostUrl, 'host-pin-reload', [],
+      ({ signal, assertActive }) => hostPrefService.warmHost(hostUrl, {
+        signal,
+        assertAuthorityActive: assertActive
+      }));
     emitBuddyEvent('host_defaults_reloaded', 'infrastructure', `Reloaded pins on ${pref.displayName || hostUrl}`, 'normal');
     logger.info('[NerveCenter] Host pinned models reloaded', { hostUrl, results });
     res.json({ status: 'success', data: results });
