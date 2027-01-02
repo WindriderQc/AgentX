@@ -152,3 +152,43 @@ test('page explanation excerpts require a named subject and no other instruction
     assert.equal(pageExplanation('Ouvre la page ISS et ' + suffix), null);
   }
 });
+
+test('a personal tour command selects the existing narrator without a native inventory call', async () => {
+  const run = personal();
+  for (const text of ["Nestor, est-ce que tu peux nous faire visiter l'écosystème, s'il te plaît ?",
+    'Fais-moi visiter l’écosystème.', 'Je veux que tu me fasses visiter l’écosystème',
+    'Peux-tu me faire visiter Ecosystem ?', 'Give me a tour of the ecosystem']) {
+    const result = await run.turn(text, 'voice');
+    assert.deepEqual(result.display?.map(block => block.body), ['ecosystem play=overview,services,network,memory,summary']);
+    assert.equal(result.routing.tier, 'deterministic');
+    assert.equal(run.turns[0].inputText, text);
+  }
+  assert.equal(run.sent.length, 0);
+});
+
+test('the tour control needs an authorized personal frame and a complete positive command', () => {
+  const text = 'Fais-moi visiter l’écosystème';
+  assert.equal(directScreenView(text, pages, { family: true }), null);
+  assert.equal(directScreenView(text, createCatalog([])), null);
+  assert.equal(directScreenView(text, createCatalog([{ ...station, id: 'ecosystem', mode: 'link' }])), null);
+  for (const phrase of ['Ne me fais pas visiter l’écosystème', '« Fais-moi visiter l’écosystème »',
+    text + ' et explique les services', text + ' sans écran', 'Comment visiter l’écosystème ?',
+    'Fais-moi visiter le Pipeline', 'Fais-moi visiter https://example.invalid']) {
+    assert.equal(directScreenView(phrase, pages), null, phrase);
+  }
+});
+
+test('disabling the personal page shortcut keeps the full tour request for conversation', async () => {
+  const calls = [];
+  const run = harness({ packId: 'personal_operator', backend: 'hermes', conversationEnv: env, screenPages: pages,
+    shortcuts: { ...require('../personal-shortcuts'), page: () => null },
+    hermesClient: async request => {
+      calls.push(request.text);
+      const text = 'Quelle partie souhaitez-vous explorer ?';
+      request.onDelta(text);
+      return { text, metadata: {}, tools: { status: 'observed', receipts: [] } };
+    } });
+  const text = 'Fais-moi visiter l’écosystème';
+  await run.turn(text, 'voice');
+  assert.deepEqual(calls, [text]);
+});
