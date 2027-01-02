@@ -153,7 +153,7 @@ function normalizeTarget(value) {
   return { ...target, fingerprint: fingerprint(target) };
 }
 
-function buildReceipt({ envelope, target, actual, usage, output, evidence = null, contractSatisfied = true }) {
+function buildReceipt({ envelope, target, actual, usage, output, evidence = null, toolErrors = [], contractSatisfied = true }) {
   const identity = {
     harness: target.harness,
     adapter: target.adapter,
@@ -181,7 +181,7 @@ function buildReceipt({ envelope, target, actual, usage, output, evidence = null
       turns: integer(usage.turns ?? 1, 'usage.turns'),
       toolCalls: integer(usage.toolCalls ?? 0, 'usage.toolCalls')
     },
-    toolErrors: [], humanInterventions: [], evidence: evidence || { patches: [], artifacts: [], tests: [] }, violations: [],
+    toolErrors, humanInterventions: [], evidence: evidence || { patches: [], artifacts: [], tests: [] }, violations: [],
     result: { contractSatisfied: contractSatisfied === true, fingerprint: fingerprint(String(output)) }
   };
   if (actual.execution) normalized.execution = require('../../shared/executionEvidence').normalizeExecutionEvidence(actual.execution);

@@ -45,9 +45,11 @@ RUN mkdir -p /app/config-data \
     ! -name 'collaboration-evaluation.js' \
     ! -name 'repo-coding-qualification.js' \
     ! -name 'hermes-native-smoke.js' \
+    ! -name 'hermes-thinking-trial.js' \
     ! -name 'paired-thinking-campaign.js' \
     -delete \
   && node --check scripts/hermes-native-smoke.js \
+  && node --check scripts/hermes-thinking-trial.js \
   && rm -rf tests coverage test-results .env .env.* .git
 
 EXPOSE 3081

@@ -12,9 +12,11 @@ const { fixtureForEnvelope, stageFixture, verifyFixture } = require('../repoFixt
 
 const ALIAS = 'agentx-primary';
 const ADAPTER = 'hermes-native';
+const VERSION = '2';
 const API = '/api/llm/benchmark/native';
 const WORKER = path.join(__dirname, 'hermes-native.py');
 const SANDBOX = '/usr/bin/bwrap';
+const REFUSALS = ['UNKNOWN_TOOL', 'ARGUMENTS_INVALID', 'ARGUMENT_UNKNOWN', 'PATH_MISSING', 'PATH_OUTSIDE', 'HERMES_BLOCKED'];
 
 function check(ok, code) {
   if (!ok) throw new Error('HERMES_NATIVE_' + code);
@@ -27,7 +29,7 @@ function toolPins(tools, version) {
 
 // Mount neither the broker's home/credentials nor the trusted grading baseline.
 // Model messages cross a pipe. The child receives no admission headers or URL.
-async function runHermes(runtime, workspace, initial, onTurn) {
+async function runHermes(runtime, workspace, initial, onTurn, onRefused) {
   const child = spawn(SANDBOX, [
     '--unshare-all', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
     '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/lib', '/lib',
@@ -52,6 +54,7 @@ async function runHermes(runtime, workspace, initial, onTurn) {
       check(!result && Buffer.byteLength(line) <= 8_000_000, 'WORKER_PROTOCOL');
       const message = JSON.parse(line);
       if (message.kind === 'turn' && !initial.describe) input(await onTurn(message));
+      else if (message.kind === 'refused' && !initial.describe) onRefused(message);
       else {
         check(message.kind === (initial.describe ? 'tools' : 'result'), 'WORKER_PROTOCOL');
         result = message;
@@ -85,13 +88,17 @@ function ollamaMessages(messages) {
   });
 }
 
-function completion(body, tools, usage) {
+// Record each refused call as it happens, so that a cell the broker later kills
+// still shows them. The model invents unknown names: keep only a plain one.
+function reportRefused({ tool, code }, write = line => process.stderr.write(line)) {
+  check(REFUSALS.includes(code), 'WORKER_PROTOCOL');
+  write(`HERMES_NATIVE_REFUSED ${/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(tool || '') ? tool : 'other'} ${code}\n`);
+}
+
+// Pass calls on as the model wrote them. The worker checks what Hermes is about to run.
+function completion(body, usage) {
   const calls = (body.message.tool_calls || []).map(({ function: fn }, index) => {
-    const args = typeof fn.arguments === 'string' ? JSON.parse(fn.arguments) : fn.arguments;
-    const schema = tools.find(tool => tool.function.name === fn.name)?.function.parameters;
-    check(schema && typeof args?.path === 'string' && args.path
-      && path.posix.resolve('/work', args.path).startsWith('/work/')
-      && Object.keys(args).every(key => Object.hasOwn(schema.properties, key)), 'TOOL_DENIED');
+    const args = typeof fn.arguments === 'string' ? JSON.parse(fn.arguments) : fn.arguments || {};
     return { id: 'call_' + usage.turns + '_' + index, type: 'function',
       function: { name: fn.name, arguments: JSON.stringify(args) } };
   });
@@ -144,10 +151,10 @@ async function coreTurn(profile, input, turn, usage, fetchImpl = postTurn) {
   usage.outputTokens += body.eval_count;
   usage.toolCalls += body.message.tool_calls?.length || 0;
   check(usage.toolCalls <= budgets.maxToolCalls && usage.inputTokens + usage.outputTokens <= budgets.maxTokens, 'BUDGET_EXCEEDED');
-  return completion(body, turn.tools, usage);
+  return completion(body, usage);
 }
 
-async function execute(profile, input, { worker = runHermes, fetchImpl, env = process.env, cwd = process.cwd() } = {}) {
+async function execute(profile, input, { worker = runHermes, onRefused = reportRefused, fetchImpl, env = process.env, cwd = process.cwd() } = {}) {
   const started = Date.now();
   const { target, envelope, runtimeClaims, parameters } = input;
   check(target.adapter.name === ADAPTER && target.mode === 'native_agent' && target.tier === 'local'
@@ -163,9 +170,12 @@ async function execute(profile, input, { worker = runHermes, fetchImpl, env = pr
   const usage = { turns: 0, inputTokens: 0, outputTokens: 0, toolCalls: 0 };
   const result = await worker(profile.runtime, workspace,
     { prompt: input.input.prompt, maxTokens: parameters.maxTokens, maxTurns: envelope.budgets.maxTurns },
-    turn => coreTurn(profile, input, turn, usage, fetchImpl));
+    turn => coreTurn(profile, input, turn, usage, fetchImpl), message => onRefused(message));
   const { output } = result;
-  check(usage.turns > 0 && usage.turns === result.turns && result.toolCalls === usage.toolCalls
+  // Hermes does not count the calls it answers or drops without running them, so
+  // it may report fewer than Core metered. More would mean an unmetered call ran.
+  check(usage.turns > 0 && usage.turns === result.turns && Number.isSafeInteger(result.toolCalls)
+    && result.toolCalls >= 0 && result.toolCalls <= usage.toolCalls
     && typeof output === 'string' && output.trim(), 'RESULT_INVALID');
   const grade = staged && verifyFixture(staged, { model: target.model, timeoutMs: Math.min(30_000, parameters.timeoutMs) });
   return { requestFingerprint: fingerprint({ targetFingerprint: target.fingerprint, envelopeFingerprint: envelope.fingerprint,
@@ -187,4 +197,4 @@ if (require.main === module) (async () => {
   process.exitCode = 1;
 });
 
-module.exports = { ADAPTER, ALIAS, API, SANDBOX, WORKER, check, runHermes, toolPins, coreTurn, execute };
+module.exports = { ADAPTER, VERSION, ALIAS, API, SANDBOX, WORKER, check, runHermes, toolPins, coreTurn, execute };

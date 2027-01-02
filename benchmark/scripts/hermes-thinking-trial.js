@@ -45,10 +45,11 @@ async function trial([batchId, host, targetFingerprint, attemptText, fixtureList
           const { receipt, coreCellBudget } = await harness.executeHarnessTarget({ batchId, cellId: record.cellId, batchFingerprint,
             target, repoFixture: record.repoFixture, promptText, parameters: record.parameters, runtimeClaims, signal });
           assertActive();
-          report('passed', coreCellBudget, { receiptFingerprint: receipt.fingerprint });
+          report('passed', coreCellBudget, { toolErrors: receipt.toolErrors, receiptFingerprint: receipt.fingerprint });
         } catch (error) {
           const outcome = signal.aborted ? null : modelFailure(error);
-          report(outcome || 'infrastructure', error.coreCellBudget, { code: error.code, error: error.message });
+          report(outcome || 'infrastructure', error.coreCellBudget, { code: error.code, error: error.message,
+            toolErrors: error.executionReceipt?.toolErrors || error.toolErrors || [] });
           if (!outcome) throw error;
         }
       }
@@ -58,7 +59,9 @@ async function trial([batchId, host, targetFingerprint, attemptText, fixtureList
 
 function summary(files) {
   if (!files.length) throw new Error(USAGE);
-  return summarizeTrial(files.flatMap(file => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))));
+  // Benchmark's own log lines share standard output with the events.
+  return summarizeTrial(files.flatMap(file => fs.readFileSync(file, 'utf8').split('\n')
+    .filter(line => line.startsWith('{"event":')).map(line => JSON.parse(line))));
 }
 
 async function main([command, ...rest]) {

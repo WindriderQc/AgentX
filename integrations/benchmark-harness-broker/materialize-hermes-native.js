@@ -8,7 +8,7 @@ const { loadCatalog } = require('./broker');
 const { publishCatalog } = require('./catalogPublication');
 const { fingerprint, normalizeTarget } = require('./contract');
 const { sha256, savePrivate } = require('./subscriptionFiles');
-const { ADAPTER, ALIAS, API, SANDBOX, WORKER, check, runHermes, toolPins } = require('./executors/hermes-native');
+const { ADAPTER, VERSION, ALIAS, API, SANDBOX, WORKER, check, runHermes, toolPins } = require('./executors/hermes-native');
 
 const ID = 'hermes-local';
 const serialize = value => Buffer.from(JSON.stringify(value, null, 2) + '\n');
@@ -53,7 +53,7 @@ async function buildEntry(profile, file) {
   const target = normalizeTarget({
     id: ID, label: 'Hermes · ' + ALIAS + ' · local', mode: 'native_agent', tier: 'local', billing: 'local',
     provider: 'ollama', model: ALIAS, modelVersion,
-    harness: { name: 'hermes', version: revision }, adapter: { name: ADAPTER, version: '1' },
+    harness: { name: 'hermes', version: revision }, adapter: { name: ADAPTER, version: VERSION },
     profile: { id: ADAPTER + '-v1', version: '1', fingerprint: fingerprint([{ name: pin.name, sha256: pin.sha256 }]) },
     api: { name: 'agentx-benchmark-native', version: '1' }, contextWindow, catalogFingerprint: fingerprint(profile),
     capabilities: { candidate: true, judge: false }, available: true,

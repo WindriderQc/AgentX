@@ -172,6 +172,7 @@ async function brokerRequest(path, { method = 'GET', body = null, signal = null,
   if (!response.ok) {
     const error = brokerError(payload.code || 'HARNESS_BROKER_REJECTED', payload.error || `Harness broker HTTP ${response.status}`, response.status);
     error.failureClassification = payload.failure?.classification || null;
+    if (Array.isArray(payload.failure?.toolErrors)) error.toolErrors = payload.failure.toolErrors;
     throw error;
   }
   return payload?.data ?? payload;
@@ -343,11 +344,12 @@ async function openNativeCellBudget({ cellBudgets, cellId, envelope, target, run
   return { budget, claims: runtimeClaims.map(claim => ({ ...claim, budgetId: budget.budgetId })) };
 }
 
-function budgetRefusal(counts) {
+function budgetRefusal(counts, toolErrors) {
   const error = brokerError('EXECUTION_BUDGET_EXCEEDED',
     `Core refused the cell's next model call: ${counts.exhaustedBy || 'budget'} ceiling reached`, 409);
   error.failureClassification = 'budget_exceeded';
   error.coreCellBudget = counts;
+  if (toolErrors) error.toolErrors = toolErrors;
   return error;
 }
 
@@ -404,7 +406,7 @@ async function executeHarnessTarget({ batchId, batchFingerprint, cellId, target,
   // Closing also refuses any later call with this budget. A cell whose counts
   // cannot be read gets no result rather than a guessed one.
   const coreCellBudget = cell ? await budgets.closeCellBudget(cell.budget.budgetId) : null;
-  if (coreCellBudget?.exhaustedBy || coreCellBudget?.refusedCalls > 0) throw budgetRefusal(coreCellBudget);
+  if (coreCellBudget?.exhaustedBy || coreCellBudget?.refusedCalls > 0) throw budgetRefusal(coreCellBudget, failure?.toolErrors);
   if (failure) {
     if (coreCellBudget) failure.coreCellBudget = coreCellBudget;
     throw failure;

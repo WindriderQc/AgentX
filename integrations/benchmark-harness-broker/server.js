@@ -71,7 +71,8 @@ function createServer(options = {}) {
     } catch (error) {
       return send(res, Number(error.statusCode) || 500, {
         status: 'error', code: error.code || 'BROKER_ERROR', error: error.message,
-        failure: { classification: error.failureClassification || classifyFailure(error.code), code: error.code || 'BROKER_ERROR' }
+        failure: { classification: error.failureClassification || classifyFailure(error.code), code: error.code || 'BROKER_ERROR',
+          ...(error.toolErrors?.length && { toolErrors: error.toolErrors }) }
       });
     }
   });

@@ -144,6 +144,10 @@ describe('harness broker client', () => {
       if (options.method === 'POST' && url.endsWith('/v1/benchmark/execute')) {
         const request = JSON.parse(options.body);
         requests.push(request);
+        if (executionMode === 'refused-tools') {
+          return jsonResponse(502, { status: 'error', code: 'EXECUTOR_FAILED', error: 'executor failed: HERMES_NATIVE_TURN_LIMIT',
+            failure: { classification: 'adapter_error', toolErrors: [{ tool: 'patch', code: 'PATH_MISSING', count: 2 }] } });
+        }
         const data = executionMode === 'missing-receipt'
           ? { schema: 'agentx.harness-execution/v1', schemaVersion: 1, output: 'answer', fallbackUsed: false }
           : (() => {
@@ -262,6 +266,14 @@ describe('harness broker client', () => {
       executionMode = 'missing-receipt';
       await expect(run(fakeCellBudgets({ budgetId, counts: { turns: 3, refusedCalls: 1, exhaustedBy: 'tokens' } })))
         .rejects.toMatchObject({ code: 'EXECUTION_BUDGET_EXCEEDED' });
+    });
+
+    test('a failed cell keeps the tool calls its executor refused', async () => {
+      executionMode = 'refused-tools';
+      const toolErrors = [{ tool: 'patch', code: 'PATH_MISSING', count: 2 }];
+      await expect(run(fakeCellBudgets({ budgetId }))).rejects.toMatchObject({ code: 'EXECUTOR_FAILED', toolErrors });
+      await expect(run(fakeCellBudgets({ budgetId, counts: { turns: 3, refusedCalls: 1, exhaustedBy: 'turns' } })))
+        .rejects.toMatchObject({ code: 'EXECUTION_BUDGET_EXCEEDED', toolErrors });
     });
 
     test('Hermes receives only its host claim and its usage must agree with the closed budget', async () => {
