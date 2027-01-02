@@ -7,6 +7,9 @@ const { resolveView } = require('./family-display-tool');
 const fold = text => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .toLowerCase().replace(/[’'_,–-]/g, ' ').replace(/\s+/g, ' ').trim();
 const OPEN = /^(?:nestor )?(?:dans agent ?x |in agent ?x )?(?:ouvre|montre|affiche|(?:peux|pourrais) tu (?:me )?(?:ouvrir|montrer|afficher)|open|show|display)(?: moi| me)? /;
+// A request for the built-in narrated tour is a player control. Keep
+// compound questions, observations and other destinations with the model.
+const TOUR = /^(?:nestor )?(?:fais (?:moi|nous) visiter|je veux que tu (?:me|nous) fasses visiter|(?:(?:peux|pourrais) tu|(?:est ce que )?tu (?:peux|pourrais)) (?:me|nous) faire visiter|guide moi dans|give me a tour of) /;
 const PAGE = /^(?:(?:la |the )?(?:page|vue|view) )(?:du |(?:de |of )?(?:l |la |le |the )?)/;
 const OPTIONS = /(?: (?:dans agent ?x|in agent ?x|dans (?:le volet de )?(?:cette|la) conversation(?: agent ?x)?|a cote de ta reponse|sans (?:faire de recherche|navigateur externe)|s il te plait|svp|stp|please))+$/;
 const QUESTION = / (?:et|puis|and|then) (?=(?:explique|dis moi|explain|tell me) .)/;
@@ -18,6 +21,11 @@ const ALIASES = new Map([
 function navigationCommand(text) {
   if (/[«»"“”`\n]/.test(text)) return null;
   const command = fold(text).replace(/[.!?]+$/, '').trim();
+  const tour = command.match(TOUR);
+  if (tour) {
+    const name = command.slice(tour[0].length).replace(OPTIONS, '').replace(/^(?:l |the )/, '');
+    return ALIASES.get(name) === 'ecosystem' ? { name, tour: true, standalone: true } : null;
+  }
   const prefix = command.match(OPEN);
   if (!prefix) return null;
   const rest = command.slice(prefix[0].length);
@@ -32,6 +40,11 @@ function directScreenView(text, catalog, { voice = false, family = false } = {})
   const command = catalog?.PAGES && navigationCommand(text);
   if (!command) return null;
   const { name, explicit, standalone } = command;
+  if (command.tour) {
+    if (family || catalog.PAGES.ecosystem?.conversation) return null;
+    const view = resolveView(catalog, 'ecosystem play=overview,services,network,memory,summary', { frameOnly: true });
+    return view && { ...view, standalone: true };
+  }
   let id = ALIASES.get(name);
   // A common voice transcription. Never rewrite the user's text or route
   // a mention of a person, a status query or a typed name through this alias.

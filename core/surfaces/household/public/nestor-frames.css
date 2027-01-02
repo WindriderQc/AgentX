@@ -5,6 +5,9 @@
 body[data-avatar-view=plein] .nestor-frames { display: grid; }
 .nestor-frames-toggle { justify-self: start; min-height: 32px; padding: 4px 12px; border: 1px solid #ffffff1f; border-radius: 999px;
   background: #171810b3; color: var(--soft); font: inherit; font-size: 13px; cursor: pointer; }
+/* Keep the live cards aligned with the left edge and reserve the adjacent
+   SuperDad control's hit area on the first row. */
+body:has(.superdad-badge) .nestor-frames-toggle { margin-inline-start: 96px; }
 .nestor-frames-toggle:hover, .nestor-frames-toggle:focus-visible { color: var(--text); outline: none; box-shadow: 0 0 0 2px #52cfc5; }
 .nestor-frames[data-folded=true] .nestor-frames-list { display: none; }
 .nestor-frames-list { display: grid; gap: 10px; }
