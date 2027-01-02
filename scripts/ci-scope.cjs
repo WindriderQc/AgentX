@@ -11,6 +11,19 @@ const path = require('node:path');
 
 const SERVICES = ['core', 'benchmark', 'rag', 'data'];
 
+// Strict first lane: internal Python helpers with no JS/runtime entrypoint,
+// plus directly discovered dispatcher tests. Other coding sources (including
+// protocol, runner, manifest, shared profile and bridge changes) retain the
+// broad Core path. Add a helper here only after checking its consumers.
+const CODING_PYTHON_HELPERS = new Set([
+  'integrations/coding/coding_verification.py',
+  'integrations/coding/coding_deadline.py'
+]);
+
+function isCodingPython(file) {
+  return CODING_PYTHON_HELPERS.has(file) || /^integrations\/coding\/tests\/test_[a-zA-Z0-9_]+\.py$/.test(file);
+}
+
 const COMPOSE_PATTERNS = [
   /(^|\/)Dockerfile[^/]*$/,
   /^docker-compose[^/]*\.ya?ml$/,
@@ -63,12 +76,13 @@ function ownerService(file) {
   return null;
 }
 
-// Returns { services: Set, compose: boolean } for a list of changed paths.
+// Returns the service scope and strict coding-only lane for changed paths.
 function scope(files) {
   const services = new Set();
   let compose = false;
-  for (const file of files) {
-    if (isDocumentation(file)) continue;
+  const productFiles = files.filter(file => !isDocumentation(file));
+  const codingOnly = productFiles.length > 0 && productFiles.every(isCodingPython);
+  for (const file of productFiles) {
     if (COMPOSE_PATTERNS.some(pattern => pattern.test(file))) compose = true;
     const service = ownerService(file);
     if (service) {
@@ -82,15 +96,18 @@ function scope(files) {
       compose = true;
     }
   }
-  return { services, compose };
+  return { services, compose, codingOnly };
 }
 
 function changedFiles(base) {
-  const output = execFileSync('git', ['diff', '--name-only', base, 'HEAD'], { encoding: 'utf8' });
+  const output = execFileSync('git', ['diff', '--name-only', '--no-renames', base, 'HEAD'], { encoding: 'utf8' });
   return output.split('\n').map(line => line.trim()).filter(Boolean);
 }
 
 function runsJob(job, result, workflowJob) {
+  // Restrict only the two known expensive Core jobs, not any future/unknown
+  // Core check. Mixed changes and unknown coding files follow the normal scope.
+  if (job === 'core' && result.codingOnly && ['core-jest', 'core-surfaces'].includes(workflowJob)) return false;
   // The Core integration job crosses Data's real HTTP preparation boundary.
   // A Data-only change leaves the independent Core shards out of scope.
   if (job === 'core' && workflowJob === 'core-surfaces' && result.services.has('data')) return true;
@@ -101,15 +118,17 @@ function main() {
   const job = process.env.CI_SCOPE_JOB;
   const base = process.env.CI_SCOPE_BASE;
   let run = true;
+  let codingOnly = false;
   let reason = 'no pull request base: full run';
   if (base) {
     const files = changedFiles(base);
     const result = scope(files);
     run = runsJob(job, result, process.env.GITHUB_JOB);
+    codingOnly = result.codingOnly;
     reason = `${files.length} changed file(s); in scope: ${run}`;
   }
   console.log(`[ci-scope] ${job}: ${reason}`);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `run=${run}\n`);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `run=${run}\ncoding_only=${codingOnly}\n`);
 }
 
 if (require.main === module) main();

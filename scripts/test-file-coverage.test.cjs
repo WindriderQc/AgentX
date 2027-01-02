@@ -111,3 +111,40 @@ test('Jest and the surface launcher select files as their configuration does', (
   assert.deepEqual(files('npm --prefix core test', '.', tests), ['core/tests/unit/a.test.js']);
   assert.deepEqual(files('npm ci --prefix core && npm run build --if-present --prefix core', '.', tests), []);
 });
+
+
+test('local native-tools keeps dispatcher coverage; explicit CI invocation delegates it once', { skip }, () => {
+  assert.ok(tracked, unavailable);
+  const { testCommands } = require('./test-native-tools.cjs');
+  const isDispatcher = ([,args]) => args.includes('integrations/coding/tests');
+  for (const platform of ['linux', 'win32']) {
+    const local = testCommands(platform);
+    const ci = testCommands(platform, { skipCodingPython: true });
+    assert.equal(local.filter(isDispatcher).length, 1);
+    assert.equal(ci.filter(isDispatcher).length, 0);
+    assert.deepEqual(ci, local.filter(command => !isDispatcher(command)));
+  }
+
+  const dispatcher = tracked.filter(file => /^integrations\/coding\/tests\/test_\w+\.py$/.test(file));
+  assert.ok(dispatcher.length > 30, 'real dispatcher files enumerated');
+  assert.deepEqual(files('npm run test:surfaces --if-present', 'core', dispatcher), dispatcher);
+  assert.deepEqual(files('AGENTX_CI_SKIP_CODING_PYTHON=1 npm run test:surfaces --if-present', 'core', dispatcher), []);
+  assert.deepEqual(files('AGENTX_CI_SKIP_CODING_PYTHON=0 npm run test:surfaces --if-present', 'core', dispatcher), dispatcher);
+  assert.deepEqual(files('AGENTX_CI_SKIP_CODING_PYTHON=x=1 npm run test:surfaces --if-present', 'core', dispatcher), dispatcher);
+
+  const { commands } = coverage({ tracked });
+  const launchers = commands.filter(({ command, cwd }) => files(command, cwd, dispatcher).length > 0);
+  assert.deepEqual(launchers, [{ cwd: '.', command: 'python3 -m unittest discover -s integrations/coding/tests -v' }]);
+  assert.deepEqual(files(launchers[0].command, launchers[0].cwd, dispatcher), dispatcher);
+});
+
+test('coverage scanner detects a missing dispatcher CI launcher, rather than counting local default', { skip }, () => {
+  assert.ok(tracked, unavailable);
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ci.yml'), 'utf8');
+  const withoutDispatcher = workflow.replace(/^.*run: python3 -m unittest discover -s integrations\/coding\/tests -v.*$/m, '');
+  const dispatcher = tracked.filter(file => /^integrations\/coding\/tests\/test_\w+\.py$/.test(file));
+  const { uncovered } = coverage({ tracked, workflow: withoutDispatcher });
+  for (const file of dispatcher) assert.ok(uncovered.includes(file), file);
+});
