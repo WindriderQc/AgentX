@@ -225,6 +225,29 @@ test('the configured Family catalogue restricts external web queries to a canoni
   assert.equal(calls[2].searchParams.get('q'), 'montagne et rivière');
 });
 
+test('the headset gets a web picture through Core only once Core showed it, and only as a picture', async () => {
+  const PNG = Buffer.from('89504e470d0a1a0a00', 'hex'), fetched = [];
+  let bytes = PNG;
+  const visuals = createVisuals({ env: { SEARXNG_URL: 'http://searxng.example.test' }, lookup: async () => [{ address: '93.184.216.34' }],
+    fetchImpl: async url => {
+      if (String(url).startsWith('http://searxng')) return { ok: true, json: async () => ({ results: [{ img_src: 'https://images.example.test/castor.png' }] }) };
+      fetched.push(String(url)); return new Response(bytes, { headers: { 'Content-Type': 'text/html' } });
+    } });
+  const ask = async url => { const res = response(); await visuals.sendWeb({ query: { url } }, res); return res; };
+  assert.equal((await ask('https://images.example.test/castor.png')).statusCode, 404, 'not shown yet');
+  await visuals.present({ kind: 'image', source: 'web', body: 'castor' }, { family: true });
+  assert.equal((await ask('https://images.example.test/castor.png')).statusCode, 404, 'shown to the family, not here');
+  await visuals.present({ kind: 'image', source: 'web', body: 'castor' });
+  const res = await ask('https://images.example.test/castor.png');
+  assert.equal(res.statusCode, 200); assert.equal(res.headers['Content-Type'], 'image/png', 'its bytes decide, not what the site says');
+  assert.match(res.headers['Content-Security-Policy'], /sandbox/);
+  for (const url of ['https://images.example.test/other.png', 'https://192.168.50.10/a.png', ['https://images.example.test/castor.png'], undefined])
+    assert.equal((await ask(url)).statusCode, 404);
+  bytes = Buffer.from('<html>');
+  assert.equal((await ask('https://images.example.test/castor.png')).statusCode, 404, 'a page is not a picture');
+  assert.equal(fetched.length, 2);
+});
+
 test('a household photo is found by name under its root and served only from the mount', async () => {
   const base = mountBase(), calls = [];
   const visuals = createVisuals({ env: ENV(base), dataFetch: dataFetch([

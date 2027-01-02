@@ -155,6 +155,8 @@ class Element {
   remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); }
   setAttribute(key, value) { this.attributes[key] = value; }
   removeAttribute(key) { delete this.attributes[key]; }
+  click() { if (!this.disabled) this.onclick?.(); }
+  querySelectorAll(tag) { return all(this, tag); }
 }
 const all = (root, tag) => [root, ...root.children.flatMap(child => all(child, tag))].filter(el => el.tag === tag);
 function page(api) {
@@ -178,6 +180,37 @@ test('the card names what Always covers and needs a deliberate tap', async () =>
   p.at(1000); p.button('always').onclick(); p.button('once').onclick(); await tick();
   assert.deepEqual(sent, [['/sessions/owner/approval', { turnId: 'turn', approvalId: 'p', token: 't', choice: 'always' }]]);
   p.cards.receive({ kind: 'approval_settled', approvalId: 'p' }); assert.equal(p.body.children.length, 0);
+});
+
+// The WebXR station draws the card elsewhere and answers by pressing its buttons (station-voice.js).
+test('the station answers through the card itself: once, this request only, never Always', async () => {
+  const sent = []; const p = page(async (_url, init) => { sent.push(JSON.parse(init.body)); return { state: 'accepted' }; });
+  const voice = require('../public/station-voice.js').create({ eventTarget: new EventTarget(), documentRef: { getElementById: () => null,
+    querySelectorAll: () => all(p.body, 'section') } });
+  assert.equal(voice.approval(), null); assert.equal(voice.answer('p', 'once'), false);
+  p.show();
+  const asked = voice.approval();
+  assert.equal(asked.command, 'docker restart x'); assert.equal(asked.token, undefined, 'the one-use token stays in the page');
+  assert.equal(asked.choices.map(row => row.choice + ':' + row.ready).join(), 'deny:true,once:false', 'Always is not offered here');
+  assert.equal(voice.answer('p', 'once'), false, 'not before the card is armed');
+  p.at(1000);
+  for (const [id, choice] of [['other', 'once'], ['p', 'always'], ['p', ''], [undefined, 'once']]) assert.equal(voice.answer(id, choice), false);
+  assert.deepEqual(sent, []);
+  assert.equal(voice.answer('p', 'once'), true); assert.equal(voice.answer('p', 'once'), false); assert.equal(voice.answer('p', 'deny'), false);
+  await tick();
+  assert.deepEqual(sent.map(row => [row.approvalId, row.choice]), [['p', 'once']]);
+  assert.equal(voice.approval().answered, true); assert.match(voice.approval().status, /Réponse reçue/);
+  p.cards.receive({ kind: 'approval_settled', approvalId: 'p' }); assert.equal(voice.approval(), null);
+});
+
+test('the station cannot answer a request that expired, and can only refuse a cut command', () => {
+  const p = page(() => assert.fail('Nothing to send'));
+  const voice = require('../public/station-voice.js').create({ eventTarget: new EventTarget(), documentRef: { getElementById: () => null,
+    querySelectorAll: () => all(p.body, 'section') } });
+  p.show({ truncated: true, choices: ['deny'] }); p.at(1000);
+  assert.equal(voice.approval().choices.map(row => row.choice).join(), 'deny'); assert.match(voice.approval().warning, /trop longue/);
+  assert.equal(voice.answer('p', 'once'), false);
+  p.at(300000); assert.match(voice.approval().status, /attend plus/); assert.equal(voice.answer('p', 'deny'), false);
 });
 
 test('the card hides Always when it is not offered, expires, and leaves with its turn', () => {

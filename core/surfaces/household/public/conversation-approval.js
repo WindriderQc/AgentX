@@ -97,6 +97,12 @@
       card.status = node('p', 'conversation-approval-status'); card.status.setAttribute('role', 'status');
       card.notice = node('p', 'conversation-approval-notice'); card.notice.setAttribute('aria-live', 'off');
       element.append(card.status, card.notice);
+      // The same card, for a view that draws this page elsewhere (station-voice.js). It answers by
+      // pressing the buttons above; the request's one-use token stays here.
+      element._approval = () => ({ id: card.id, title: copy.title, reason: approval.description || approval.why || '',
+        command: approval.command || '', where: approval.runsOn || '', truncated: approval.truncated === true,
+        warning: approval.truncated ? copy.truncated : '', answered: card.answered, status: card.status.textContent, notice: card.notice.textContent,
+        choices: ['deny', 'once'].filter(choice => buttons.has(choice)).map(choice => ({ choice, label: copy[choice], ready: !buttons.get(choice).disabled })) });
       cards.set(approval.id, card); layer().append(element); tick();
       root.setTimeout?.(tick, ARM_MS);
     }
