@@ -115,6 +115,8 @@ def terminate(process, grace_seconds=30):
 def supervise(command: list[str], progress=None, home=None, workspace=None, on_stop=None,
               deadline=None, output_observer=None) -> subprocess.CompletedProcess:
     """Poll a child within its deadline while retaining raw output outside Git."""
+    if deadline is not None and time.monotonic() >= deadline:
+        raise CodingDeadlineExceeded("Supervised command exhausted its runner-owned deadline")
     if progress and progress.path:
         output_root = progress.path.parent / f"{progress.request_id}.output"
         output_root.mkdir(mode=0o700, exist_ok=True)
