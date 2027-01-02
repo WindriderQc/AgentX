@@ -260,6 +260,16 @@
       "secret": false,
       "description": "Comma-separated extra Ollama origins on non-standard ports that the Benchmark setup and profiler may target. Unset: only port 11434 or already configured targets are admitted."
     },
+    "AGENTX_OLLAMA_MODEL_STORES_JSON": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "inference",
+      "secret": true,
+      "description": "Private model stores (one directory each) with the URLs of every Ollama endpoint that reads them. A model pull or delete on a named endpoint fences only the endpoints of its store and their devices; on an endpoint no store names it takes global maintenance. Unset: every pull and delete takes global maintenance. Invalid, or an endpoint named in two stores: pulls and deletes are refused, the value is never echoed."
+    },
     "AGENTX_OLLAMA_QUALIFIED_BUILDS_JSON": {
       "services": [
         "core"

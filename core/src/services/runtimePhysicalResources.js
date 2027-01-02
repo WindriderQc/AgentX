@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const { hostUrlKey } = require('../../../shared/ollamaHostConfig');
+const { endpointGroups } = require('./endpointGroups');
 const { describeFailure } = require('../../../shared/failureDiagnostics');
 
 // This is an instance inventory, not GPU discovery or release evidence. A
@@ -9,25 +9,7 @@ const { describeFailure } = require('../../../shared/failureDiagnostics');
 function resourceTopology(raw = process.env.AGENTX_RUNTIME_RESOURCES_JSON) {
   if (raw === undefined || raw === '') return { hash: null, resources: [] };
   try {
-    if (typeof raw !== 'string' || Buffer.byteLength(raw) > 128 * 1024) throw new Error();
-    const rows = JSON.parse(raw);
-    if (!Array.isArray(rows) || rows.length > 128) throw new Error();
-    const ids = new Set();
-    const resources = rows.map(row => {
-      if (!row || typeof row.id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,99}$/.test(row.id)
-        || ids.has(row.id) || Object.keys(row).some(key => !['id', 'endpoints'].includes(key))
-        || !Array.isArray(row.endpoints)
-        || !row.endpoints.length || row.endpoints.length > 128) throw new Error();
-      ids.add(row.id);
-      const endpoints = [...new Set(row.endpoints.map(value => {
-        if (typeof value !== 'string' || value.length > 500) throw new Error();
-        const url = new URL(value);
-        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password
-          || url.search || url.hash || url.pathname !== '/') throw new Error();
-        return hostUrlKey(value);
-      }))].sort();
-      return { id: row.id, endpoints };
-    }).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    const resources = endpointGroups(raw);
     return { hash: resources.length
       ? crypto.createHash('sha256').update(JSON.stringify(resources)).digest('hex') : null, resources };
   } catch {

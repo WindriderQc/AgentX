@@ -28,8 +28,10 @@ const infer = (host, requestId, parent) => runtime.acquireInference({
 const maintenanceProof = lease => ({ id: lease.leaseId, generation: lease.generation, principal: lease.principal });
 
 const previous = process.env.AGENTX_RUNTIME_RESOURCES_JSON;
+const declaredStores = process.env.AGENTX_OLLAMA_MODEL_STORES_JSON;
 beforeEach(async () => {
   fetch.mockReset();
+  delete process.env.AGENTX_OLLAMA_MODEL_STORES_JSON;
   process.env.AGENTX_RUNTIME_RESOURCES_JSON = JSON.stringify([
     { id: 'cpu', endpoints: [target, alias] },
     { id: 'gpu', endpoints: [gpu] },
@@ -41,6 +43,8 @@ beforeEach(async () => {
 afterEach(async () => {
   if (previous === undefined) delete process.env.AGENTX_RUNTIME_RESOURCES_JSON;
   else process.env.AGENTX_RUNTIME_RESOURCES_JSON = previous;
+  if (declaredStores === undefined) delete process.env.AGENTX_OLLAMA_MODEL_STORES_JSON;
+  else process.env.AGENTX_OLLAMA_MODEL_STORES_JSON = declaredStores;
   await RuntimeCoordination.deleteMany({});
 });
 
@@ -184,11 +188,12 @@ test('a start Ollama refuses quarantines the target device and leaves the other 
 });
 
 // A pull or a delete changes the host's model store. An endpoint on another
-// device may read that store, and nothing records which ones do.
+// device may read that store, and here no declaration says which ones do
+// (ollamaModelStoreLease.test.js covers a declared store).
 describe.each([
   ['pull', () => pullModel(target, 'temporary', { principal }), '{"status":"success"}'],
   ['delete', () => deleteModel(target, 'temporary', { principal }), '']
-])('%s keeps global maintenance', (_action, invoke, terminalBody) => {
+])('%s keeps global maintenance while no model store is declared', (_action, invoke, terminalBody) => {
   test('it waits for every host to be idle', async () => {
     expect(await infer(gpu, 'busy')).toMatchObject({ acquired: true });
     await expect(invoke()).rejects.toMatchObject(denied);

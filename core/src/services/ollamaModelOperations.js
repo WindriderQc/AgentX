@@ -7,6 +7,7 @@ const { getFetchOptions } = require('../helpers/httpAgent');
 const { beginRuntimeMutation } = require('./runtimeMutationLeaseService');
 const { HOST_SCOPE } = require('./runtimeDeployGate');
 const { enforceHostPin } = require('./hostPinGuard');
+const { storeEndpoints } = require('./ollamaModelStores');
 
 const DEFAULT_PULL_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_RUNTIME_TIMEOUT_MS = 10 * 60 * 1000;
@@ -75,17 +76,23 @@ async function requestOllama(host, path, {
 // changes what the host's device holds in memory: a host lease, which fences
 // that host and the other endpoints of its device. A pull or a delete changes
 // the host's model store, which an endpoint on another device may read (a CPU
-// instance pointed at the GPU instance's store) and which Core keeps no record
-// of: global maintenance.
+// instance pointed at the GPU instance's store): a host lease over every
+// endpoint of that store when the instance declares it, global maintenance
+// when nothing says who else reads it.
 const DEVICE_ACTIONS = new Set(['start', 'stop']);
 
+function leaseCoverage(action, host, name) {
+  const hosts = DEVICE_ACTIONS.has(action) ? [host] : storeEndpoints(host);
+  return hosts ? { scope: HOST_SCOPE, hosts } : { scope: `ollama-${action}:${host}:${name}` };
+}
+
 async function runRuntimeMutation({ host, name, action, principal, signal, timeoutMs }, task) {
+  // An unreadable store declaration refuses the mutation here, before a lease.
+  const coverage = leaseCoverage(action, host, name);
   const lifecycle = await beginRuntimeMutation({
     principal: principal || 'core-runtime-mutation',
     requestId: `ollama-${action}:${crypto.randomUUID()}`,
-    ...(DEVICE_ACTIONS.has(action)
-      ? { scope: HOST_SCOPE, hosts: [host] }
-      : { scope: `ollama-${action}:${host}:${name}` }),
+    ...coverage,
     ttlMs: timeoutMs,
     signal
   });

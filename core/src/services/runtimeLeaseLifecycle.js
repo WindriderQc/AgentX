@@ -2,6 +2,7 @@
 
 const RuntimeCoordination = require('../../models/RuntimeCoordination');
 const { resourceTopology, topologyMatches } = require('./runtimePhysicalResources');
+const { modelStores } = require('./ollamaModelStores');
 const {
   clean, ttlMs, normalizedHosts, ensureDocument, reapExpired
 } = require('./runtimeCoordinationState');
@@ -237,8 +238,18 @@ async function listActive() {
     physicalResources = { configured: true, configurationValid: false,
       mappingChangeBlocked: true, resourceCount: null };
   }
+  // Read on each pull or delete only: report it here so an operator can check
+  // the declaration without attempting one.
+  let stores;
+  try {
+    const declared = modelStores();
+    stores = { configured: declared.length > 0, configurationValid: true, storeCount: declared.length };
+  } catch {
+    stores = { configured: true, configurationValid: false, storeCount: null };
+  }
   return {
     physicalResources,
+    modelStores: stores,
     hostControls: (state?.hostControls || []).map(item => ({ active: item.active,
       hostnames: item.hostnames, hosts: item.hosts, resourceIds: item.resourceIds })),
     coreWriters: (state?.coreWriters || []).map(({ kind, operationId, queueId, state, hosts, acquiredAt }) =>
