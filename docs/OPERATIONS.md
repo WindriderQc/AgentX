@@ -721,6 +721,13 @@ jobs except for branches starting with `agentx/coding-task-`. File selection
 in `scripts/ci-scope.cjs` excludes ordinary documentation. Bundled
 `skills/agentx/` references and Obsidian vault templates trigger service
 checks even for Markdown changes.
+The narrow coding Python lane in `scripts/ci-scope.cjs` admits only reviewed
+internal helpers and directly discovered dispatcher tests. It runs both coding
+Python suites without unrelated Core Jest, surface or VoiX work. Mixed and
+unclassified coding changes, entrypoints, shared profile or contract changes
+retain the broad scope. Core's required checks still report. The dispatcher
+suite runs once in GitHub CI (in `core-python`); the CI-only native-tools
+opt-out leaves local `test:integrations` and `test:surfaces` coverage intact.
 Core and Data changes run `node --test test/prepared-weather-journey.test.cjs`.
 Public jobs use `ubuntu-latest`. Private repositories may select `AGENTX_CI_RUNNER`.
 

@@ -144,8 +144,8 @@ function pytestFiles(cwd, files) {
   return files.filter(file => /(?:^|\/)test_[^/]*\.py$|_test\.py$/.test(file) && roots.some(entry => under(file, entry)));
 }
 
-function nativeToolCommands() {
-  return require('./test-native-tools.cjs').testCommands('linux')
+function nativeToolCommands(skipCodingPython) {
+  return require('./test-native-tools.cjs').testCommands('linux', { skipCodingPython })
     .map(([command, args]) => [command === process.execPath ? 'node' : 'python3', ...args]);
 }
 
@@ -161,8 +161,13 @@ function commandFiles(command, cwd, context) {
   for (const part of Array.isArray(command) ? [command] : command.split(/\s*&&\s*/).map(words)) {
     // `$(ls <glob> | ...)` names the files of that glob.
     const listed = part.join(' ').match(/\$\(ls (\S+)/);
-    // Leading `NAME=value` words set the environment of the program after them.
-    const [program, ...args] = part.slice(part.findIndex(word => !/^\w+=/.test(word)));
+    // Leading NAME=value assignments are scoped to this command. Carry the
+    // CI native-tools opt-out into nested npm scripts, just like the shell.
+    const start = part.findIndex(word => !/^\w+=/.test(word));
+    if (start < 0) continue;
+    const codingFlag = part.slice(0, start).findLast(word => word.startsWith('AGENTX_CI_SKIP_CODING_PYTHON='));
+    const skipCodingPython = codingFlag === undefined ? context.skipCodingPython === true : codingFlag === 'AGENTX_CI_SKIP_CODING_PYTHON=1';
+    const [program, ...args] = part.slice(start);
     if (!program) continue;
     const name = posix.basename(program.replace(/\\/g, '/'));
     if (name === 'npm') {
@@ -172,12 +177,12 @@ function commandFiles(command, cwd, context) {
       const directory = prefixAt >= 0 ? join(cwd, own[prefixAt + 1]) : cwd;
       const named = own.filter((arg, index) => !arg.startsWith('-') && (prefixAt < 0 || index !== prefixAt + 1));
       const script = named[0] === 'run' ? named[1] : named[0];
-      const key = `${directory}:${script}`;
+      const key = `${directory}:${script}:${skipCodingPython}`;
       const manifest = path.join(root, directory, 'package.json');
       if (context.visited.has(key) || !fs.existsSync(manifest)) continue;
       context.visited.add(key);
       const body = (JSON.parse(fs.readFileSync(manifest, 'utf8')).scripts || {})[script];
-      if (body) covered.push(...commandFiles(`${body} ${extra.join(' ')}`.trim(), directory, context));
+      if (body) covered.push(...commandFiles(`${body} ${extra.join(' ')}`.trim(), directory, { ...context, skipCodingPython }));
     } else if (name === 'jest' || (name === 'node' && /^scripts\/run-(?:jest|tests)\.js$/.test(args[0] || ''))) {
       covered.push(...jestFiles(cwd, name === 'jest' ? args : args.slice(1), files));
     } else if (name === 'node' && args.includes('--test')) {
@@ -185,7 +190,7 @@ function commandFiles(command, cwd, context) {
     } else if (name === 'node' && args[0] === 'scripts/run-surface-tests.js') {
       covered.push(...surfaceFiles(files));
     } else if (name === 'node' && args[0] === 'scripts/test-native-tools.cjs') {
-      for (const native of nativeToolCommands()) covered.push(...commandFiles(native, cwd, context));
+      for (const native of nativeToolCommands(skipCodingPython)) covered.push(...commandFiles(native, cwd, { ...context, skipCodingPython }));
     } else if (/^python[\d.]*$/.test(name) && args[0] === '-m' && args[1] === 'unittest') {
       if (args[2] === 'discover') covered.push(...unittestDiscoverFiles(cwd, args.slice(3), files, tracked));
       else if (listed) covered.push(...files.filter(file => glob(file, join(cwd, listed[1]))));

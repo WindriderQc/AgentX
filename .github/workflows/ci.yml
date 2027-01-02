@@ -118,8 +118,8 @@ jobs:
         working-directory: core
 
   # Core's node:test suites: surfaces, OpenClaw integrations, native tools
-  # (which also run the secretary, memory-review, coding, jobs and operations
-  # Python suites) and shared checks.
+  # (which also run the secretary, memory-review, jobs and operations Python
+  # suites) and shared checks. Dispatcher Python runs once, in core-python.
   core-surfaces:
     name: core surfaces and integrations
     if: ${{ !github.event.pull_request.draft || startsWith(github.head_ref, 'agentx/coding-task-') }}
@@ -152,7 +152,7 @@ jobs:
         run: npm run build --if-present
         working-directory: core
       - if: steps.scope.outputs.run == 'true'
-        run: npm run test:surfaces --if-present
+        run: AGENTX_CI_SKIP_CODING_PYTHON=1 npm run test:surfaces --if-present
         working-directory: core
 
   # Python suites outside the native tools, and VoiX in its own environment.
@@ -170,20 +170,20 @@ jobs:
           CI_SCOPE_JOB: core
           CI_SCOPE_BASE: ${{ github.event.pull_request.base.sha }}
         run: node scripts/ci-scope.cjs
-      # VoiX's audio test runs under node:test.
+      # VoiX's audio test and the coding worker CLI bootstrap need Node.
       - if: steps.scope.outputs.run == 'true'
         uses: actions/setup-node@v7
         with:
           node-version: '24'
-      - if: steps.scope.outputs.run == 'true'
+      - if: steps.scope.outputs.run == 'true' && steps.scope.outputs.coding_only != 'true'
         uses: actions/cache@v6
         with:
           path: ~/.cache/pip
           key: pip-voix-${{ runner.os }}-${{ hashFiles('integrations/voix/requirements-test.txt') }}
           restore-keys: pip-voix-${{ runner.os }}-
-      - if: steps.scope.outputs.run == 'true'
+      - if: steps.scope.outputs.run == 'true' && steps.scope.outputs.coding_only != 'true'
         run: python3 -m unittest discover -s integrations/voix -p 'test_*.py'
-      - if: steps.scope.outputs.run == 'true'
+      - if: steps.scope.outputs.run == 'true' && steps.scope.outputs.coding_only != 'true'
         run: |
           python3 -m venv "$RUNNER_TEMP/voix-venv"
           "$RUNNER_TEMP/voix-venv/bin/python" -m pip install --quiet -r requirements-test.txt
@@ -192,7 +192,7 @@ jobs:
         working-directory: integrations/voix
       # The image worker fsyncs its state directory through a POSIX-only flag,
       # so its test runs here and not with the cross-platform native tests.
-      - if: steps.scope.outputs.run == 'true'
+      - if: steps.scope.outputs.run == 'true' && steps.scope.outputs.coding_only != 'true'
         run: |
           python3 -m unittest discover -s integrations/local-images -p 'test_*.py'
           python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'
@@ -202,11 +202,12 @@ jobs:
           python3 -m unittest discover -s integrations/ecosystem -p 'test_*.py'
           python3 -m unittest discover -s integrations/hermes/cloud-transport -p 'test_*.py'
           python3 -m unittest discover -s integrations/hermes/specialist-actions -p 'test_*.py'
-          python3 -m unittest discover -s integrations/coding -p 'test_*.py'
-      # integrations/coding/tests is not a package, so its modules run by
-      # dotted name from the repository root instead of through discover.
+      # Top-level parity and dispatcher tests are separate discovery roots.
+      # The latter is also the default local native-tools launcher command.
       - if: steps.scope.outputs.run == 'true'
-        run: python3 -m unittest $(ls integrations/coding/tests/test_*.py | sed 's#/#.#g; s#\.py$##')
+        run: python3 -m unittest discover -s integrations/coding -p 'test_*.py'
+      - if: steps.scope.outputs.run == 'true'
+        run: python3 -m unittest discover -s integrations/coding/tests -v
 
   # Keeps the required `tests (core)` check name: it passes only when every
   # core job passed (an out-of-scope core job passes without testing).

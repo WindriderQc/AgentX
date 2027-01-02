@@ -14,6 +14,7 @@ test('documentation-only changes run nothing', () => {
   const result = scope(['docs/STATUS.md', 'core/README.md']);
   assert.deepEqual(sorted(result.services), []);
   assert.equal(result.compose, false);
+  assert.equal(result.codingOnly, false);
 });
 
 test('a service change runs only that service', () => {
@@ -94,13 +95,136 @@ test('a merge to main runs every job: the workflow starts on that push and the s
   assert.match(workflow, /^ {2}push:\r?\n {4}branches: \[main\]\r?$/m);
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-scope-'));
   try {
-    for (const job of ['core', 'benchmark', 'rag', 'data', 'compose']) {
-      const output = path.join(directory, job);
+    for (const [job, workflowJob] of [
+      ['core', 'core-jest'], ['core', 'core-surfaces'], ['core', 'core-python'],
+      ['benchmark', 'tests'], ['rag', 'tests'], ['data', 'tests'], ['compose', 'compose']
+    ]) {
+      const output = path.join(directory, `${job}-${workflowJob}`);
       execFileSync(process.execPath, [path.join(__dirname, 'ci-scope.cjs')], {
-        env: { ...process.env, CI_SCOPE_JOB: job, CI_SCOPE_BASE: '', GITHUB_OUTPUT: output }, stdio: 'ignore'
+        env: { ...process.env, CI_SCOPE_JOB: job, GITHUB_JOB: workflowJob, CI_SCOPE_BASE: '', GITHUB_OUTPUT: output }, stdio: 'ignore'
       });
-      assert.equal(fs.readFileSync(output, 'utf8'), 'run=true\n', job);
+      assert.equal(fs.readFileSync(output, 'utf8'), 'run=true\ncoding_only=false\n', workflowJob);
     }
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+const VERIFICATION_PATCH = [
+  'integrations/coding/coding_verification.py',
+  'integrations/coding/tests/test_coding_verification.py'
+];
+
+test('verified internal coding-only changes run dispatcher Python, not other Core jobs', () => {
+  for (const files of [
+    VERIFICATION_PATCH,
+    ['integrations/coding/coding_deadline.py', 'integrations/coding/tests/test_coding_runtime.py'],
+    ['integrations/coding/tests/test_new.py'],
+    [...VERIFICATION_PATCH, 'docs/README.md']
+  ]) {
+    const result = scope(files);
+    assert.equal(result.codingOnly, true, files.join(', '));
+    assert.deepEqual(sorted(result.services), ['core']);
+    assert.equal(result.compose, false);
+    assert.equal(runsJob('core', result, 'core-python'), true);
+    assert.equal(runsJob('core', result, 'core-jest'), false);
+    assert.equal(runsJob('core', result, 'core-surfaces'), false);
+    assert.equal(runsJob('core', result, 'future-core-job'), true);
+    for (const other of ['benchmark', 'rag', 'data', 'compose']) assert.equal(runsJob(other, result, 'tests'), false);
+  }
+});
+
+test('mixed, new helpers, nested fixtures and external contracts retain broad jobs', () => {
+  for (const file of [
+    'integrations/coding/coding_new_helper.py',
+    'integrations/coding/coding_run.py',
+    'integrations/coding/tests/helpers.py',
+    'integrations/coding/tests/subdir/test_new.py',
+    'integrations/coding/schedule_ui_profile.json',
+    'integrations/coding/dsh-studio.sh',
+    'integrations/coding/coding_dispatch_control.py',
+    'core/jest.coding.config.js',
+    'core/src/services/pipelineCodingReadiness.js',
+    'core/integrations/runtime-bridges/test/coding-dispatch-control.test.js',
+    'integrations/voix/runner.py',
+    'skills/agentx/references/ops.md',
+    'benchmark/src/service.js',
+    'data/src/service.js',
+    'shared/contracts.js',
+    'unclassified.file'
+  ]) {
+    const result = scope([...VERIFICATION_PATCH, file]);
+    assert.equal(result.codingOnly, false, file);
+    for (const job of ['core-jest', 'core-surfaces', 'core-python']) assert.equal(runsJob('core', result, job), true, file);
+  }
+});
+
+test('representative job matrix preserves existing non-coding selections', () => {
+  const jobs = [
+    ['core', 'core-jest'], ['core', 'core-surfaces'], ['core', 'core-python'],
+    ['benchmark', 'tests'], ['rag', 'tests'], ['data', 'tests'], ['compose', 'compose']
+  ];
+  for (const [files, expected] of [
+    [['docs/a.md'], [false, false, false, false, false, false, false]],
+    [['core/src/app.js'], [true, true, true, false, false, false, false]],
+    [['data/src/app.js'], [false, true, false, false, false, true, false]],
+    [['benchmark/src/app.js'], [false, false, false, true, false, false, false]],
+    [['skills/agentx/references/ops.md'], [true, true, true, false, false, false, false]],
+    [['shared/contracts.js'], [true, true, true, true, true, true, true]],
+    [VERIFICATION_PATCH, [false, false, true, false, false, false, false]]
+  ]) {
+    const result = scope(files);
+    assert.deepEqual(jobs.map(([service, job]) => runsJob(service, result, job)), expected, files.join(', '));
+  }
+});
+
+test('coding-only Python step guards preserve dispatcher and top-level coding discovery', () => {
+  const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ci.yml'), 'utf8');
+  const python = workflow.split(/^  core-python:\s*$/m)[1].split(/^  core:\s*$/m)[0];
+  const codingSteps = python.match(/- if: steps\.scope\.outputs\.run == 'true'\s+run: python3 -m unittest discover -s integrations\/coding[^\n]*/g);
+  assert.equal(codingSteps.length, 2);
+  assert.match(codingSteps.join('\n'), /discover -s integrations\/coding\/tests -v/);
+  assert.match(python, /- if: steps\.scope\.outputs\.run == 'true'\s+uses: actions\/setup-node@/);
+  assert.match(python, /coding_only != 'true'\s+run: python3 -m unittest discover -s integrations\/voix/);
+  assert.match(python, /coding_only != 'true'\s+run: \|\s+python3 -m venv/);
+  assert.match(python, /coding_only != 'true'\s+run: \|\s+python3 -m unittest discover -s integrations\/local-images/);
+  assert.match(workflow, /needs: \[core-jest, core-surfaces, core-python\]/);
+  assert.match(workflow, /name: tests \(core\)/);
+});
+
+test('actual PR diff CLI selects the lane but a rename from an unknown file stays broad', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-scope-diff-'));
+  try {
+    const git = (...args) => execFileSync('git', args, { cwd: directory, encoding: 'utf8' }).trim();
+    const commit = message => git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-qm', message);
+    const file = VERIFICATION_PATCH[0];
+    const fullPath = path.join(directory, file);
+    const unknown = 'integrations/coding/unreviewed.py';
+    git('init', '-q');
+    fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+    fs.writeFileSync(fullPath, 'before');
+    fs.writeFileSync(path.join(directory, unknown), 'unreviewed');
+    git('add', '.'); commit('base');
+    const base = git('rev-parse', 'HEAD');
+    fs.writeFileSync(fullPath, 'after');
+    git('add', '.'); commit('verification edit');
+    const edited = git('rev-parse', 'HEAD');
+    const run = (base, job) => {
+      const output = path.join(directory, 'scope-output');
+      fs.writeFileSync(output, '');
+      execFileSync(process.execPath, [path.join(__dirname, 'ci-scope.cjs')], {
+        cwd: directory,
+        env: { ...process.env, CI_SCOPE_JOB: 'core', GITHUB_JOB: job, CI_SCOPE_BASE: base, GITHUB_OUTPUT: output },
+        stdio: 'ignore'
+      });
+      return fs.readFileSync(output, 'utf8');
+    };
+    assert.equal(run(base, 'core-python'), 'run=true\ncoding_only=true\n');
+    assert.equal(run(base, 'core-jest'), 'run=false\ncoding_only=true\n');
+    const target = 'integrations/coding/tests/test_new.py';
+    fs.mkdirSync(path.dirname(path.join(directory, target)), { recursive: true });
+    git('mv', unknown, target); commit('mixed rename');
+    assert.equal(run(edited, 'core-jest'), 'run=true\ncoding_only=false\n');
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
