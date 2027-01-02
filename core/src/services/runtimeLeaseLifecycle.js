@@ -250,6 +250,7 @@ async function listActive() {
       principal: state.maintenance.principal,
       scope: state.maintenance.scope,
       hosts: state.maintenance.hosts || [],
+      resourceIds: state.maintenance.resourceIds || [],
       acquiredAt: state.maintenance.acquiredAt,
       heartbeatAt: state.maintenance.heartbeatAt,
       expiresAt: state.maintenance.expiresAt,

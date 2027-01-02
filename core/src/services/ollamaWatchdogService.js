@@ -17,6 +17,7 @@
  *
  * Lifecycle: start() is called from server.js during startup. stop() for cleanup.
  */
+const crypto = require('crypto');
 const nodeFetch = require('node-fetch');
 const logger = require('../../config/logger');
 const { getConfiguredHosts } = require('../helpers/ollamaHostConfig');
@@ -29,6 +30,7 @@ const {
   peerVerifiedNodeFetchTransport
 } = require('../helpers/peerVerifiedNodeFetchTransport');
 const hostGate = require('./hostGate');
+const { HOST_SCOPE } = require('./runtimeDeployGate');
 const { runRuntimeMutation } = require('./runtimeMutationLeaseService');
 const { beginInferenceAdmission } = require('./inferenceAdmissionService');
 const runtimeCoordination = require('./runtimeCoordinationService');
@@ -361,6 +363,18 @@ async function checkMeta(host, executor = getWatchdogExecutor()) {
   }
 }
 
+// One watchdog action on one host. The lease names that host, so the others
+// keep serving while it is held or left UNKNOWN; the request names the action.
+function runHostAction(host, action, ttlMs, operation) {
+  return runRuntimeMutation({
+    principal: 'core-watchdog',
+    requestId: `${action}:${crypto.randomUUID()}`,
+    scope: HOST_SCOPE,
+    hosts: [host.url],
+    ttlMs
+  }, operation);
+}
+
 /**
  * Unjam a host by unloading all currently loaded models.
  *
@@ -378,11 +392,8 @@ async function unjamHost(host, models, executor = getWatchdogExecutor()) {
   const skipped = [];
 
   try {
-    await runRuntimeMutation({
-      principal: 'core-watchdog',
-      scope: `watchdog-unjam:${configuredOrigin(host.url)}`,
-      ttlMs: Math.max(UNJAM_TIMEOUT_MS * Math.max(1, models.length), 120_000)
-    }, async ({ signal, assertActive }) => {
+    const ttlMs = Math.max(UNJAM_TIMEOUT_MS * Math.max(1, models.length), 120_000);
+    await runHostAction(host, 'watchdog-unjam', ttlMs, async ({ signal, assertActive }) => {
       for (const model of models) {
         assertActive();
         if (hostGate.inFlightFor(host.url, model) > 0) {
@@ -430,11 +441,7 @@ async function unjamHost(host, models, executor = getWatchdogExecutor()) {
  */
 async function reloadModel(host, model, executor = getWatchdogExecutor()) {
   try {
-    await runRuntimeMutation({
-      principal: 'core-watchdog',
-      scope: `watchdog-restore:${configuredOrigin(host.url)}:${model}`,
-      ttlMs: RESTORE_TIMEOUT_MS
-    }, async ({ signal, assertActive }) => {
+    await runHostAction(host, 'watchdog-restore', RESTORE_TIMEOUT_MS, async ({ signal, assertActive }) => {
       assertActive();
       const res = await watchdogRequest(
         WATCHDOG_OPERATIONS.RESTORE,
@@ -464,12 +471,8 @@ async function reloadModel(host, model, executor = getWatchdogExecutor()) {
   }
 }
 
-async function restorePinnedModel(host, hostPrefService, primaryPin) {
-  return runRuntimeMutation({
-    principal: 'core-watchdog',
-    scope: `watchdog-pin-restore:${configuredOrigin(host.url)}:${primaryPin}`,
-    ttlMs: RESTORE_TIMEOUT_MS
-  }, async ({ signal, assertActive }) => {
+async function restorePinnedModel(host, hostPrefService) {
+  return runHostAction(host, 'watchdog-pin-restore', RESTORE_TIMEOUT_MS, async ({ signal, assertActive }) => {
     const result = await hostPrefService.restorePinnedModels(host.url, {
       signal,
       assertAuthorityActive: assertActive
@@ -681,7 +684,7 @@ async function probeCycle(isStopped = () => false) {
           if (primaryPin) {
             pinRestored = true;
             logger.info(`[Watchdog] Restoring pinned model ${primaryPin} on ${host.name}`);
-            await restorePinnedModel(host, hostPrefService, primaryPin);
+            await restorePinnedModel(host, hostPrefService);
             recordEvent('pin_restore_triggered', host, { model: primaryPin });
           }
         } catch (error) {
@@ -801,7 +804,7 @@ async function forceUnjam(hostUrl) {
       const primaryPin = pinStatus.pinnedModels?.[0]?.model || null;
       if (primaryPin) {
         pinRestored = true;
-        await restorePinnedModel(host, hostPrefService, primaryPin);
+        await restorePinnedModel(host, hostPrefService);
         recordEvent('pin_restore_triggered', host, { model: primaryPin });
       }
     } catch (error) {

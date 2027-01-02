@@ -353,3 +353,117 @@ describe('caller-aborted inference recovery without a runtime restart (#35)', ()
     expect(await inferences()).toEqual([]);
   });
 });
+
+describe('next to a maintenance lease', () => {
+  const OTHER = 'http://host-b:11434';
+  const previousResources = process.env.AGENTX_RUNTIME_RESOURCES_JSON;
+  const settled = () => ({ readPs: jest.fn().mockResolvedValue(residentAt(8192)), sleep: noSleep, now: AFTER_ABORT_WINDOW });
+  const maintenance = async () => (await RuntimeCoordination.findById('runtime').lean()).maintenance;
+
+  async function hostLease(hosts, { unknown = false } = {}) {
+    const held = await service.acquireMaintenance({ principal: 'operator', requestId: 'lease-1', scope: 'host', hosts });
+    expect(held).toMatchObject({ acquired: true });
+    if (unknown) {
+      await service.markMaintenanceUnknown({ id: held.leaseId, generation: held.generation,
+        principal: held.principal, reason: 'the operation did not verify' });
+    }
+  }
+  // A lease no test could acquire next to the quarantine it is checked against.
+  const storedLease = fields => RuntimeCoordination.updateOne({ _id: 'runtime' }, { $set: { maintenance: {
+    leaseId: 'lease', generation: 'generation', principal: 'operator', requestId: 'lease-2', scope: 'host',
+    hosts: [], resourceIds: [], state: 'ACTIVE', acquiredAt: new Date(), heartbeatAt: new Date(),
+    expiresAt: new Date(Date.now() + 10 * 60_000), ...fields
+  } } });
+  const refused = { recovered: false, reason: 'maintenance lease covers host' };
+
+  beforeEach(async () => {
+    delete process.env.AGENTX_RUNTIME_RESOURCES_JSON;
+    await RuntimeCoordination.deleteMany({});
+    await RuntimeCoordination.create({ _id: 'runtime', maintenance: null, workloads: [], inferences: [] });
+  });
+
+  afterEach(async () => {
+    if (previousResources === undefined) delete process.env.AGENTX_RUNTIME_RESOURCES_JSON;
+    else process.env.AGENTX_RUNTIME_RESOURCES_JSON = previousResources;
+    await RuntimeCoordination.deleteMany({});
+  });
+
+  test('releases a settled caller abort while a lease is held on another host', async () => {
+    await hostLease([OTHER]);
+    await callerAbort();
+
+    await expect(recoverSettledWatchdogProbes(HOST, settled())).resolves.toMatchObject({ recovered: true });
+
+    expect(await inferences()).toEqual([]);
+    expect(await maintenance()).toMatchObject({ state: 'ACTIVE', hosts: [OTHER] });
+  });
+
+  test('the cycle view keeps only the host of a quarantined lease in recovery and releases the other', async () => {
+    await hostLease([OTHER], { unknown: true });
+    await callerAbort();
+    const here = { id: 'a', name: 'A', url: HOST };
+    const leased = { id: 'b', name: 'B', url: OTHER };
+    const target = new Map();
+    const recordEvent = jest.fn();
+
+    await collectRecoveryRequired({ hosts: [here, leased], coordination: await service.listActive(),
+      previous: new Map(), target, recordEvent, ...settled() });
+
+    expect([...target]).toEqual([[OTHER, { reason: 'maintenance_outcome_unknown', models: [] }]]);
+    expect(recordEvent).toHaveBeenCalledWith('caller_abort_recovered', here, { models: ['model-a'] });
+    expect(recordEvent).toHaveBeenCalledWith('recovery_required', leased, expect.any(Object));
+    expect(await inferences()).toEqual([]);
+    expect(await maintenance()).toMatchObject({ state: 'UNKNOWN', hosts: [OTHER] });
+  });
+
+  test('never releases under a lease on the host itself', async () => {
+    await callerAbort();
+    await storedLease({ hosts: [HOST] });
+
+    await expect(recoverSettledWatchdogProbes(HOST, settled())).resolves.toEqual(refused);
+    expect(await inferences()).toHaveLength(1);
+  });
+
+  test('never releases under a lease on another endpoint of the same device', async () => {
+    process.env.AGENTX_RUNTIME_RESOURCES_JSON = JSON.stringify([{ id: 'device', endpoints: [HOST, OTHER] }]);
+    await callerAbort();
+    await storedLease({ hosts: [OTHER], resourceIds: ['device'] });
+
+    await expect(recoverSettledWatchdogProbes(HOST, settled())).resolves.toEqual(refused);
+    expect(await inferences()).toHaveLength(1);
+  });
+
+  test('never releases under a lease that names no host', async () => {
+    await callerAbort();
+    await storedLease({ scope: 'runtime-deploy' });
+
+    await expect(recoverSettledWatchdogProbes(HOST, settled())).resolves.toEqual(refused);
+    expect(await inferences()).toHaveLength(1);
+  });
+
+  test('a resource mapping that cannot be read leaves the lease on every host', async () => {
+    await hostLease([OTHER], { unknown: true });
+    await callerAbort();
+    process.env.AGENTX_RUNTIME_RESOURCES_JSON = '{ not a resource list';
+    const target = new Map();
+
+    await expect(recoverSettledWatchdogProbes(HOST, settled())).resolves.toEqual(refused);
+    await collectRecoveryRequired({ hosts: [{ id: 'a', name: 'A', url: HOST }, { id: 'b', name: 'B', url: OTHER }],
+      coordination: await service.listActive(), previous: new Map(), target, recordEvent: jest.fn(), ...settled() });
+
+    expect([...target.keys()]).toEqual([HOST, OTHER]);
+    expect(await inferences()).toHaveLength(1);
+  });
+
+  test('refuses the release when a lease on the host appears between the two samples', async () => {
+    await callerAbort();
+    const readPs = jest.fn(async () => {
+      if (readPs.mock.calls.length === 1) await storedLease({ hosts: [HOST] });
+      return residentAt(8192);
+    });
+
+    await expect(recoverSettledWatchdogProbes(HOST, { ...settled(), readPs }))
+      .resolves.toEqual({ recovered: false, reason: 'coordination state changed' });
+    expect(await inferences()).toHaveLength(1);
+  });
+});
