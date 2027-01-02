@@ -560,12 +560,22 @@ New workloads and other maintenance leases still wait for it. Release it with
 the usual `DELETE …/maintenance-leases/:leaseId`; the pin reconciler then warms
 the host's pins back.
 
-`POST /api/models/ollama/stop` takes this same host lease for the validated
-target through Ollama's terminal unload receipt. Existing workloads on
-independent resources can continue. Start, pull and delete still take global
-maintenance. Only a 409 with `code: RUNTIME_MUTATION_LEASE_DENIED` proves
-that Core refused the unload before dispatch. If a response is lost or the
-terminal receipt is invalid, reconcile the original operation before retrying.
+`POST /api/models/ollama/start` and `POST /api/models/ollama/stop` take this
+same host lease for the validated target, through Ollama's terminal load or
+unload receipt: they change only what that host's device holds in memory.
+Existing workloads on independent resources can continue, and a load or an
+unload that does not verify leaves `UNKNOWN` only that host and its device.
+A pull or a delete changes the host's model store, which an endpoint on
+another device may read (a CPU instance pointed at the GPU instance's
+`OLLAMA_MODELS`). When `AGENTX_OLLAMA_MODEL_STORES_JSON` names the target's
+store, the operation takes one host lease over every endpoint of that store:
+it needs them and their devices idle, refuses new inference only there, and an
+outcome that does not verify leaves `UNKNOWN` only them. On an endpoint no
+declared store names, pull and delete still take global maintenance, since
+nothing says who else reads that store. For an unload, only a 409 with
+`code: RUNTIME_MUTATION_LEASE_DENIED` proves that Core refused it before
+dispatch. If a response is lost or the terminal receipt is invalid, reconcile
+the original operation before retrying.
 
 Every route that changes one host under `…/host-preferences/:hostUrl` takes
 the same host lease: `PUT` on the host itself, `POST …/swap`, `POST …/reload`,
@@ -2155,6 +2165,33 @@ MemoryMax=24G
 Set `OLLAMA_MODELS` as well when the GPU instance keeps its store outside the
 default path, so both instances read the same models. `CPUQuota` leaves cores
 to whatever else the machine runs.
+
+`AGENTX_OLLAMA_MODEL_STORES_JSON` optionally tells Core which endpoints read
+one model store; nothing an endpoint answers proves it. Keep the actual
+inventory in the external instance env file; the Configuration view hides its
+value. A generic example, one store read by two instances and one read by a
+single instance:
+
+```json
+[{"id":"store-a","endpoints":["http://gpu-a:11434","http://gpu-a:11435"]},
+ {"id":"store-b","endpoints":["http://gpu-b:11434"]}]
+```
+
+Each row is one directory of models. List every managed endpoint that reads
+it, a second URL of the same instance included; an endpoint belongs to one
+store. Endpoints take the same form as in the GPU map. A pull or a delete on
+a listed endpoint then takes a host lease over the endpoints of its store
+instead of global maintenance, so the other hosts keep serving while it runs
+and after an outcome that does not verify. An endpoint no row names keeps
+global maintenance, as does every endpoint while the variable is unset. An
+invalid value, or an endpoint named in two stores, refuses every pull and
+delete before dispatch with `ollama_model_store_configuration_invalid` (409);
+loads and unloads do not read it. Like any host lease, this one is refused
+while the GPU map is invalid or changed under held admissions.
+`GET /api/nerve-center/runtime-coordination/active` reports under `modelStores`
+whether the declaration is set and valid and how many stores it names. Core
+cannot detect a row that leaves out an endpoint reading the same directory:
+that endpoint would stay open during a pull or a delete there.
 
 A CPU brain, from nothing to work:
 
