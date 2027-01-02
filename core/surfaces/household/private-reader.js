@@ -56,8 +56,20 @@ function privateReader({ env, session, text, ownerScreen, childSafe, backend, at
   const hash = createHash('sha256').update(JSON.stringify(['direct', session.sessionId, turnId])).digest('hex');
   const requestId = hash.slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
   const answer = async () => {
-    const { operate } = require('../../src/services/agentConsultationService');
+    const { operate, admitCloud } = require('../../src/services/agentConsultationService');
     const direct = { sessionId: session.sessionId, routeId: route.routeId };
+    // A resubmitted turn reads its original request, whatever the budget says now.
+    const earlier = await operate({ action: 'status', requestId }, direct).catch(error => {
+      if (error.code !== 'CONSULTATION_NOT_FOUND') throw error;
+      return null;
+    });
+    if (!earlier || earlier.state === 'received') {
+      try { await admitCloud(member.agentId); } catch {
+        // A closed budget and an unreadable one both mean that nothing was sent.
+        throw Object.assign(new Error(member.label + ' est indisponible : le budget cloud ne l’autorise pas pour le moment. Rien n’a été envoyé.'),
+          { code: 'CLOUD_DELEGATION_NOT_ADMITTED', statusCode: 503 });
+      }
+    }
     let result = await operate({ action: 'request', requestId, member: member.agentId, question: text }, direct);
     const deadline = Date.now() + 180000;
     while (['running', 'dispatching'].includes(result.state) && Date.now() < deadline) {

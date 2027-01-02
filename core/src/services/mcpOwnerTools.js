@@ -171,11 +171,9 @@ const HANDLERS = {
     throw bad('Choose one task ID or one exact reference for lookup.');
   },
   consult_team: async input => {
-    if (input.action === 'request' && input.member === 'cloudx') {
-      const gate = await require('./mcpSkillBus').callTool({ name: 'get_escalation_recommendation', arguments: {} });
-      if (gate.isError || gate.structuredContent?.escalation?.cloud_allowed !== true) throw Object.assign(new Error('Cloud delegation requires the live budget gate.'), { code: 'CLOUD_DELEGATION_NOT_ADMITTED' });
-    }
-    return require('./agentConsultationService').operate(input);
+    const consultations = require('./agentConsultationService');
+    if (input.action === 'request') await consultations.admitCloud(input.member);
+    return consultations.operate(input);
   },
 };
 
@@ -191,7 +189,7 @@ function consultationDescription(description, routes) {
   if (routes.some(row => row.member === 'reviewer')) {
     description += ' Ask reviewer for an independent technical review of the supplied text or diff.';
   }
-  for (const route of routes.filter(row => row.names)) {
+  for (const route of routes.filter(row => row.expertise)) {
     description += ' Ask ' + route.member + ' (' + route.names.join(', ') + ') about ' + route.expertise + '.';
   }
   if (readers.length) {

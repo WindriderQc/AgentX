@@ -320,6 +320,68 @@ test('direct addressing keeps memory private to the chat, resumes after restart 
   } finally { spy.mockRestore(); }
 });
 
+const cloudx = { ...profile, profile: 'cloudx', access: 'read', names: ['CloudX', 'Claude X'] };
+test('a built-in role is directly addressable only when it declares names and read access', async () => {
+  const { privateReader } = require('../../surfaces/household/private-reader');
+  const input = { ownerScreen: true, childSafe: false, backend: 'hermes', turnId: 'first', text: 'CloudX, compare A et B.',
+    session: { sessionId: 'chat', packId: 'personal_operator', scopeId: 'personal' } };
+  expect(describeRoutes(configured(cloudx, 'cloudx'))).toContainEqual({ member: 'cloudx', runtime: 'hermes', profile: 'cloudx',
+    configured: true, access: 'read', names: cloudx.names });
+  for (const text of [input.text, 'Claude X, compare A et B.', 'Hey CloudX, compare A et B.']) {
+    expect(privateReader({ ...input, text, env: configured(cloudx, 'cloudx') }).speaker).toEqual({ agentId: 'cloudx', name: 'CloudX', personaId: 'cloudx' });
+  }
+  for (const text of ['Nestor, demande à CloudX de comparer.', 'Que fait CloudX ?', 'CloudXray, compare.']) {
+    expect(privateReader({ ...input, text, env: configured(cloudx, 'cloudx') })).toBeNull();
+  }
+  expect(privateReader({ ...input, env: configured({ ...cloudx, names: undefined }, 'cloudx') })).toBeNull();
+  for (const patch of [{ access: undefined }, { names: [] }, { names: ['Claude X'] }, { names: ['CloudX', 'Nestor'] },
+    { names: ['CloudX', 'main'] }, { names: ['CloudX', 'cloudx'] }, { names: ['CloudX', 'use <command>'] }, { expertise: 'reasoning' }]) {
+    expect(describeRoutes(configured({ ...cloudx, ...patch }, 'cloudx'))).toEqual([]);
+  }
+  const shared = { AGENTX_TEAM_HERMES_JSON: JSON.stringify({ cloudx: { ...cloudx, names: ['CloudX', 'Observer'] },
+    observer: { ...reader, token: 'other-private', url: 'http://other.fixture' } }) };
+  expect(describeRoutes(shared)).toEqual([]);
+  const env = jest.replaceProperty(process, 'env', { ...process.env, ...configured(cloudx, 'cloudx') });
+  try {
+    const tools = (await handleOwnerMcp({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).result.tools;
+    expect(tools.find(tool => tool.name === 'consult_team').description).not.toContain('undefined');
+  } finally { env.restore(); }
+});
+
+test('speaking to CloudX reads the live budget before each new request and never hides an earlier answer', async () => {
+  const { privateReader } = require('../../surfaces/household/private-reader');
+  const env = { ...configured(cloudx, 'cloudx'), HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true' };
+  const { service, fetchImpl } = fixture();
+  const operate = jest.spyOn(require('../../src/services/agentConsultationService'), 'operate').mockImplementation(service(env).operate);
+  const budget = jest.spyOn(require('../../src/services/mcpSkillBus'), 'callTool');
+  const input = { env, ownerScreen: true, childSafe: false, backend: 'hermes', turnId: 'first', text: 'CloudX, compare A et B.',
+    session: { sessionId: 'cloud-chat', packId: 'personal_operator', scopeId: 'personal' } };
+  const posts = () => fetchImpl.mock.calls.filter(([, o]) => o.method === 'POST');
+  try {
+    for (const closed of [() => budget.mockResolvedValueOnce({ isError: true }), () => budget.mockResolvedValueOnce({}),
+      () => budget.mockResolvedValueOnce({ structuredContent: { escalation: { cloud_allowed: false } } }),
+      () => budget.mockRejectedValueOnce(new Error('budget unreachable'))]) {
+      closed();
+      await expect(privateReader(input).answer()).rejects.toMatchObject({ code: 'CLOUD_DELEGATION_NOT_ADMITTED', statusCode: 503 });
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+    budget.mockResolvedValueOnce({ structuredContent: { escalation: { cloud_allowed: true } } });
+    const answer = await privateReader(input).answer();
+    expect(answer).toMatchObject({ text: receipt.output, metadata: { routingSource: 'hermes/cloudx' } });
+    expect(answer.continuity.sessionKey).toMatch(/^agentx:direct:cloudx:/);
+    expect(JSON.parse(posts()[0][1].body)).toEqual({ input: [{ role: 'user', content: input.text }], instructions: '' });
+    budget.mockClear().mockResolvedValue({ structuredContent: { escalation: { cloud_allowed: false } } });
+    expect(await privateReader(input).answer()).toEqual(answer);
+    expect(budget).not.toHaveBeenCalled();
+    await expect(privateReader({ ...input, text: 'CloudX, autre question.' }).answer()).rejects.toMatchObject({ code: 'CONSULTATION_ID_CONFLICT' });
+    await expect(privateReader({ ...input, turnId: 'second' }).answer()).rejects.toMatchObject({ code: 'CLOUD_DELEGATION_NOT_ADMITTED' });
+    expect(posts()).toHaveLength(1);
+  } finally {
+    budget.mockRestore();
+    operate.mockRestore();
+  }
+});
+
 // A consultation is explicitly addressed. These cases exercise dispatch and
 // evidence retention, independently of model quality or keyword inference.
 test.each([

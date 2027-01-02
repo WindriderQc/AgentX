@@ -168,5 +168,14 @@ function createConsultations({ conversations, execute, observe, fetchImpl, recor
   }
   return { operate };
 }
+// Every new CloudX request reads the live budget first, whoever asks. Reading
+// an existing request never passes here.
+async function admitCloud(member) {
+  if (member !== 'cloudx') return;
+  const gate = await require('./mcpSkillBus').callTool({ name: 'get_escalation_recommendation', arguments: {} });
+  if (gate.isError || gate.structuredContent?.escalation?.cloud_allowed !== true) {
+    throw fail('Cloud delegation requires the live budget gate.', 'CLOUD_DELEGATION_NOT_ADMITTED');
+  }
+}
 let installed;
-module.exports = { createConsultations, operate: (input, direct) => (installed ||= createConsultations()).operate(input, direct) };
+module.exports = { createConsultations, admitCloud, operate: (input, direct) => (installed ||= createConsultations()).operate(input, direct) };
