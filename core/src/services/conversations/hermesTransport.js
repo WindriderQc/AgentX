@@ -1,17 +1,28 @@
 'use strict';
 
-const { requireProtectedBackend, nativeInputOnly, nativeUserText, directHermesBody, HERMES_PAGE_VOICE_STYLE, sourceTransferError } = require('./protectedSources');
+const { requireProtectedBackend, nativeInputOnly, nativeUserText, directHermesBody, LOCAL_LAYOUT_VOICE_STYLE, HERMES_PAGE_VOICE_STYLE, sourceTransferError } = require('./protectedSources');
 const { VOICE_PLAN_INSTRUCTION } = require('../voice/presentation');
 const { createHermesRunTransport, readEvents, fault } = require('./hermesRunTransport');
 const { isDeepStrictEqual } = require('node:util');
 const { createHash } = require('node:crypto');
 
 // Frozen direct voice instructions for pending admissions only.
+const PREVIOUS_PAGE_STYLE = '4128f078359a41f79585d6d4ebc0416c8e671c8d9002d1c01ed17f902b987ac1';
 const PREVIOUS_VOICE_STYLES = new Set([
+  '7e6f16c959a6fd2c3e12afbbfc7eea0be1496e6eccdfc6a323e2c371dddb5562',
   '5525a2164f9579ed62adc81e74709c7a45c66615bd7f42cab97a22a866cde954',
   '27f1dabe8c5f039a0481a81dca1a0a75c4c90319ca2c645e3f5d771f6c9ad946',
   'a0a391127ab679db2d059a935311341af229fb924c73b8ee5f65ea43238c6859'
 ]);
+
+// Limit the request-scoped option to literal list dictation. Other requests,
+// especially calculations, corrections and tool work, keep the native default.
+function dictatedList(text) {
+  if (typeof text !== 'string' || text.length > 400 || /[?<>]/.test(text)) return false;
+  const words = text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+  if (/\b(?:analyse|calcule|compare|choisis|corrige|remplace|retire|classe|trie|cherche|verifie|envoie|publie|supprime|ajoute|explique|pourquoi)\b/.test(words)) return false;
+  return /^(?:[^.?!]{0,60}\bsans outils?[.,] +)?(?:affiche|montre|recopie|presente|ecris)[ -](?:(?:moi|nous) )?(?:la |une |cette )?liste\b[^.?!]*?(?:avec\b|suivante\b|:)[^.!?]*,[^.!?]*,/u.test(words);
+}
 
 function configuration(env) {
   if (!env.HOUSEHOLD_HERMES_URL || !env.HOUSEHOLD_HERMES_TOKEN) return null;
@@ -42,6 +53,7 @@ function createHermesTransport({ env = process.env, pageExplanation, ...dependen
     && session.scopeId === 'personal' && !session.llmx;
   const policy = {
     routingSource: 'hermes/nestor',
+    verifiedCounts: require('./hermesEcosystemCounts').verifiedCounts,
     async deliverTools(http, request, state, receipt, response) {
       if ((request.youtubeEnabled !== true && request.soundEnabled !== true) || !accepts(request.session, request.pack)) return;
       const media = await require('./hermesMediaDelivery').mediaDelivery(http, state, receipt, request);
@@ -62,10 +74,17 @@ function createHermesTransport({ env = process.env, pageExplanation, ...dependen
         // A page may have left the catalogue since admission. Only accept the
         // fixed voice styles and the exact original text under this key.
         const question = state.inputPolicy === 'explicit-page-question';
-        const expected = directHermesBody(submittedText(state), state.channel, question || instructions === HERMES_PAGE_VOICE_STYLE);
+        const expected = directHermesBody(submittedText(state), state.channel, question || instructions === HERMES_PAGE_VOICE_STYLE,
+          instructions === LOCAL_LAYOUT_VOICE_STYLE);
+        if (state.dictatedList === true) {
+          if (question || state.channel !== 'voice' || instructions !== LOCAL_LAYOUT_VOICE_STYLE
+              || !dictatedList(state.requestText)) throw sourceTransferError();
+          expected.model_options = { reasoning: { enabled: false } };
+        }
         // Match older voice admissions without rewriting the body under its original key.
-        if (!question && state.channel === 'voice' && typeof instructions === 'string' && instructions !== expected.instructions
-            && (instructions === '' || PREVIOUS_VOICE_STYLES.has(createHash('sha256').update(instructions).digest('hex')))) {
+        if (state.channel === 'voice' && typeof instructions === 'string' && instructions !== expected.instructions
+            && (createHash('sha256').update(instructions).digest('hex') === PREVIOUS_PAGE_STYLE
+              || (!question && (instructions === '' || PREVIOUS_VOICE_STYLES.has(createHash('sha256').update(instructions).digest('hex')))))) {
           expected.instructions = instructions;
         }
         if (!isDeepStrictEqual(state.body, expected)) throw sourceTransferError();
@@ -78,7 +97,14 @@ function createHermesTransport({ env = process.env, pageExplanation, ...dependen
       if (explicitText !== null) {
         const page = request.pageSelected === true;
         const suffix = page && excerpt(explicitText, request.channel);
-        return { body: directHermesBody(suffix || explicitText, request.channel, page),
+        const body = directHermesBody(suffix || explicitText, request.channel, page, request.localLayout === true);
+        const firstList = env.HOUSEHOLD_HERMES_VOICE_PRIORITY === 'true' && !page && request.localLayout === true
+          && env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && Boolean(env.HOUSEHOLD_SPOKEN_RELAY_HOST)
+          && (!request.session.agentId || request.session.agentId === 'main')
+          && request.channel === 'voice' && request.streaming === true && request.session.turnCount === 0
+          && !request.session.hermesRuntime && !request.session.ephemeral && !request.spoken && dictatedList(explicitText);
+        if (firstList) body.model_options = { reasoning: { enabled: false } };
+        return { body, ...(firstList && { dictatedList: true }),
           inputPolicy: suffix ? 'explicit-page-question' : 'explicit-user-text' };
       }
       const history = request.history || [];

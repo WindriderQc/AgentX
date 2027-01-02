@@ -177,7 +177,7 @@ function sanitizeScoredCandidates(value) {
 // Keep an explicit vocabulary: arbitrary reason strings may carry private text.
 const BACKUP_REASONS = new Set([
     'hermes_active', 'native_active', 'benchmark_claim', 'quarantined', 'session_hold',
-    'primary_busy', 'host_down', 'admission_blocked',
+    'primary_busy', 'relay_followup', 'host_down', 'admission_blocked',
     ...[
         'unavailable', 'unresolved', 'endpoint_has_no_pin_context', 'endpoint_has_no_pin',
         'unknown_role', 'unknown_group', 'group_required', 'role_not_in_active_mode',

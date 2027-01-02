@@ -16,7 +16,7 @@ const FULL_SNAPSHOT_CAPS = Object.freeze({
 const ECOSYSTEM_SNAPSHOT_TOOL = Object.freeze({
   name: 'ecosystem_snapshot',
   title: 'Ecosystem Snapshot',
-  description: 'Read the sanitized canonical engineering Pipeline priorities or the full AIOps programme projection. Use mode pipeline for a compact task priority/status read.',
+  description: 'Read the sanitized canonical engineering Pipeline priorities or the full AIOps programme projection. Use mode pipeline for a compact task priority/status read. Quote counts by status exactly. Report incomplete counts as partial. The active list can be partial even with exact counts.',
   inputSchema: Object.freeze({
     type: 'object',
     properties: {
@@ -408,6 +408,9 @@ function buildFullSnapshot(projection) {
       countsComplete: source.work?.countsComplete === true,
       countsBasis: source.work?.countsComplete === true ? 'exact-or-complete-schema-5-pipeline-counts' : 'incomplete-schema-5-pipeline-counts',
       countScope: 'all-pipeline-statuses',
+      countsObservedAt: safeTimestamp(source.work.countsObservedAt) || safeTimestamp(source.generatedAt),
+      sourceRowsComplete: source.work.rowsComplete === true,
+      activeCountScope: 'source-page-before-privacy-and-output-limits',
       activeCount: activeWork.length,
       visibleActiveCount: visibleActiveWork.length,
       withheldActiveCount: activeWork.length - visibleActiveWork.length,
@@ -501,7 +504,7 @@ function fitSnapshotPayload(payload, _projection, maxChars) {
     _mcp: {
       ...payload._mcp,
       capped: { ...payload._mcp.capped, summaryOnly: true },
-      note: 'The requested character ceiling required a summary-only response; complete counts remain available.',
+      note: 'The requested character ceiling required a summary-only response. Check countsComplete before quoting Pipeline totals.',
     },
   };
   if (JSON.stringify(fallback).length <= maxChars) return fallback;

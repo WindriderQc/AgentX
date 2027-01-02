@@ -17,7 +17,7 @@
   <link rel="stylesheet" href="/assets/household/avatar-dock.css?v=family-voice-1">
   <link rel="stylesheet" href="/assets/household/nestor-ambient.css?v=scene-badges-1">
   <link rel="stylesheet" href="/assets/household/nestor-frames.css?v=scene-badges-1">
-  <link rel="stylesheet" href="/assets/household/display-board.css?v=drawing-previews-1">
+  <link rel="stylesheet" href="/assets/household/display-board.css?v=table-runs-1">
   <link rel="stylesheet" href="/assets/household/illustrated-frame.css?v=retention-1">
   <link rel="stylesheet" href="/assets/household/conversation-experience.css?v=shared-heads-1">
   <link rel="stylesheet" href="/assets/household/everyday-experience.css?v=kids-board-1">
@@ -26,7 +26,7 @@
   <link rel="stylesheet" href="/assets/household/personal-history.css?v=manifest-confirmation-1">
   <link rel="stylesheet" href="/assets/household/personal-task-review.css?v=shared-heads-1">
   <link rel="stylesheet" href="/assets/household/workflow-cockpit.css?v=family-controls-1">
-  <link rel="stylesheet" href="/assets/household/page-presentation.css?v=layouts-1">
+  <link rel="stylesheet" href="/assets/household/page-presentation.css?v=local-layout-2">
   <link rel="stylesheet" href="/assets/household/content-layouts.css?v=composition-1">
   <link rel="stylesheet" href="/assets/household/content-comparison.css?v=1">
   <link rel="stylesheet" href="/assets/household/kiosk-reader.css?v=voice-1">
@@ -40,9 +40,9 @@
   <main id="app" tabindex="-1"></main>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="/js/voice/spoken-time.js?v=spoken-measures-1" defer></script>
-  <script src="/js/voice/speech-language.js?v=consult-1" defer></script>
+  <script src="/js/voice/speech-language.js?v=voice-fidelity-2" defer></script>
   <script src="/js/voice/spoken-presentation.js?v=voice-flow-3" defer></script>
-  <script src="/api/voix/player.js?v=family-ux-1" defer></script>
+  <script src="/api/voix/player.js?v=voice-fidelity-2" defer></script>
   <script src="/assets/household/persona-presentation.js?v=persona-avatar-1" defer></script>
   <script src="/js/voice/playback-hold.js?v=voice-noise-1" defer></script>
   <script src="/js/voice/voice-timeline.js?v=voice-receipts-2" defer></script>
@@ -54,8 +54,8 @@
   <script src="/js/voice/voice-workshop.js?v=spoken-measures-1" defer></script>
   <script src="/js/voice/voice-capture.js?v=followup-language-2" defer></script>
   <script src="/js/voice/voice-recovery.js?v=family-device-visibility-1" defer></script>
-  <script src="/js/voice/voice-repair.js?v=family-ux-1" defer></script>
-  <script src="/js/voice/browser-conversation.js?v=holding-phrase-1" defer></script>
+  <script src="/js/voice/voice-repair.js?v=voice-fidelity-2" defer></script>
+  <script src="/js/voice/browser-conversation.js?v=voice-fidelity-2" defer></script>
   <script src="/js/voice/speech-ladder.js?v=maintenance-1" defer></script>
   <script src="/assets/household/open-hold.js?v=1.56.4" defer></script>
   <script src="/assets/household/personal-notes.js?v=core-notes-1" defer></script>
@@ -89,13 +89,13 @@
   <script src="/js/presentation-markdown.js?v=1" defer></script>
   <script src="/assets/household/journey-timings.js?v=1" defer></script>
   <script src="/assets/household/presentation-observation.js?v=playback-state-1" defer></script>
-  <script src="/assets/household/page-presentation.js?v=layouts-1" defer></script>
+  <script src="/assets/household/page-presentation.js?v=local-layout-1" defer></script>
   <script src="/assets/household/presentation-commands.js?v=youtube-5" defer></script>
   <script src="/assets/household/screen-commands.js?v=presentation-controls-1" defer></script>
   <script src="/assets/household/screen-commands-editor.js?v=collaboration-1" defer></script>
-  <script src="/assets/household/presentation-collaboration.js?v=screen-focus-1" defer></script>
+  <script src="/assets/household/presentation-collaboration.js?v=local-layout-1" defer></script>
   <script src="/assets/household/contextual-images-settings.js?v=1" defer></script>
-  <script src="/assets/household/presentation-companion.js?v=contextual-images-1" defer></script>
+  <script src="/assets/household/presentation-companion.js?v=local-layout-2" defer></script>
   <script src="/js/math-expression.js?v=math-lab-5" defer></script>
   <script src="/assets/household/math-plot.js?v=math-lab-5" defer></script>
   <script src="/assets/household/screen-page-focus.js?v=1" defer></script>
@@ -104,7 +104,7 @@
   <script src="/assets/household/youtube-player.js?v=playback-state-1" defer></script>
   <script src="/assets/household/content-comparison.js?v=voice-2" defer></script>
   <script src="/assets/household/content-layouts.js?v=composition-1" defer></script>
-  <script src="/assets/household/display-board.js?v=voice-playback-1" defer></script>
+  <script src="/assets/household/display-board.js?v=table-runs-1" defer></script>
   <script src="/assets/household/brain-panel.js?v=brain-2" defer></script>
   <script src="/assets/household/browser-speech-fallback.js?v=stt-fallback-1" defer></script>
   <script src="/assets/household/attachment-images.js?v=archive-1" defer></script>
@@ -127,7 +127,7 @@
   <script src="/assets/household/screen-capture-requests.js?v=1" defer></script>
   <script src="/js/conversation-written.js?v=youtube-2" defer></script>
   <script src="/assets/household/reply-attribution.js?v=family-controls-1" defer></script>
-  <script src="/assets/household/reply-overview.js?v=1" defer></script>
+  <script src="/assets/household/reply-overview.js?v=local-layout-1" defer></script>
   <script src="/assets/household/written-reply.js?v=reply-status-1" defer></script>
   <script src="/assets/household/reply-replay.js?v=conversation-recovery-4" defer></script>
   <script src="/assets/household/member-reply.js?v=reply-status-1" defer></script>
@@ -141,7 +141,7 @@
   <script src="/assets/household/retired-history.js?v=1" defer></script>
   <script src="/assets/household/conversation-sessions.js?v=1" defer></script>
   <script src="/assets/household/reader-presence.js?v=1" defer></script>
-  <script src="/assets/household/conversation-page.js?v=superdad-3" defer></script>
+  <script src="/assets/household/conversation-page.js?v=voice-fidelity-2" defer></script>
   <script src="/assets/household/secretary-rules.js?v=rules-1" defer></script>
   <script src="/assets/household/idea-chore-card.js?v=chore-proposal-1" defer></script>
   <script src="/assets/household/desk-cards.js?v=kids-board-1" defer></script>

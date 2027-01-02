@@ -102,7 +102,16 @@ app.get('/', (_req, res) => res.send(`<!doctype html><html lang="fr"><meta chars
     const box = await page.locator('iframe').boundingBox();
     await page.mouse.click(box.x + node.screen[0], box.y + node.screen[1]);
     await frame.waitForFunction(id => document.querySelector('agentx-ecosystem').state()?.presentation.selection?.id === id, node.id);
-    const selected = presentationEvidence(await page.evaluate(() => board.context()), catalog);
+    // Check both counterfactuals against the same fresh observation. A
+    // software-rendered screenshot can outlast the observation's validity.
+    const observed = await page.evaluate(() => board.context());
+    const selected = presentationEvidence(observed, catalog);
+    const stale = structuredClone(observed);
+    stale[0].observation.observedAt = new Date(Date.now() - 31_000).toISOString();
+    assert.equal(presentationEvidence(stale, catalog).status, 'unavailable');
+    const wrongVersion = structuredClone(observed);
+    wrongVersion[0].observation.version = 'b'.repeat(64);
+    assert.equal(presentationEvidence(wrongVersion, catalog).read.reason, 'display_version_mismatch');
     assert.equal(selected.selection.id, node.id); assert.equal(selected.scene.adhoc, 'node-' + node.id);
     assert.equal(selected.instance, workflow.instance); assert.equal(selected.version, workflow.version);
     assert.equal(presentationReader.read(workflow.read).status, 'unavailable', 'the previous frame is no longer current');
@@ -116,12 +125,6 @@ app.get('/', (_req, res) => res.send(`<!doctype html><html lang="fr"><meta chars
     await page.screenshot({ path: path.join(reportDir, 'selected-component-followup.png'), fullPage: true });
     console.log('PASS: real 3D selection supplies the component, instance, step and version to the second simulated turn');
 
-    const stale = await page.evaluate(() => board.context());
-    stale[0].observation.observedAt = new Date(Date.now() - 31_000).toISOString();
-    assert.equal(presentationEvidence(stale, catalog).status, 'unavailable');
-    const wrongVersion = await page.evaluate(() => board.context());
-    wrongVersion[0].observation.version = 'b'.repeat(64);
-    assert.equal(presentationEvidence(wrongVersion, catalog).read.reason, 'display_version_mismatch');
     await page.setViewportSize({ width: 390, height: 900 });
     assert.equal(await page.getByRole('textbox', { name: 'Message' }).isVisible(), true);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);

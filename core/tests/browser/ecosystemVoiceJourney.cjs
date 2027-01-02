@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const express = require('express');
+const executable = process.env.AGENTX_BROWSER_EXECUTABLE ? { executablePath: process.env.AGENTX_BROWSER_EXECUTABLE } : {};
 const { chromium } = require(process.env.AGENTX_PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(__dirname, '../../..');
 const bundle = process.env.DISKX_TEST_MODULE;
@@ -49,7 +50,7 @@ app.get('/ambient-board', (_req,res)=>res.send('<!doctype html><html><iframe cla
 
 (async () => {
   const server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
-  const browser = await chromium.launch({ headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] });
+  const browser = await chromium.launch({ ...executable, headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] });
   const errors = [], responses = [];
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
@@ -140,9 +141,16 @@ app.get('/ambient-board', (_req,res)=>res.send('<!doctype html><html><iframe cla
     assert.equal(requests.length,8,'Nestor finishing does not restart the guide');
     await page.setViewportSize({width:390,height:900});
     assert.equal(await frame.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,'paused guide controls fit mobile');
-    await page.screenshot({path:path.join(report,'guide-question-mobile.png'),fullPage:true});
+    // The mobile document can be taller than the window. Scroll the
+    // parent before clicking a control fixed to the bottom of the iframe.
+    const embedded = page.locator('iframe');
+    await embedded.scrollIntoViewIfNeeded();
+    const resume = frame.getByRole('button', { name: 'Reprendre la visite', exact: true });
+    const button = await resume.boundingBox();
+    assert.ok(button && button.y >= 0 && button.y + button.height <= page.viewportSize().height);
+    await page.screenshot({path:path.join(report,'guide-question-mobile.png')});
     assert.equal(await frame.evaluate(() => document.querySelector('agentx-ecosystem').state().presentation.tour.index),beforeQuestion);
-    await frame.getByRole('button', { name: 'Reprendre la visite', exact: true }).click(); await count(9);
+    await resume.click(); await count(9);
     assert.equal(requests[8].body.text,requests[6].body.text);
     assert.equal(requests[8].body.voice,'ff_siwis');
     await page.evaluate(() => presence(true));
@@ -153,7 +161,10 @@ app.get('/ambient-board', (_req,res)=>res.send('<!doctype html><html><iframe cla
     await page.locator('[data-action="toggle"]').click();
     assert.equal(await frame.evaluate(() => speechRequests[2].aborted),true,'closing the parent workspace also stops the guide');
     assert.deepEqual(errors, []); assert.deepEqual(responses, []);
-    const lockedBrowser = await chromium.launch({ headless: true, args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--autoplay-policy=document-user-activation-required'] });
+    // Release the previous 3D frame before testing the independent browser's
+    // autoplay policy. Both renderers can otherwise compete for software GL.
+    await page.goto('about:blank');
+    const lockedBrowser = await chromium.launch({ ...executable, headless: true, args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--autoplay-policy=document-user-activation-required'] });
     try {
       const locked = await lockedBrowser.newPage({ viewport: {width:800,height:700}, reducedMotion:'reduce' });
       locked.on('pageerror', error => errors.push(error.message));

@@ -2106,7 +2106,7 @@ test('a slow Family reply gets the phrase once, and its echo is not taken as a n
 
 test('the personal and Family pages wait the same five seconds before their phrase', () => {
   const page = require('node:fs').readFileSync(require.resolve('../public/conversation-page.js'), 'utf8');
-  assert.match(page, /holdingDelayMs: 5000, holdingYieldsToNotice: true,\n\s+holdingLateMs: 6000,/);
+  assert.match(page, /holdingDelayMs: 5000, holdingYieldsToNotice: true,\r?\n\s+holdingLateMs: 6000,/);
 });
 
 test('the brief bilingual holding notice remains distinguishable from a valid short answer', () => {
@@ -2810,5 +2810,140 @@ for (const awake of [false, true]) test('progressive subtitle noise preserves wa
   assert.equal(complete[3].recognitionMode, 'progressive');
   assert.equal(h.conversation.wake.active(), awake);
   assert.equal(h.conversation.state, 'listening');
+  h.conversation.stop();
+});
+
+test('an early opening reach synthesis before the stream ends', async () => {
+  const speech = [], done = deferred();
+  let write;
+  const h = harness({
+    earlyClause: true,
+    turn: async (_s, _text, _signal, delta) => { write = delta; return done.promise; },
+    synthesize: async ({ text }) => { speech.push(text); return new ArrayBuffer(2); }
+  });
+  await h.conversation.start({ language: 'fr' });
+  const turn = h.say(); await tick();
+  const lead = 'Notre capitaine avait une habitude singulière :';
+  write(lead + ' '); await tick();
+  assert.deepEqual(speech, [lead]);
+  write('il consultait son équipage.'); done.resolve({ text: lead + ' il consultait son équipage.' });
+  await turn;
+  assert.deepEqual(speech, [lead, 'il consultait son équipage.']);
+  h.conversation.stop();
+});
+
+test('the numerical answer survives voice streaming with a follow-up sentence', async () => {
+  const speech = [];
+  const h = harness({
+    turn: async (_s, _text, _signal, delta) => {
+      for (const part of ['4', '2.', ' Bravo !']) delta(part);
+      return { text: '42. Bravo !' };
+    },
+    synthesize: async ({ text }) => { speech.push(text); return new ArrayBuffer(2); }
+  });
+  await h.conversation.start({ language: 'fr' });
+  await h.say();
+  assert.deepEqual(speech, ['42. Bravo !']);
+  h.conversation.stop();
+});
+
+test('personal Hermes joins a correction before dispatch and leaves simple questions immediate', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const prompts = [], heard = ['Combien font six fois sept ?', 'Il faut ajuster', 'pour éviter les répétitions.', 'Attends, explique le résultat.'];
+  const h = harness({
+    repairConversation: 'personal',
+    transcribe: async () => heard.shift(),
+    turn: async (_s, text) => { prompts.push(text); return { text: 'Entendu.' }; }
+  });
+  t.after(() => h.conversation.stop());
+  await h.conversation.start({ language: 'fr', backend: 'hermes' });
+  await h.say();
+  const first = h.say(); await tick();
+  t.mock.timers.tick(900);
+  h.beginSpeech(); t.mock.timers.tick(600);
+  assert.equal(prompts.length, 1);
+  await h.say(); t.mock.timers.tick(700); await first;
+  await h.say();
+  assert.deepEqual(prompts, ['Combien font six fois sept ?', 'Il faut ajuster pour éviter les répétitions.', 'Attends, explique le résultat.']);
+});
+
+test('personal Hermes clarifies an ungrounded opening locally, then accepts the complete request', async () => {
+  const heard = ['Combien font ça pour la porte ?', 'Analyse la pièce jointe.', 'Di-ra-da-da-da-ra', 'Combien font six fois neuf ?'];
+  const prompts = [], events = [], speech = [];
+  const h = harness({
+    repairConversation: 'personal', onVoiceEvidence: event => events.push(event),
+    createSession: async () => ({ sessionId: 'fixture', backend: 'hermes', turnCount: 0 }),
+    transcribe: async () => heard.shift(),
+    turn: async (_s, text) => { prompts.push(text); return { text: '54.' }; },
+    synthesize: async ({ text }) => { speech.push(text); return new ArrayBuffer(10); }
+  });
+  await h.conversation.start({ language: 'fr', backend: 'hermes' });
+  for (let i = 0; i < 3; i++) {
+    await h.say(); assert.equal(h.conversation.state, 'listening');
+    assert.equal(prompts.length, 0); assert.match(speech[i], /\?$/);
+  }
+  await h.say();
+  assert.deepEqual(prompts, ['Combien font six fois neuf ?']);
+  assert.equal(speech.at(-1), '54.');
+  assert.equal(events.filter(e => e.event === 'dispatch').length, 1);
+  assert.deepEqual(events.filter(e => e.event === 'end').map(e => e.outcome),
+    ['clarification', 'clarification', 'clarification', 'recognized']);
+  assert.doesNotMatch(JSON.stringify(events), /porte|pièce|neuf|54\./);
+  h.conversation.stop();
+});
+
+test('context, explicit calculations and nonpersonal surfaces do not take the local clarification path', async () => {
+  for (const [backend, turnCount, attachments, text, mode] of [
+    ['hermes', 1, [], 'Analyse la pièce jointe.', 'personal'],
+    ['hermes', 0, ['fixture'], 'Analyse la pièce jointe.', 'personal'],
+    ['hermes', 0, [], 'Combien font 3 x 5 ?', 'personal'],
+    ['hermes', 0, [], 'As-tu inventé le mot conjecturer ?', 'personal'],
+    ['agentx', 0, [], 'Combien font ça ?', 'personal'],
+    ['hermes', 0, [], 'Combien font ça ?', true]
+  ]) {
+    const prompts = [];
+    const h = harness({ repairConversation: mode, onVoiceEvidence: () => { throw Error('diagnosis only'); },
+      createSession: async () => ({ backend, turnCount, attachments, sessionId: 'fixture' }),
+      transcribe: async () => text, turn: async (_s, prompt) => { prompts.push(prompt); return { text: 'OK.' }; } });
+    await h.conversation.start({ language: 'fr', backend }); await h.say();
+    assert.deepEqual(prompts, [text]); h.conversation.stop();
+  }
+});
+
+test('overlapping speech, preview invalidation and empty results leave distinct content-free evidence', async () => {
+  const evidence = [];
+  let now = 100, count = 0;
+  const h = harness({ repairConversation: 'personal', now: () => now, onVoiceEvidence: event => evidence.push(event),
+    transcribeEarly: async () => 'unused', transcribe: async () => ['', 'Bonjour', 'Stop', 'Stop'][count++],
+    interrupt: async () => ({}) });
+  h.audio.canInterrupt = true;
+  h.audio.play = (_bytes, signal) => new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+  await h.conversation.start({ language: 'fr', backend: 'hermes' });
+  h.pause(1); h.resume(1); await h.say();
+  const first = h.say(); await tick(); h.beginSpeech();
+  now += 125; await h.probe(); now += 145; await h.say(); await first;
+  assert.equal(evidence.filter(e => e.event === 'dispatch').length, 1);
+  assert.ok(evidence.some(e => e.event === 'superseded'));
+  assert.deepEqual(evidence.filter(e => e.ms != null).map(e => [e.event,e.ms]), [['hold',125],['stop',270]]);
+  assert.ok(evidence.some(e => e.outcome === 'stop'));
+  assert.ok(evidence.some(e => e.outcome === 'empty'));
+  assert.equal(h.conversation.state, 'listening');
+  h.conversation.stop();
+});
+
+test('the personal page draft clarifies without allocating a native session', async () => {
+  const sessions = require('../public/conversation-sessions').create({
+    family: false, runtime: { defaultLanguage: 'fr' }, selected: () => ({ name: 'Fixture' }), reset() {},
+    api: async () => { throw new Error('No API call before a clear question'); }
+  });
+  const speech = [], events = [];
+  const h = harness({ createSession: sessions.start, repairConversation: 'personal', prepareTurnSession: sessions.prepare,
+    transcribe: async () => 'Combien font ça pour la table ?', onVoiceEvidence: event => events.push(event),
+    synthesize: async reply => { speech.push(reply.text); return new ArrayBuffer(10); } });
+  await h.conversation.start({ language: 'auto', backend: 'hermes' });
+  await h.say();
+  assert.deepEqual(speech, ['Peux-tu préciser ta question ?']);
+  assert.equal(h.conversation.state, 'listening');
+  assert.equal(events.at(-1).outcome, 'clarification');
   h.conversation.stop();
 });

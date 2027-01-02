@@ -223,3 +223,61 @@ that finalist faces the incumbent on the holdout. The same criteria must
 pass again for `review`. A tie with the incumbent yields `keep`. Without
 a finalist, `holdout` stays null. Use fresh held-out material for another
 study. A recognition gain still requires separate live acceptance.
+
+## Measure the return to native voice
+
+[Voice cache trial](../core/scripts/voice-cache-trial.cjs) provides two
+research helpers. Run their offline checks from the repository root with
+`node --test core/scripts/voice-cache-trial.test.cjs`.
+
+- `classifyReturn` takes the observed common prefix length in tokens, the
+  discarded checkpoint positions, the restored position or null, and the
+  runner's explicit full-read flag. Match the request, host and time first.
+  Core's estimated shared character count cannot establish a restore.
+- `prepareTrial` sends one fixed, synthetic typed request in a separate
+  session through the operator's native adapter. The session can remain
+  in native storage. No personal content is required. A successful answer
+  does not establish that a checkpoint survived.
+
+A live operator must follow the [compute queue](HEAVY_WORK_QUEUE.md).
+Supply `checkAdmission` to verify the current dispatch, `claimOnce` to
+record unique pilot and turn identities durably before submission, and
+`journal` to record the run identity and state outside Git. The `native`
+adapter forwards the exact typed input without voice instructions and
+reports journal events, terminal metrics and the completed answer. Stop on
+missing evidence or an unexpected tool. Reconcile any lost response by its
+original identity. Never insert this trial into a user conversation.
+
+Compare identical long jobs and voice questions, including a return after
+release. Count preparation time, all calls, failures and resource consumption
+separately. Report prefill, generation, scheduled useful audio and playback
+completion. A checkpoint can carry over between experiments or disappear
+with another workload. Do not infer a cold-start benefit from warm runs.
+
+## Check voice delivery offline
+
+For a functional check without timing, run
+`node core/scripts/evaluate-voice-delivery.cjs --fidelity`. Both fixed splits
+pair the same six completed synthetic receipts with two acceptance rules.
+Completion alone admits all six. Exact spoken choice, revised duration,
+remaining items and card order admit only the intact receipt. Each split
+also rejects a contradictory stream without resubmission. These injected
+faults exercise the evaluation rule and actual channel projection. They
+cannot estimate the error rate of a model or assess its reasoning.
+
+For the separate transport and interruption study, run
+`node core/scripts/evaluate-voice-delivery.cjs` from the repository root.
+Two synthetic replies exercise the actual Hermes transport against injected
+events and terminal receipts. Each split tests eight cuts, including one
+complete stream. The control projects the received prefix alone. The
+candidate uses existing verified suffix reconciliation. Both altered speech
+and altered written data must be rejected, including a newline change.
+A second read of a rejected identity must issue no new submission.
+
+The JSON also reports process CPU, peak resident memory and software dispatch
+latency for twenty interruptions during a pending local layout. Synthetic
+signals bypass capture, recognition, acoustic playback and human timing.
+This test measures neither transcription accuracy nor synthesis quality.
+Use the paired recognition evaluator for transcription. Live comparisons
+require queue admission and separate checks of spoken facts, visible order,
+useful audio and completed playback. Keep live receipts outside Git.

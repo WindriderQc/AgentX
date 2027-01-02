@@ -149,7 +149,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const board = window.DisplayBoard.createScreen({ text: el('conversationBoard'), visual: el('conversationVisual') }, { secrets: !family, space: family ? 'family' : 'personal',
     getLanguage: () => language.value, microphoneActive: () => Boolean(conversation.audio) });
   const companion = family ? null : window.NestorPresentationCompanion?.create({ host: app.querySelector('.conversation-live'),
-    board, api, base: sessionBase, getSession: () => conversation.session });
+    board, api, base: sessionBase, localOnly: runtime?.nativeExplicitInputOnly === true, getSession: () => conversation.session });
   // "Agrandis", "ferme", "suivant"… act on Nestor's content workspace without a turn. Famille has no such workspace.
   const screenWords = family ? null : window.NestorScreenCommandsEditor?.mount({ host: app.querySelector('.page-presentation-actions'), api });
   let idlePhotos = null;
@@ -389,13 +389,13 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     const preference = language.value;
     const turnLanguage = NestorSpeech.turnSpeechLanguage(text, '', preference, session.defaultLanguage);
     turnId ||= crypto.randomUUID();
-    const presentationCompanion = companion?.begin(session, turnId) === true;
+    const presentationCompanion = companion?.begin(session, turnId, inputChannel) === true;
     personalNotes.show(null);
     activeBrowserTurn = turnId; activity('turn'); brain.cancel(); turnSpeaker = null; readerPresence?.clear();
-    // The message that starts this turn was just added: its path is drawn under it.
     if (workflow) { const asked = [...transcript.querySelectorAll('.conversation-message.user:not([data-turn])')].at(-1); if (asked) asked.dataset.turn = turnId; }
     workflow?.begin(session.sessionId, turnId, inputChannel);
     const writing = ConversationWritten.stream(), presentedPages = new Set(), replyView = board.beginReply?.();
+    const cards = window.NestorReplyOverview?.stage?.(!family && session.backend === 'hermes' && inputChannel === 'voice', block => show(block, replyView));
     const current = () => !signal.aborted && !interruptedTurns.has(turnId)
       && activeBrowserTurn === turnId && conversation.session?.sessionId === session.sessionId;
     const showExplicitImage = (block, plan) => current() && family && !session.ephemeral
@@ -483,7 +483,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       }
       if (event.type === 'tools') { showTools(event.evidence); activity('tools', { count: event.evidence?.receipts?.length || 1 }); }
       if (event.type === 'scene' && !interruptedTurns.has(turnId)) activity('scene', { scene: event.scene });
-      if (event.type === 'show' && (family ? current() : !interruptedTurns.has(turnId))) {
+      if (event.type === 'show' && current() && !cards?.hold(event.block)) {
         if (event.block?.presentation === 'illustration') { if (framed) window.IllustratedFrame?.show(event.block); }
         else {
           if (event.block?.kind === 'page') presentedPages.add(event.block.body);
@@ -511,7 +511,6 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         partial.dataset.turn = turnId;
         if (!partial._writtenTurn) partial.textContent = answer; onDelta(event.delta, event.language); activity('delta', { size: event.delta.length });
       }
-      // A screen block can take time to stream. Speak the preceding summary now.
       if (['say_boundary', 'say_end'].includes(event.type) && !interruptedTurns.has(turnId)) onSayEnd?.();
       if (event.type === 'done') { result = event.data; if (inputChannel === 'voice') profileTest?.turn(space, turnId, result); showPageBlocks(result.display); if (result.familyDrawing && current()) (result.display || []).forEach(block => showExplicitImage(block)); if (ConversationWritten.valid(result.written)) showWritten({ written: result.written, display: result.display }); activity('done', { sessionId: session.sessionId, traceId: event.data?.traceId }); if (!workAccepted && !session.ephemeral && !result.familyDrawing) void brain.follow(session.sessionId, event.data?.traceId).then(review => workflow?.review(turnId, review, session.sessionId)); if (!session.ephemeral) void work?.poll(); }
     };
@@ -525,18 +524,18 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       }
       if (!result?.reply && pending.trim()) consume(pending);
       if (!result?.reply) throw new Error('The reply was interrupted. Start again when ready.');
-      if (current()) replyView?.complete(result);
+      if (current() && cards?.publish(result) === false) replyView?.failed();
+      else if (current()) companion ? companion.complete(replyView, result) : replyView?.complete(result);
       if (!session.ephemeral) void recap?.refresh(session.sessionId);
       personalNotes.show(result.continuity?.personal);
       if (current()) attribution.receive(turnId, result, turnLanguage, sessionBase + '/' + encodeURIComponent(session.sessionId));
       showTools(result.tools);
       showExecution(result);
-      // The agent consulted a team member (#41): its answer is collected and said like a member's late reply.
       if (result.consult) void followMember(session, result.consult.turnId, result.consult.speaker);
       return received({ ...result.reply, sound: result.sound, ...(family && current() && result.handoff === 'forge-3d' && { handoff: result.handoff }) });
     } catch (error) {
       await reader.cancel().catch(() => {});
-      if (current()) readerPresence?.clear();
+      if (current()) { readerPresence?.clear(); replyView?.failed(); }
       const saved = await recoverReply(error.reportedError, answer);
       if (saved) return received(saved);
       activity('execution-interrupted'); workflow?.stream(turnId, { type: signal.aborted ? 'interrupted' : 'error' }); throw error;
@@ -637,7 +636,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const voiceHost = el('conversationPresence');
   const caption = family && ConversationSettings.liveCaption({ status: el('conversationStatus'), current: () => conversation, french: () => language.value !== 'en' });
   const conversation = new NestorConversation.Conversation({
-    recoverCapture: true, repairConversation: family, naturalFamilySpeech: family, microphoneIntent: rememberVoiceIntent,
+    recoverCapture: true, repairConversation: family ? true : 'personal', naturalFamilySpeech: family, microphoneIntent: rememberVoiceIntent,
     // Nestor can think for a long time. Past this silence he says one neutral phrase, unless a notice already spoke.
     // The same in both spaces: what differs between them is access, not how a wait sounds.
     holdingDelayMs: 5000, holdingYieldsToNotice: true,
@@ -645,9 +644,9 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     canReopenDevice: family && ConversationSettings.canReopenFamilyDevice, selectedInputDevice: () => window.AgentXVoiceSettings?.inputDevice('family'),
     canResumeRecognition: () => !voiceHost.isConnected || !microphoneWanted ? null : !document.hidden && navigator.onLine !== false,
     requestPolicy: requestPrivacy, prepareTurnSession: sessions.prepare,
-    readyToSpeak: () => avatar?.ready,
-    openAudio: (signal, onError, options) => NestorConversation.openAudio(signal, onError, { ...options, captureScope: family ? 'family' : 'personal', observeSpeech: true,
-      onPlaybackMetrics: metrics => { lastPlaybackMetrics = metrics; voiceHealth.segment(metrics); renderVoiceNotice(); } }).then(audio => speechFallback.wrapAudio(audio)), createSession: sessions.start, message, turn: streamedTurn,
+    readyToSpeak: family ? () => avatar?.ready : undefined, earlyClause: !family, onVoiceEvidence: family ? undefined : window.onPersonalVoiceEvidence,
+    openAudio: (signal, onError, options) => NestorConversation.openAudio(signal, onError, { ...options, captureScope: family ? 'family' : 'personal', observeSpeech: true, onGap: ms => conversation.repairs?.observe('gap', conversation.activeTurn, { ms }),
+      onPlaybackMetrics: metrics => { conversation.repairs?.observe('segment', conversation.activeTurn, { ms: metrics.buffer_gap_ms, count: metrics.buffer_gaps }); lastPlaybackMetrics = metrics; voiceHealth.segment(metrics); renderVoiceNotice(); } }).then(audio => speechFallback.wrapAudio(audio)), createSession: sessions.start, message, turn: streamedTurn,
     speechText: (...args) => silentTurn === conversation.activeTurn?.id ? '' : NestorSpeech.speechText(...args),
     async interrupt(session, turnId, signal, { stop = false } = {}) {
       if (!session?.sessionId) return;

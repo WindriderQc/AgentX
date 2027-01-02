@@ -58,7 +58,7 @@ test('a replaced step aborts pending synthesis and an already cancelled phrase n
 test('embedded guides wait until visible and idle, and questions never resume them automatically', () => {
   const calls = [];
   const view = { tour: { conversation: busy => calls.push(['busy', busy]), play: () => calls.push(['play']) } };
-  const guide = bindConversation(view, { embedded: true });
+  const guide = bindConversation(Object.assign(view, { getAttribute: () => 'overview,services' }), { embedded: true });
   assert.deepEqual(calls, [['busy', true]]);
   guide.update({ visible: true, busy: true });
   assert.equal(calls.some(row => row[0] === 'play'), false);
@@ -87,7 +87,7 @@ test('a browser autoplay lock opens no synthesis request and a later gesture can
 test('a question during frame startup cancels its pending automatic start', () => {
   const calls = [];
   const view = { tour: { conversation() {}, play: () => calls.push('play') } };
-  const guide = bindConversation(view, { embedded: true });
+  const guide = bindConversation(Object.assign(view, { getAttribute: () => 'overview,services' }), { embedded: true });
   guide.pause(); guide.update({ visible: true, busy: false });
   assert.deepEqual(calls, []);
 });
@@ -95,7 +95,7 @@ test('a question during frame startup cancels its pending automatic start', () =
 test('asynchronous composition mounts bind their tour before narration and never restart after an answer', () => {
   const view = new EventTarget(), calls = [];
   whenTourReady(view, () => {
-    const guide = bindConversation(view, { embedded: true });
+    const guide = bindConversation(Object.assign(view, { getAttribute: () => 'overview,services' }), { embedded: true });
     guide.update({ visible: true, busy: false });
     calls.push('narrator');
     view.guide = guide;
@@ -122,4 +122,18 @@ test('silent ambient playback is an explicit, bounded ecosystem option', () => {
   assert.deepEqual(diskx.checkQuery({ app: 'ecosystem', voice: 'off' }), { app: 'ecosystem', voice: 'off' });
   assert.throws(() => diskx.checkQuery({ app: 'ecosystem', voice: 'custom' }));
   assert.throws(() => diskx.checkQuery({ voice: 'off' }));
+});
+
+test('plain arrival stays paused until the visitor requests a tour', () => {
+  for (const embedded of [true, false]) {
+    let playing = true;
+    const guide = bindConversation({ tour: { play() { playing = true; }, pause() { playing = false; } } }, { embedded });
+    assert.equal(playing, false);
+    guide.update({ visible: true, busy: true });
+    assert.equal(guide.start(), false);
+    guide.update({ visible: true, busy: false });
+    assert.equal(playing, false);
+    assert.equal(guide.start(), true);
+    assert.equal(playing, true);
+  }
 });

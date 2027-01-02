@@ -108,6 +108,38 @@
     return String(text || '').replace(/\bMEDIA:\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s<>]+)/g, '').trim();
   }
 
+  // A dotted number can be the answer itself. Look for an adjacent numbered
+  // line before interpreting it as markup. A closing parenthesis is explicit.
+  const listMarker = /^[ \t]*\d{1,3}[.)][ \t]+(?=\S)/gm;
+  const numberedLine = /^[ \t]*\d{1,3}[.)][ \t]+\S/;
+  function cleanListMarker(marker, offset, body) {
+    if (marker.includes(')')) return '';
+    const prev = body.lastIndexOf('\n', offset - 2) + 1;
+    const next = body.indexOf('\n', offset);
+    if (offset > 0 && numberedLine.test(body.slice(prev, offset))) return '';
+    if (next >= 0 && numberedLine.test(body.slice(next + 1))) return '';
+    return marker;
+  }
+
+  // Keep the lookahead across deltas, even when one list item forms a full
+  // sentence. The final flush still speaks an ambiguous standalone answer.
+  function speechListStream() {
+    let nextMarker = null;
+    return function prepare(text) {
+      const marker = numberedLine.exec(text)?.[0];
+      const continued = Boolean(marker && nextMarker === marker);
+      nextMarker = null;
+      if (!marker) return text;
+      const lineEnd = text.indexOf('\n');
+      if (lineEnd >= 0) {
+        const rest = text.slice(lineEnd + 1);
+        if (!continued && /^[ \t]*\d{0,3}[.)]?[ \t]*$/.test(rest) && text.length <= 240) return null;
+        nextMarker = numberedLine.exec(rest)?.[0];
+      }
+      return continued || nextMarker ? text.replace(/^[ \t]*\d{1,3}[.)][ \t]+/, '') : text;
+    };
+  }
+
   // Presentation-only cleanup at the speech boundary. Never rewrite the stored
   // reply, translate technical identifiers, or remove ordinary words (e.g. chouette).
   function speechText(text, { readAloud = false } = {}) {
@@ -139,7 +171,7 @@
       .replace(/(\*\*|__)(\S(?:[\s\S]*?\S)?)\1/g, '$2')
       .replace(/(^|\s)([*_])(\S(?:[^\n]*?\S)?)\2(?=\s|[.,!?;:]|$)/g, '$1$3')
       .replace(/^[ \t]*(?:#{1,6}\s+|>\s+|[-*•]\s+)/gm, '')
-      .replace(/^[ \t]*\d{1,3}[.)][ \t]+(?=\S)/gm, '')
+      .replace(listMarker, cleanListMarker)
       .replace(/[ \t]{2,}/g, ' ')
       .trim();
   }
@@ -207,6 +239,47 @@
     return text.replace(/([.!?\n])(?:[ \t]*[»”"])+(?=\s|$|[.!?,;:])/g, '$1').trim();
   }
 
+  function nextSpeechChunkLength(pending, first = false, earlyClause = false) {
+    // Media paths stay whole for the final speech cleanup, including quoted
+    // paths containing punctuation or spaces. Never stream their fragments.
+    const mediaAt = pending.search(/\bMEDIA:/);
+    const text = mediaAt < 0 ? pending : pending.slice(0, mediaAt);
+    const minimum = first ? 1 : 35, maximum = 240;
+    const abbreviation = /\b(?:M|Mme|Mlle|Mr|Mrs|Ms|Dr|Dre|Pr|Prof|St|Ste|etc|e\.g|i\.e)\.$/i;
+    // A period needs following whitespace: at a token boundary it may still
+    // become a decimal or a URL. Closing quotes/Markdown belong to the clause.
+    const boundaries = /[;:—](?=[ \t])|[.!?]+(?:[ \t]*["'»”’)*_])*(?:\s+|$)/g;
+    for (const match of text.matchAll(boundaries)) {
+      if (/[;:—]/.test(match[0][0]) && !(first && earlyClause && canSpeakOpening(text, match.index))) continue;
+      const punctuationEnd = match.index + match[0].search(/["'»”’)*_\s]|$/);
+      if (text[match.index] === '.') {
+        if (!/\s/.test(match[0]) || abbreviation.test(text.slice(0, punctuationEnd))) continue;
+        if (/(?:^|\s)\p{L}\.$/u.test(text.slice(0, punctuationEnd))) continue;
+        if (/(?:^|\n)[ \t]*\d{1,3}\.$/.test(text.slice(0, punctuationEnd))) continue;
+      }
+      const end = match.index + match[0].length;
+      if (end > maximum) break;
+      const clause = text.slice(0, end);
+      if (['**', '__', '`'].some(marker => clause.split(marker).length % 2 === 0)) continue;
+      if (end >= minimum) return end;
+    }
+    // Long unpunctuated prose cannot postpone speech indefinitely. Prefer a
+    // word boundary and retain the tail for the next delta or final flush.
+    if (text.length > maximum) {
+      const end = speechWordBoundary(text, maximum);
+      if (end > 0) return end + 1;
+    }
+    return 0;
+  }
+
+  // A natural pause can release the opening while the sentence is still streaming.
+  function canSpeakOpening(text, index) {
+    const prefix = text.slice(0, index);
+    if (index < 36 || !/\p{L}/u.test(prefix) || /[\n|<>\x60()[\]{}]/.test(prefix)) return false;
+    if (/(?:https?:\/\/|www\.|\bMEDIA:)/i.test(prefix) || /\d\s*$/.test(prefix)) return false;
+    return !/^[ \t]*\d{1,3}[.)]\s/.test(prefix) && prefix.trim().split(/\s+/).length >= 6;
+  }
+
   // A unit may still be in the next streaming delta. Keep the preceding
   // numeric word with it whenever there is an earlier space to split at.
   const trailingValue = new RegExp(' (?:[+−-]|' + measurement.source + ')$', 'u');
@@ -262,6 +335,8 @@
     turnSpeechLanguage,
     speechText,
     synthesisText,
+    speechListStream,
+    nextSpeechChunkLength,
     speechWordBoundary,
     splitSpeechText,
     withoutMediaReferences,

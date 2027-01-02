@@ -321,6 +321,27 @@ test('inconsistent final output refuses success without repeating already stream
   assert.equal(f.calls.length, count);
 });
 
+test('voice mismatch locates spoken and displayed changes without weakening receipt checks or replaying', async () => {
+  const streamText = 'On part. <show kind="list" title="Sac">- Lampe\n- Jumelles</show>';
+  for (const [output, sameSpeech, sameDisplay] of [
+    [streamText.replace('Lampe', 'Gourde'), true, false],
+    [streamText.replace('On part.', 'On reste.'), false, true],
+    [streamText.replace('\n', '\n\n'), true, false]
+  ]) {
+    const f = fixture({ fetch: path => path === '/v1/runs' ? reply({ run_id: 'run_synthetic' })
+      : path.endsWith('/events') ? stream([{ event: 'message.delta', delta: streamText }]) : reply(completed({ output })) });
+    f.request.channel = 'voice';
+    await assert.rejects(f.run(f.request), { code: 'HERMES_OUTPUT_MISMATCH' });
+    const evidence = f.saved().deliveryComparison;
+    assert.equal(evidence.sameSpeech, sameSpeech);
+    assert.equal(evidence.sameDisplay, sameDisplay);
+    assert.equal(evidence.stream.blocks, 1);
+    assert.doesNotMatch(JSON.stringify(evidence), /Lampe|Sac|Gourde|Jumelles|part\./);
+    await assert.rejects(f.run(f.request), { code: 'HERMES_OUTPUT_MISMATCH' });
+    assert.equal(f.calls.filter(call => call.method === 'POST').length, 1);
+  }
+});
+
 test('native boundary whitespace normalization still delivers the complete final suffix', async () => {
   for (const [prefix, output, expected] of [
     ['\n\nBonjour', 'Bonjour!', '\n\nBonjour!'],

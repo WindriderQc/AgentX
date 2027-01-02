@@ -103,4 +103,4 @@ async function mediaDelivery(http, state, receipt, { signal, youtubeEnabled, sou
   } catch { return null; } // Normal dialogue survives malformed native evidence.
 }
 
-module.exports = { mediaDelivery };
+module.exports = { mediaDelivery, nativeContent, failed };

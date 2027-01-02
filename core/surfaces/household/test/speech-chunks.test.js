@@ -73,3 +73,17 @@ test('quoted media references and their tail wait for final sanitation without l
   assert.deepEqual(result.chunks, [intro.trim()]);
   assert.equal(result.pending, ' ' + media);
 });
+
+test('an early opening needs a natural break and enough words, and preserves every character', () => {
+  const lead = 'Au milieu de la forêt se trouvait un refuge :';
+  const rest = ' une cabane en rondins qui avait résisté aux tempêtes.';
+  assert.equal(nextLength(lead, true, true), 0);
+  assert.equal(nextLength(lead + ' ', true, true), lead.length);
+  assert.equal(nextLength(lead + rest, true, true), lead.length);
+  assert.equal(nextLength(lead + rest, false, true), 0);
+  assert.equal(nextLength(lead + rest, true), 0);
+  for (const text of ['Le résultat : ', 'Voici une mesure exactement égale à 123 : ',
+    'Un lien pour vérifier le résultat https://example.org/a; ', 'Voici un texte technique avec une balise `sample : ']) {
+    assert.equal(nextLength(text, true, true), 0);
+  }
+});

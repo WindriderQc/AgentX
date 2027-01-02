@@ -4101,6 +4101,27 @@
       "description": "Autorise le relais de conversation requis par le profil Hermes de Famille.",
       "fallback": "false"
     },
+    "HOUSEHOLD_HERMES_VOICE_PRIORITY": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "Permet au gardien local de répondre sans outils dans Nestor personnel. Avec la disposition locale et l’historique autorisés, il peut reprendre jusqu’à deux échanges vérifiés. Nécessite un gardien configuré, le relais de conversation et la saisie explicite.",
+      "fallback": "false"
+    },
+    "HOUSEHOLD_SPOKEN_RELAY_HOST": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "Sélectionne le serveur vocal de secours parmi les serveurs locaux autorisés par la politique de continuité."
+    },
     "HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY": {
       "services": [
         "core"

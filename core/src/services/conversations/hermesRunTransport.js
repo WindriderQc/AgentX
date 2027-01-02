@@ -102,7 +102,15 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
         && matchingPrefix(observed.output, delivery.streamed, delivery.interimEnd) === null) {
       if (await policy.confirmVoiceDelivery?.(http, state, observed, delivery.streamed)) {
         completed.deliveryProof = 'native_voice_turn';
-      } else completed.deliveryError = MISMATCH;
+      } else {
+        completed.deliveryError = MISMATCH;
+        if (state.channel === 'voice') completed.deliveryComparison =
+          require('./hermesVoiceDelivery').compareChannels(delivery, observed.output);
+      }
+    }
+    if (state.ecosystemNarration && delivery?.receipts?.length && !completed.deliveryError && policy.verifiedCounts) {
+      const facts = await policy.verifiedCounts(http, { ...state, toolReceipts: delivery.receipts }, observed, request.signal);
+      if (facts) completed.ecosystemCounts = facts;
     }
     const usage = recordUsage && hermesUsageReceipt(completed, config.url);
     if (usage) completed.pendingUsage = [...(completed.pendingUsage || []), usage];
@@ -185,7 +193,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
       const runtime = observed.runtime || {};
       const generatedAt = request.providerTiming?.firstOutputAt;
       if (phases && generatedAt >= requestedAt) phases.generating = generatedAt - requestedAt;
-      return { backend: 'hermes', text, sessionKey,
+      return { backend: 'hermes', text, sessionKey, ...(state.ecosystemCounts && { ecosystemCounts: state.ecosystemCounts }),
         metadata: { model: runtime.model || '', provider: runtime.provider || '', routingSource: policy.routingSource, runId: state.runId,
           // A custom provider can be the configured primary. A served pair alone cannot prove a fallback.
           usage: observed.usage || {}, ...(phases && { phases }) },
@@ -206,6 +214,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
     }
     if ((request.session.hermesRuntime?.pendingUsage?.length || 0) >= 1000) throw fault('Hermes usage receipts need reconciliation before another run.', 'HERMES_USAGE_BACKLOG');
     let state = await save(request, { key, sessionKey, ...prepared, turnId: request.turnId, requestText: request.text,
+      ...(request.ecosystemNarration && { ecosystemNarration: request.ecosystemNarration }),
       channel: request.channel || 'text', state: 'dispatching', startedAt: new Date().toISOString(),
       pendingUsage: request.session.hermesRuntime?.pendingUsage || [] });
     let settled = false, streamed = '';
@@ -256,7 +265,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
         if (type === 'tool.started') request.onActivity?.({ kind: 'tool', agentId: 'hermes', tool: String(event.tool || '').slice(0, 120) });
         if (type === 'tool.completed') request.onActivity?.({ kind: 'tool_result', agentId: 'hermes',
           tool: String(event.tool || '').slice(0, 120), status: event.error ? 'failed' : 'completed' });
-        if (type === 'tool.failed') deliveryReceipts = undefined;
+        if (type === 'tool.failed' || type === 'tool.denied' || type === 'tool.completed' && event.is_error) deliveryReceipts = undefined;
         if (type === 'tool.completed') {
           receipts.push({ tool: String(event.tool || '').slice(0, 120),
             status: event.error ? 'failed' : 'completed', runId: state.runId, authority: 'hermes' });
@@ -276,7 +285,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
       }, request.signal);
       approvals?.close();
       const observed = await status(state, request.signal);
-      await terminal(request, state, observed, true, { streamed, interimEnd }); settled = true;
+      await terminal(request, state, observed, true, { streamed, interimEnd, receipts: deliveryReceipts }); settled = true;
       const delivered = result(observed, request.session.hermesRuntime, streamed, receipts);
       // Only a newly observed, successful run can deliver an interactive result.
       // Neither replay nor stop/recovery can issue the action again.
@@ -310,6 +319,13 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
     active.set(id, request);
     try { return await run(request); }
     finally { if (active.get(id) === request) active.delete(id); }
+  };
+  // The resident may still own work between generations. Never forward the
+  // health document, its platform details or another session's run identity.
+  transport.hasActiveRuns = async signal => {
+    const health = await json('/health/detailed', { signal });
+    const count = health?.api_server?.active_runs;
+    return health?.platform === 'hermes-agent' && Number.isSafeInteger(count) && count > 0;
   };
   // /v1/models advertises the assistant name. The native picker reports the configured model.
   transport.configuredProfile = async signal => {

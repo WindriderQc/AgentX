@@ -59,11 +59,24 @@ conversation offered for that task. The same policy covers retries and worker
 callbacks. A lost admission with an older enriched payload needs native
 reconciliation. Stored user preferences are preserved.
 
-On the personal surface the browser still submits its screen fields. In this mode the turn skips
-intake of the selected card and the ArtX observation, and also skips starting
-the local contextual collaborator and contextual illustration sampler. The
-browser can still display material that Core opens directly. The opt-in
-switch and image preferences can be present while contextual work is skipped.
+On the personal surface the browser still submits its screen fields. Core skips
+automatic intake of the selected card and ArtX observation, model-based
+collaboration and contextual illustration sampling. The opt-in switch can
+group verified personal voice cards locally. The layout and current selection
+stay outside the Hermes request and collaboration reader. Core can still open
+material directly. Ordinary list, table and text cards from personal Hermes
+voice wait for a matching complete written reply. Speech can start earlier.
+
+The [optional local voice relay](AGENTS_AND_VOICE.md) can use a bounded
+read of completed personal turns when history and local layout are enabled.
+The explicit Hermes request stays unchanged. A relay correction is local
+to Core and does not enter native history on return.
+
+A rejected voice receipt still fails the turn. The delivery comparison records
+lengths, the common prefix length, channel counts and equality flags when
+bounded projection succeeds. Oversized or unparseable data yields only sizes.
+These diagnostics contain no snippets and never authorize replay. An unchanged
+spoken channel cannot establish that displayed details agree.
 [Contextual presentation](CONTEXTUAL_PRESENTATION.md) · [ArtX](ARTX.md)
 
 For personal voice turns, Core supplies a fixed, per-request style instruction

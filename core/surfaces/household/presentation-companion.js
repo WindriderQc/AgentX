@@ -54,7 +54,9 @@ function registerPresentationCompanion({ router, conversations, inference, catal
   router.get('/private/sessions/:sessionId/companion/:turnId', async (req, res) => {
     try {
       await sessionFor(req); res.set('Cache-Control', 'private, no-store');
-      return envelope(res, { ...companion.read(req.params.sessionId, req.params.turnId),
+      const { id, revision, ordinal } = req.query || {};
+      const ref = ordinal === undefined ? null : { id, revision, ordinal: Number(ordinal) };
+      return envelope(res, { ...companion.read(req.params.sessionId, req.params.turnId, ref),
         illustration: illustration?.read(req.params.sessionId, req.params.turnId) });
     } catch (error) { return fail(res, error.statusCode || 503, 'Presentation companion unavailable.'); }
   });
@@ -71,6 +73,13 @@ function registerPresentationCompanion({ router, conversations, inference, catal
   });
   return {
     preferences: illustration && { service: illustration.settings, onSaved: illustration.onSaved },
+    beginLocal({ session, body, turnId, signal, text }) {
+      illustration?.drop(session.sessionId);
+      return companion.begin({ sessionId: session.sessionId, turnId, signal, localOnly: true,
+        enabled: eligible(session) && body.presentationCompanion === true && body.channel === 'voice',
+        paused: body.presentationPinned === true,
+        vertical: /\b(?:en dessous|sous le tableau|l.un sous l.autre|below|underneath)\b/iu.test(text) });
+    },
     begin({ session, enabled, ...input }) {
       const turn = companion.begin({ ...input, sessionId: session.sessionId, enabled: enabled === true && eligible(session) });
       if (!turn) { illustration?.drop(session.sessionId); return null; }

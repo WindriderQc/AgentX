@@ -140,10 +140,16 @@ function pipelineCounts(result, tasks) {
       issueCode: contract.issueCode
     };
   }
+  const data = result.body.data;
+  const aggregate = require('./pipeline-aggregate').pipelineAggregate(data, PIPELINE_STATUSES);
+  if (aggregate) return aggregate;
+  const legacy = data.summary === undefined && data.evidence === undefined;
   for (const task of tasks) {
     const status = String(task?.status || 'unknown');
     if (/^[a-z][a-z0-9_-]{0,39}$/i.test(status)) counts[status] = (counts[status] || 0) + 1;
   }
+  if (!legacy) return { counts, complete: false, basis: 'unverified status aggregation, page rows only',
+    issueCode: 'PIPELINE_COUNTS_UNVERIFIED' };
   return {
     counts,
     complete: contract.count < PIPELINE_LIST_LIMIT,
@@ -547,8 +553,8 @@ async function buildAgentOpsProjection(options = {}) {
     action: { kind: 'inspect-automation', targetId: item.id },
   });
   const blocked = activeTasks.filter((task) => task.status === 'blocked');
-  if (blocked.length) warnings.push({
-    id: 'blocked-work', type: 'blocked-work', severity: 'warning', title: `${blocked.length} pipeline item${blocked.length === 1 ? '' : 's'} blocked`,
+  if (counts.blocked) warnings.push({
+    id: 'blocked-work', type: 'blocked-work', severity: 'warning', title: `${counts.blocked} pipeline item${counts.blocked === 1 ? '' : 's'} blocked`,
     detail: blocked.slice(0, 3).map((task) => `#${task.pipelineId} ${task.title}`).join(' · '),
     impact: 'Delivery is waiting on evidence, authority, or an external condition.', source: 'Mongo pipeline',
     action: { kind: 'open-preset', tab: 'work', preset: 'work:blocked' },
@@ -592,8 +598,8 @@ async function buildAgentOpsProjection(options = {}) {
       observedAgents,
       automations: automations.length,
       observedAutomations,
-      openWork: activeTasks.length,
-      blockedWork: blocked.length,
+      openWork: [...PIPELINE_ACTIVE_STATUSES].reduce((sum, status) => sum + counts[status], 0),
+      blockedWork: counts.blocked,
     },
     coverage: {
       agents: { registered: agents.length, observed: observedAgents, runtimeUnobserved: agents.filter((agent) => agent.status === 'unobserved').length },
@@ -623,6 +629,8 @@ async function buildAgentOpsProjection(options = {}) {
       counts,
       countsComplete: pipelineCountEvidence.complete,
       countsBasis: pipelineCountEvidence.basis,
+      countsObservedAt: pipelineCountEvidence.observedAt,
+      rowsComplete: pipelineCountEvidence.rowsComplete ?? pipelineCountEvidence.complete,
       countScope: 'all pipeline statuses',
       active: activeTasks,
       recent: tasks.slice().sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).slice(0, 50)

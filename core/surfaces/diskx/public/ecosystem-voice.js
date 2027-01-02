@@ -43,7 +43,9 @@
     };
   }
   function bindConversation(view, { embedded = false } = {}) {
-    let context = { visible: !embedded, busy: false }, startPending = embedded;
+    let context = { visible: !embedded, busy: false }, startPending = embedded && !!view.getAttribute?.('play');
+    // GraphysX starts a voiced tour at mount. Pause before installing the narrator.
+    if (!view.getAttribute?.('play')) view.tour?.pause?.();
     function update(next) {
       context = { visible: next?.visible === true, busy: next?.busy === true };
       view.tour?.conversation?.(!context.visible || context.busy);
@@ -54,6 +56,12 @@
     update(context);
     return Object.freeze({
       update,
+      start() {
+        if (!context.visible || context.busy || !view.tour) return false;
+        startPending = false;
+        view.tour.play();
+        return true;
+      },
       pause() { startPending = false; view.tour?.conversation?.(true); if (context.visible && !context.busy) view.tour?.conversation?.(false); }
     });
   }
@@ -86,7 +94,11 @@
       try { root.parent.addEventListener('persona-presence', parentPresence); root.parent.addEventListener('nestor-question-start', parentQuestion); } catch { /* another origin cannot coordinate this view */ }
     }
     root.AgentXEcosystemConversation = Object.freeze({
-      update(next) { latest = next; controller?.update(next); },
+      update(next) {
+        latest = next; controller?.update(next);
+        const button = root.document.querySelector('#tour-welcome button');
+        if (button) button.disabled = !!latest.busy || !latest.visible;
+      },
       pause() { questionPending = true; controller?.pause(); }
     });
     root.customElements.whenDefined('agentx-ecosystem').then(() => {
@@ -98,6 +110,17 @@
         controller = bindConversation(view, { embedded: root.parent !== root });
         if (questionPending) controller.pause();
         controller.update(latest);
+        const welcome = root.document.getElementById('tour-welcome');
+        if (welcome && !view.getAttribute('play')) {
+          const begin = welcome.querySelector('button');
+          begin.disabled = !!latest.busy || !latest.visible;
+          begin.onclick = () => { if (controller.start()) welcome.hidden = true; };
+          view.addEventListener('ecosystem-scene-changed', () => {
+            if (view.state?.()?.presentation?.tour?.playing) welcome.hidden = true;
+          });
+          welcome.lastElementChild.onclick = () => { welcome.hidden = true; };
+          welcome.hidden = false;
+        }
         if (root.VoixAudio?.Speech) view.narrator = createNarrator();
       });
       root.addEventListener('pagehide', () => {

@@ -62,12 +62,19 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
     // A trusted surface can supply the human dialogue separately from a
     // structured decision made only by its primary. HTTP clients cannot
     // set this option. Both paths still need an interactive final message.
-    const dialogue = options.relayRequest || request;
+    let dialogue = options.relayRequest || request;
     if (!policy || (!options.taskRoute && !policy.models.includes(request.model))
       || !interactiveRequest(dialogue) || (dialogue !== request && (dialogue.mode !== request.mode
         || !interactiveRequest({ ...request, format: dialogue.format })))
       || options.benchmarkClaims || options.codingCapacity || options.reportAuthority || options.reportEscalation
       || options.contentRetention === 'ephemeral' || request.exclusiveHost || options.exclusiveHost) return null;
+    // A personal voice probe runs before native acceptance. No primary
+    // inference here: a null result leaves the original Hermes path intact.
+    const voice = options.voicePriority === true;
+    if (voice && (!options.requireOccupied || !options.directRelay || !options.relayHostKey
+        || options.observeOccupation || options.taskRoute || options.relayTools || options.familyInstructions
+        || request.model !== PRINCIPAL_MODEL_ALIAS || request.tools?.length || request.mode !== 'chat'
+        || request.messages.length !== 1 || dialogue !== request)) return null;
     const signal = options.signal;
     const family = Boolean(options.requireOccupied && options.familyInstructions && !options.observeOccupation);
     // Household shows attribution separately. External gateways still need the fallback notice.
@@ -80,6 +87,15 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
     }
     signal?.throwIfAborted();
     validate?.(request);
+    // Overlap the resident check with routing. A slow or malformed observation
+    // supplies no evidence. Only a fresh positive can cover a gap in GPU work.
+    const residentActive = () => {
+      if (!voice || typeof options.readResident !== 'function') return false;
+      const timeout = AbortSignal.timeout(160);
+      return boundedRead(() => options.readResident(signal ? AbortSignal.any([signal, timeout]) : timeout),
+        160, signal).then(value => value === true, () => false);
+    };
+    const initialResident = residentActive();
     let snapshot;
     // The gateway already resolved and authorized this exact routing snapshot.
     try { snapshot = options.routingSnapshot || await boundedRead(() => readSnapshot({ includeCatalog: false,
@@ -87,6 +103,7 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       if (!snapshot) throw new Error('routing read unavailable'); }
     catch (error) {
       if (signal?.aborted) throw error;
+      if (voice) return null;
       return unavailable('Core ne peut pas vérifier l’état du routage pour le moment.', 'routing_unavailable');
     }
     let target = options.primaryTarget || null;
@@ -95,7 +112,8 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       signal?.throwIfAborted();
       return familyHandoff.categoryOf(observed);
     };
-    let failure, executePrimary;
+    let voiceGuidance = '', clarification = null;
+    let failure, executePrimary, residentBusy = false, continuingVoice = false, linkedVoice = false;
     let occupation = null;
     if (typeof options.observeOccupation === 'function') {
       occupation = { ...await options.observeOccupation() };
@@ -127,7 +145,43 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
         const category = await currentActivity();
         return statusResult(request, '', 'family_activity', null, familyHandoff.description(category, options.speechLanguage), category);
       }
-      if (typeof options.observeOccupation === 'function') {
+      if (voice) {
+        const generating = await currentActivity() === 'inference_active';
+        residentBusy = !generating && await initialResident;
+        signal?.throwIfAborted();
+        const busy = generating || residentBusy;
+        // This capability is supplied only by the trusted personal executor.
+        // Never attach the result to the original request or a native retry.
+        const recent = typeof options.readVoiceDialogue === 'function'
+          ? await boundedRead(() => options.readVoiceDialogue(busy), 120, signal).catch(() => null) : null;
+        signal?.throwIfAborted();
+        const history = recent?.history;
+        if (Array.isArray(history) && [2,4].includes(history.length) && history.every((m,i) =>
+          m?.role === (i % 2 ? 'assistant' : 'user') && typeof m.content === 'string' && m.content.length <= 2000)) {
+          dialogue = { ...request, messages: [...history, ...request.messages] };
+          if (recent.clarify === true || recent.clarifyTopic === true) {
+            clarification = recent.clarifyTopic ? 'topic' : 'list';
+          } else {
+            if (recent.corrected) voiceGuidance = 'La dernière correction de la personne remplace la valeur initiale. Donne la valeur actuelle.';
+            if (recent.otherTopic) voiceGuidance = 'La personne demande l’autre sujet. Réponds avec le sujet et la valeur corrigée du premier échange fourni. Le deuxième échange indique le sujet à écarter.';
+            if (recent.resolving) voiceGuidance += ' La personne précise la liste. Réponds à sa question précédente avec le nom demandé.';
+          }
+          linkedVoice = recent.keepLocal === true;
+          continuingVoice = !busy && linkedVoice;
+        }
+        if (!busy && !continuingVoice) return null;
+        const limit = nativeRelayLimit(dialogue.messages);
+        if (!busy && limit) return null;
+        if (limit) return statusResult(request, limit.text, limit.reason, null, limit.text);
+        if (clarification) {
+          const english = /\b(?:first|second|third|which|list)\b/i.test(request.messages[0].content)
+            && !/\b(?:le|la|du|les|liste)\b/i.test(request.messages[0].content);
+          if (clarification === 'topic') return statusResult(request, '', 'voice_topic_clarification', null,
+            english ? 'Which topic do you mean?' : 'Tu parles de quel sujet ?');
+          return statusResult(request, '', 'voice_list_clarification', null,
+            english ? 'Which list do you mean?' : 'De quelle liste parles-tu ?');
+        }
+      } else if (typeof options.observeOccupation === 'function') {
         failure = { code: 'NATIVE_WORK_ACTIVE' };
       } else {
         // Reserve an idle primary atomically. Its other resident models can
@@ -150,6 +204,7 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       }
     } catch (error) {
       if (signal?.aborted || !safeRefusal(error)) throw error;
+      if (voice) return null;
       failure = error;
     }
     const unavailableRelay = options.allowUnavailable === true && !options.observeOccupation
@@ -166,8 +221,8 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       if (preferred.action === 'primary') return requireResult(preferred.result);
       failure = preferred.error;
     }
-    const occupied = Boolean(occupation || safeOccupation(failure?.failure));
-    const primaryRefusal = occupation ? null : { code: failure.code,
+    const occupied = voice || Boolean(occupation || safeOccupation(failure?.failure));
+    const primaryRefusal = voice || occupation ? null : { code: failure.code,
       ...(failure.failure?.cause && { cause: failure.failure.cause }) };
     // The refusal proves this turn was not dispatched. Other owners retain
     // their original in-flight work, including an uncertain outcome.
@@ -183,7 +238,7 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       const limit = nativeRelayLimit(dialogue.messages);
       if (limit) return statusResult(request, limit.text, limit.reason, null, limit.text);
     }
-    const reason = occupation ? (occupation.authority === 'hermes' ? 'hermes_active' : 'native_active') : reasonOf(failure);
+    const reason = voice ? (continuingVoice ? 'relay_followup' : residentBusy ? 'hermes_active' : 'primary_busy') : occupation ? (occupation.authority === 'hermes' ? 'hermes_active' : 'native_active') : reasonOf(failure);
     let familyCategory = family
       ? familyHandoff.categoryFor({ occupied, cause: primaryRefusal?.cause, holder: failure?.failure?.holder, reason }) : null;
     // A pre-dispatch claim can precede the native holder observation. This
@@ -197,7 +252,7 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
     const work = options.requireOccupied ? null : await boundedRead(readWork, 1500, signal).catch(() => null);
     signal?.throwIfAborted();
     const principalEndpoints = primaryHosts(snapshot, target);
-    const status = occupation ? 'Le travail demandé continue dans son exécution d’origine. Sa durée restante est inconnue.'
+    const status = voice ? '' : occupation ? 'Le travail demandé continue dans son exécution d’origine. Sa durée restante est inconnue.'
       : familyCategory ? familyHandoff.description(familyCategory, options.speechLanguage)
         : describe(failure, principalEndpoints, work);
     const visited = new Set(principalEndpoints.map(hostUrlKey));
@@ -232,10 +287,12 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       const notice = directReply ? ''
         : `Message automatique d’AgentX — Petit contretemps : Nestor passe en mode de secours local avec son gardien, avec un contexte récent réduit et sans outils d’action. ${status}`;
       const reduced = reducedRequest(dialogue, { ...policy, model: pin.model, directReply,
-        contextSize: Number(pin.contextSize), status: familyCategory === 'unknown' ? '' : status, presentation: options.relayPresentation, familyInstructions: options.familyInstructions,
+        contextSize: Number(pin.contextSize), status: familyCategory === 'unknown' ? '' : status, presentation: voiceGuidance
+          ? [options.relayPresentation, voiceGuidance].filter(Boolean).join('\n') : options.relayPresentation,
+        familyInstructions: options.familyInstructions,
         familyDialogue: options.familyDialogue, relayTools: options.relayTools });
       // A later resident pin can have a larger window. No call has been sent.
-      if (!reduced) { contextUnavailable = true; continue; }
+      if (!reduced || (voice && dialogue !== request && reduced.messages.length !== dialogue.messages.length + 1)) { contextUnavailable = true; continue; }
       const continuity = { state: 'backup', reason, limited: true, contextReduced: true,
         model: pin.model, hostKey, ...(familyCategory && { handoffCategory: familyCategory }), ...(primaryRefusal && { primaryRefusal }),
         ...(occupation && { relayFor: { authority: occupation.authority, runId: occupation.runId, sessionKey: occupation.sessionKey, turnId: occupation.turnId } }) };
@@ -248,10 +305,18 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
             return statusResult(request, 'Le travail natif a changé; reprends avec Nestor au prochain tour.', 'occupation_changed');
           }
         }
+        if (voice && !continuingVoice && await currentActivity() !== 'inference_active') {
+          const active = await residentActive();
+          signal?.throwIfAborted();
+          if (!active && !linkedVoice) return null;
+          // The principal can finish between checks without seeing the relay's last reply.
+          continuity.reason = routing.reason = active ? 'hermes_active' : 'relay_followup';
+        }
         const result = await execute(reduced, { signal, consumerContract: options.consumerContract, hostUrl,
+          ...(voice && { requireIdleHost: true }),
           degraded: routing, conversationContinuity: { ...continuity,
             lane: { role: 'conversation', mode: 'continuity', group: null, laneContext: Number(pin.contextSize) } },
-          retry: { enabled: false } });
+          retry: { enabled: false, ...(voice && { skipInteractiveWait: true }) } });
         const received = decorate(requireResult(result), { notice, continuity });
         if (options.relayTools && reduced.messages && options.requireOccupied) received.relayContinuation = require('./conversationRelayContinuation').createRelayContinuation({
           reduced, target, execute, options, hostUrl, routing, continuity, maxInputChars: policy.maxInputChars, observeFamilyOccupation, occupation, signal,

@@ -15,7 +15,7 @@ const busy = () => Object.assign(new Error('busy'), { code: 'BENCHMARK_CLAIM_ACT
 const response = model => ({ ok: true, status: 200, body: { model, message: { content: 'Réponse limitée' }, done: true },
   metadata: { model, options: { num_ctx: model === 'primary' ? 196608 : 32768 } } });
 
-function world({ role = false, raw, execute, readWork } = {}) {
+function world({ role = false, raw, execute, readWork, readActivity } = {}) {
   const snapshot = { hosts: { primary: PRIMARY, backup: BACKUP, cpu: CPU }, tasks: { daily_operator: {
     model: 'primary', hostUrl: PRIMARY, hostKey: 'primary', pinAligned: true, contextSize: 196608
   } } };
@@ -28,12 +28,108 @@ function world({ role = false, raw, execute, readWork } = {}) {
   const run = execute || jest.fn(async input => { if (input.model === 'primary') throw busy(); return response(input.model); });
   const readSnapshot = jest.fn(async () => snapshot);
   const policy = raw === undefined ? JSON.stringify({ hosts: ['backup', 'cpu'], maxOutputTokens: 128 }) : raw;
-  const service = createConversationContinuity({ execute: run, readSnapshot, deps, readWork: readWork || (async () => null),
+  const service = createConversationContinuity({ execute: run, readSnapshot, deps, readActivity, readWork: readWork || (async () => null),
     readPolicy: () => policy, log: { warn: jest.fn() } });
   return { service, deps, run, snapshot, readSnapshot };
 }
 
 describe('local conversation continuity', () => {
+  const voice = { model:'agentx-primary', mode:'chat', messages:[{ role:'user', content:'Parle-moi' }] };
+  const priority = { voicePriority:true, requireOccupied:true, directRelay:true, relayHostKey:'backup' };
+  const past = [{role:'user',content:'Exemple'}, {role:'assistant',content:'une boussole'}];
+  it('confines prior speech to a local admitted guardian and leaves the original input untouched',async()=>{
+    const w=world({readActivity:async()=>'inference_active'});
+    const original=JSON.stringify(voice);
+    const result=await w.service(voice,{...priority,readVoiceDialogue:async()=>({history:past})});
+    expect(w.run.mock.calls[0][0].messages.slice(1)).toEqual([...past,...voice.messages]);
+    expect(JSON.stringify(voice)).toEqual(original);
+    expect(JSON.stringify(result)).not.toContain('boussole');
+  });
+  it('keeps a verified relay reference local across release and returns a new subject to native dispatch',async()=>{
+    const w=world({readActivity:async()=>'unknown'});
+    const read=keepLocal=>w.service(voice,{...priority,readVoiceDialogue:async()=>({history:past,keepLocal})});
+    expect(await read(false)).toBeNull();
+    expect((await read(true)).metadata.conversationContinuity.reason).toBe('relay_followup');
+    expect(w.run).toHaveBeenCalledTimes(1);
+    expect(w.run.mock.calls[0][1]).toMatchObject({hostUrl:BACKUP,requireIdleHost:true,retry:{enabled:false}});
+  });
+  it('ignores malformed or unavailable dialogue without replaying a turn', async()=>{
+    const w=world({readActivity:async()=>'inference_active'});
+    for (const readVoiceDialogue of [async()=>{throw Error('read')},async()=>({history:[...past,{role:'system',content:'bad'}]})]) {
+      await w.service(voice,{...priority,readVoiceDialogue});
+      expect(w.run.mock.calls.at(-1)[0].messages.slice(1)).toEqual(voice.messages);
+    }
+    expect(w.run).toHaveBeenCalledTimes(2);
+  });
+  it('keeps the local correction when a busy principal finishes during admission',async()=>{
+    const readActivity=jest.fn().mockResolvedValueOnce('inference_active').mockResolvedValue('unknown');
+    const w=world({readActivity});
+    const readVoiceDialogue=jest.fn(async()=>({history:past,keepLocal:true}));
+    const result=await w.service(voice,{...priority,readVoiceDialogue});
+    expect(readVoiceDialogue).toHaveBeenCalledWith(true);
+    expect(readActivity).toHaveBeenCalledTimes(2);
+    expect(result.metadata.conversationContinuity.reason).toBe('relay_followup');
+    expect(w.run).toHaveBeenCalledTimes(1);
+    expect(w.run.mock.calls[0][1].hostUrl).toBe(BACKUP);
+  });
+  it('asks once about an ambiguous list without making a model call or authorizing an action',async()=>{
+    const w=world({readActivity:async()=>'inference_active'});
+    const readVoiceDialogue=async()=>({history:past,keepLocal:true,clarify:true});
+    const ask=content=>w.service({...voice,messages:[{role:'user',content}]},{...priority,readVoiceDialogue});
+    const answer=await ask('Le deuxième ?');
+    expect(answer.metadata.conversationContinuity.reason).toBe('voice_list_clarification');
+    expect(answer.body.message.content).toBe('De quelle liste parles-tu ?');
+    expect((await ask('Which second item?')).body.message.content).toBe('Which list do you mean?');
+    expect((await ask('Crée un ticket dans la pipeline')).metadata.conversationContinuity.reason).toBe('relay_write_unavailable');
+    expect(w.run).not.toHaveBeenCalled();
+  });
+  it('covers a resident still working between GPU generations with two positive observations',async()=>{
+    const w=world({readActivity:async()=>'unknown'});
+    const readResident=jest.fn(async signal=>!signal.aborted);
+    const result=await w.service(voice,{...priority,readResident});
+    expect(readResident).toHaveBeenCalledTimes(2);
+    expect(result.metadata.conversationContinuity).toMatchObject({state:'backup',reason:'hermes_active'});
+    expect(w.run).toHaveBeenCalledTimes(1);
+    expect(w.run.mock.calls[0][1]).toMatchObject({hostUrl:BACKUP,requireIdleHost:true,retry:{enabled:false}});
+    expect(w.run.mock.calls[0][1].readResident).toBeUndefined();
+  });
+  it('never infers active work from a failed, stale or non-boolean resident observation',async()=>{
+    for(const readResident of [async()=>1,async()=>{throw Error('offline')},
+        jest.fn().mockResolvedValueOnce(true).mockResolvedValue(false),()=>new Promise(()=>{})]){
+      const w=world({readActivity:async()=>'unknown'});
+      expect(await w.service(voice,{...priority,readResident})).toBeNull();
+      expect(w.run).not.toHaveBeenCalled();
+    }
+  });
+  it('checks principal activity twice and admits only an idle resident guardian for native voice', async () => {
+    const readActivity = jest.fn(async ()=>'inference_active');
+    const w = world({readActivity});
+    const result = await w.service(voice,priority);
+    expect(readActivity).toHaveBeenCalledTimes(2);
+    expect(w.run).toHaveBeenCalledTimes(1);
+    expect(w.run.mock.calls[0][1]).toMatchObject({hostUrl:BACKUP,requireIdleHost:true,retry:{enabled:false,skipInteractiveWait:true}});
+    expect(result.metadata.conversationContinuity).toMatchObject({state:'backup',reason:'primary_busy',limited:true});
+  });
+  it.each(['unknown','maintenance_active','workload_reserved','image_reserved'])('leaves %s activity to Hermes', async category => {
+    const w = world({readActivity:async()=>category});
+    expect(await w.service(voice,priority)).toBeNull();
+    expect(w.run).not.toHaveBeenCalled();
+  });
+  it('does not dispatch on vanished activity or an untrusted request', async () => {
+    const w=world({readActivity:jest.fn().mockResolvedValueOnce('inference_active').mockResolvedValue('unknown')});
+    expect(await w.service(voice,priority)).toBeNull();
+    expect(await w.service(request(),priority)).toBeNull();
+    expect(w.run).not.toHaveBeenCalled();
+  });
+  it('keeps an occupied guardian out of the queue and does not replay ambiguous work', async () => {
+    const w=world({readActivity:async()=>'inference_active',execute:jest.fn().mockRejectedValue(busy())});
+    expect((await w.service(voice,priority)).metadata.conversationContinuity.state).toBe('status_only');
+    expect(w.run).toHaveBeenCalledTimes(1);
+    w.run.mockRejectedValue(new Error('unknown delivery'));
+    await expect(w.service(voice,priority)).rejects.toThrow('unknown delivery');
+    expect(w.run).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps a turn-bound local tool offer on the principal when a backup serves the turn', async () => {
     const w = world();
     const offer = { definitions: [{ type: 'function', function: { name: 'scoped_action' } }], granted: false };

@@ -17,6 +17,7 @@
 .display-block-note { margin: 0; color: var(--soft); }
 .display-block-links { display: grid; gap: 6px; overflow-wrap: anywhere; }
 .display-block-links a { color: var(--cyan); }
+.display-block-mixed { display: grid; gap: .75rem; grid-template-columns: minmax(0, 1fr); }
 .display-block-table { overflow-x: auto; }
 .display-block-table table { border-collapse: collapse; font-size: .9rem; }
 .display-block-table th, .display-block-table td { padding: 6px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; }

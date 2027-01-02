@@ -113,4 +113,29 @@ async function confirmVoiceDelivery(http, state, receipt, streamed) {
   return spokenLines(rest.trimEnd()) === spokenLines(receipt.output.trim());
 }
 
-module.exports = { confirmVoiceDelivery, readVerifiedTurn };
+// Diagnostic only, after rejection. Keep neither a second copy of the
+// stream nor snippets/hashes. This never changes admission or delivery.
+function compareChannels({ streamed, interimEnd }, output) {
+  const left = streamed.slice(interimEnd || 0).trimStart(), right = output.trimStart();
+  const lengths = { streamLength: left.length, receiptLength: right.length, interimLength: interimEnd || 0 };
+  if (Math.max(left.length, right.length) > 32768) return { ...lengths, coverage: 'size_only' };
+  try {
+    const { createReplyChannels } = require('../voice/replyChannels');
+    const project = text => {
+      const channels = createReplyChannels({ allowLegacyReport: true });
+      channels.push(text);
+      const { say, display, written } = channels.end();
+      return { speech: say, display, order: written.segments.map(s => s.blockId || s.kind),
+        counts: { speechLength: say.length, blocks: display.length, partial: display.some(b => b.partial) } };
+    };
+    let common = 0;
+    while (common < left.length && left[common] === right[common]) common++;
+    const a = project(left), b = project(right);
+    return { ...lengths, coverage: 'voice_projection', common, stream: a.counts, receipt: b.counts,
+      sameSpeech: a.speech === b.speech, sameDisplay: JSON.stringify(a.display) === JSON.stringify(b.display),
+      sameOrder: JSON.stringify(a.order) === JSON.stringify(b.order),
+      whitespaceOnly: left.replace(/\s+/gu, ' ') === right.replace(/\s+/gu, ' ') };
+  } catch { return { ...lengths, coverage: 'size_only' }; }
+}
+
+module.exports = { confirmVoiceDelivery, readVerifiedTurn, compareChannels };

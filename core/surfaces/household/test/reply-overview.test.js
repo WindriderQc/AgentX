@@ -51,3 +51,32 @@ test('only an unambiguous complete group can rearrange retained cards', () => {
     assert.equal(sample.layout(), null, change.toString());
   }
 });
+
+test('staged cards wait for the terminal source and reject a conflicting prefix as a group', () => {
+  const { stage } = require('../public/reply-overview');
+  for (const change of ['valid', 'missing', 'conflict', 'failed', 'partial', 'gap', 'interrupted']) {
+    const published = [], queue = stage(true, block => published.push(block.id));
+    const { turn } = reply();
+    turn.display[0].kind = 'text';
+    for (const block of turn.display) assert.equal(queue.hold({ ...block }), true);
+    assert.deepEqual(published, []);
+    if (change === 'missing') turn.display.pop();
+    if (change === 'conflict') turn.display[0].body = 'changed';
+    if (change === 'failed') turn.outcome = 'failed';
+    if (change === 'partial') turn.display[1].partial = true;
+    if (change === 'gap') turn.written.gap = true;
+    if (change === 'interrupted') turn.interrupted = true;
+    assert.equal(queue.publish(turn), change === 'valid');
+    assert.deepEqual(published, change === 'valid' ? ['b1', 'b2'] : []);
+    assert.equal(queue.hold({ kind: 'page', id: 'page' }), false);
+    assert.equal(stage(false).hold(turn.display[0]), false);
+  }
+});
+
+test('offline fidelity separates a delivered answer from a correct decision in both splits', async () => {
+  const report = await require('../../../scripts/evaluate-voice-delivery.cjs').fidelity();
+  for (const split of ['search', 'holdout']) assert.deepEqual(report[split], {
+    completed: 6, accepted: 1, rejected: ['decision', 'duration', 'removal', 'order', 'omission'],
+    divergentReceipts: 1
+  });
+});

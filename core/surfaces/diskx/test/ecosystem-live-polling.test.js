@@ -13,11 +13,12 @@ function harness({ ready = true, supported = true, honorAbort = true, hidden = f
   const on = (events, name, fn) => { const list = events.get(name) || []; list.push(fn); events.set(name, list); };
   const off = (events, name, fn) => events.set(name, (events.get(name) || []).filter(item => item !== fn));
   const emit = (events, name, event = {}) => [...(events.get(name) || [])].forEach(fn => fn(event));
+  const highlight = { textContent: "" };
   const status = { hidden: true, textContent: '' };
   const view = { state: () => ({ presentation: ready ? { selection: null } : null }),
     addEventListener: (name, fn) => on(viewEvents, name, fn),
     ...(supported && { setLiveState(value) { rendered.push(value); return true; } }) };
-  const document = { hidden, querySelector: () => view, getElementById: () => status,
+  const document = { hidden, querySelector: () => view, getElementById: id => id === 'tour-highlight' ? highlight : status,
     addEventListener: (name, fn) => on(documentEvents, name, fn),
     removeEventListener: (name, fn) => off(documentEvents, name, fn) };
   const window = { frameElement: { getClientRects: () => frameVisible ? [{}] : [] },
@@ -42,7 +43,7 @@ function harness({ ready = true, supported = true, honorAbort = true, hidden = f
     .replace('export class PollingController', 'class PollingController');
   vm.runInContext(polling + '\nwindow.PollingController = PollingController;', context);
   vm.runInContext(fs.readFileSync(require.resolve('../public/ecosystem-live-page.js'), 'utf8'), context);
-  return { calls, rendered, status, intervals, deadlines,
+  return { calls, rendered, status, highlight, intervals, deadlines,
     ready() { ready = true; emit(viewEvents, 'ecosystem-ready'); },
     firstFrame() { emit(viewEvents, 'ecosystem-first-frame'); },
     tick() { [...intervals.values()].forEach(fn => fn()); },
@@ -152,4 +153,19 @@ test('an older component reports its unsupported capability and starts no reques
   assert.equal(page.calls.length, 0); assert.equal(page.status.hidden, false);
   assert.match(page.status.textContent, /indisponibles/);
   page.event('closed');
+});
+
+test('the welcome only calls attention to a current issue and clears it on expiry', async () => {
+  const page = harness({ ready: true });
+  const now = Date.now(), generatedAt = new Date(now).toISOString(), expiresAt = new Date(now + 20000).toISOString();
+  const node = { state: 'offline', freshness: 'current', id: 'test-node', observedAt: generatedAt, expiresAt };
+  page.answer(0, { generatedAt, expiresAt, nodes: [{ ...node, id: 'old', freshness: 'stale' }, node] });
+  await settle();
+  assert.match(page.highlight.textContent, /test-node/);
+  page.timeout();
+  assert.equal(page.highlight.textContent, '');
+  page.tick();
+  page.answer(1, { generatedAt, expiresAt, nodes: [{ ...node, state: 'online' }, { ...node, expiresAt: generatedAt }] });
+  await settle();
+  assert.equal(page.highlight.textContent, '');
 });

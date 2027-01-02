@@ -35,6 +35,27 @@ global.document = { createElement: tag => new Element(tag) };
 require('../public/display-board');
 const { create, safeUrl } = globalThis.DisplayBoard;
 
+test('mixed table cards retain surrounding prose, lists and subsequent tables in order', () => {
+  const body = 'Heading\r\n| A | B |\r\n|---|---|\r\n| 1 | 2 |\r\n\r\n- First\n- Second\n\n| C | D |\n| 3 | 4 |\nEnd';
+  const card = globalThis.DisplayBoard.render({ kind: 'table', body }, {});
+  const parts = card.find(el => el.className === 'display-block-mixed').children;
+  assert.deepEqual(parts.map(el => el.tagName), ['PRE', 'DIV', 'PRE', 'DIV', 'PRE']);
+  assert.deepEqual(parts.map(el => el.text().trim().replace(/\s+/g, ' ')),
+    ['Heading', 'A B 1 2', '- First - Second', 'C D 3 4', 'End']);
+  assert.equal(card._displayBlock.body, body);
+});
+
+test('table fallbacks keep ambiguous cells and untrusted prose as inert text', () => {
+  for (const body of ['| name | cost |\n| --- | --- |\n| a\\|b | 3 |', 'A | B\nX | Y']) {
+    const card = globalThis.DisplayBoard.render({ kind: 'table', body }, {});
+    assert.equal(card.find(el => el.tagName === 'PRE').textContent, body);
+  }
+  const card = globalThis.DisplayBoard.render({ kind: 'table', body: '| A | B |\n| - | - |\n<img src=x>' }, {});
+  assert.equal(card.find(el => el.tagName === 'PRE').textContent, '<img src=x>');
+  assert.equal(card.find(el => el.tagName === 'IMG'), null);
+  assert.equal(card.find(el => el.tagName === 'TABLE').children.length, 2);
+});
+
 test('only an explicitly shown image reveals the workspace; history, companion and search cards do not', () => {
   const previous = globalThis.NestorPagePresentation;
   let reveals = 0;

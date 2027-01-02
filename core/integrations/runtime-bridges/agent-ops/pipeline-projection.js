@@ -22,6 +22,7 @@ async function buildPipelineProjection({ fetchJson, now = () => new Date() }) {
     // These sources were not collected. Never report them as healthy/empty.
     alertEvidence: { available: false, records: [] },
     work: { counts: counts.counts, countsComplete: counts.complete, countsBasis: counts.basis,
+      countsObservedAt: counts.observedAt, rowsComplete: counts.rowsComplete ?? counts.complete,
       countScope: 'all pipeline statuses',
       active: tasks.filter(task => ['queued', 'in_progress', 'review', 'blocked'].includes(task.status)),
       recent: [] }

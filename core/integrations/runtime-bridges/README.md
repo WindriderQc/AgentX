@@ -211,6 +211,12 @@ agent runtime and OpenClaw as the retiring runtime. Historical registry labels
 do not determine readiness. Hermes requires fresh evidence of a running gateway
 from `/api/hermes/status`. OpenClaw retains its own observed status until retirement.
 
+Both `ecosystem_snapshot` modes distinguish the Pipeline's unfiltered status
+aggregation (`counts`, `countsComplete`, `countsObservedAt`) from its bounded
+source page (`sourceRowsComplete`). The active and withheld row counts refer
+to that page. Priority ordering covers visible rows only. Never subtract
+the number of shown tasks from a status total to estimate private work.
+
 Once all legacy jobs are disabled and their receipts reconciled, set
 `AGENTX_OPENCLAW_RETIRED=true` in Core. The default is false. Clear legacy
 gateway, inventory and execution credentials and stop external cron mirror

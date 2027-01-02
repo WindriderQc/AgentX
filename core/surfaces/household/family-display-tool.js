@@ -51,7 +51,7 @@ function bind({ catalog, browser, signal, ids = learning, declinedView }) {
       if (selected) return { error: 'VIEW_ALREADY_SELECTED' };
       const view = args && Object.keys(args).length === 1 ? views.get(args.view) : null;
       if (!view) return { error: 'VIEW_UNAVAILABLE' };
-      if (view.id === declinedView) return { error: 'VIEW_DECLINED' };
+      if (declinedView === '*' || view.id === declinedView) return { error: 'VIEW_DECLINED' };
       selected = view;
       return { view: view.id, status: 'selected', browserApplied: false,
         message: 'Core selected the view. Do not claim it has loaded or that any project was created.' };

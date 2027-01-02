@@ -38,10 +38,34 @@
   }
 
   function tableBody(body) {
-    const rows = body.split('\n').map(row => row.trim()).filter(row => row.startsWith('|'))
-      .filter(row => !/^\|[\s:|-]+\|?$/.test(row))
-      .map(row => row.replace(/^\||\|$/g, '').split('|').map(cell => cell.trim()));
-    if (!rows.length) return node('pre', 'display-block-text', body);
+    // A native table may also contain a caption, paragraphs, lists or a
+    // second table. Keep every run in source order, with inert text fallback.
+    const lines = body.split(/\r?\n/);
+    const isRow = line => line.trimStart().startsWith('|');
+    if (!lines.some(isRow)) return node('pre', 'display-block-text', body);
+    const parts = [];
+    for (let i = 0; i < lines.length;) {
+      const start = i, tabular = isRow(lines[i]);
+      while (i < lines.length && isRow(lines[i]) === tabular) i++;
+      const run = lines.slice(start, i);
+      if (!tabular && !run.some(line => line.trim())) continue;
+      if (!tabular || run.some(line => line.includes('\\|'))) {
+        parts.push(node('pre', 'display-block-text', run.join('\n')));
+        continue;
+      }
+      const rows = run.map(line => line.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim()));
+      // Only discard an actual Markdown delimiter row following the header.
+      if (rows.length > 2 && rows[1].length === rows[0].length
+          && rows[1].every(cell => /^:?-{3,}:?$/.test(cell))) rows.splice(1, 1);
+      parts.push(tableRows(rows));
+    }
+    if (parts.length === 1) return parts[0];
+    const content = node('div', 'display-block-mixed');
+    content.append(...parts);
+    return content;
+  }
+
+  function tableRows(rows) {
     const wrap = node('div', 'display-block-table');
     wrap.tabIndex = 0; wrap.setAttribute('role', 'region'); wrap.setAttribute('aria-label', 'Tableau');
     const table = node('table');

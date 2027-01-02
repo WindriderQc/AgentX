@@ -22,6 +22,61 @@ flowchart LR
   Person -->|Select, pin, review in owning UI| Workspace
 ```
 
+## Explicit-input layout
+
+The diagram above describes enriched conversations. With
+`HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY=true`, the same opt-in switch
+enables a separate deterministic path for retained Main personal Hermes
+voice turns only. The full collaborator, memory research, image sampler
+and Hermes context reader receive no layout data. The protected-sources
+local-only policy keeps the switch disabled. Eligible voice turns use a
+fixed instruction to preserve supplied facts, apply only stated corrections,
+respect limits and keep requested speech brief. This adds no second model
+call or browser context. A model can still omit facts or add unsupported
+details. Verify the spoken answer and the displayed content separately.
+
+When a table card contains both prose and pipe tables, the browser renders
+the surrounding text in order and preserves ambiguous input as plain text.
+A pair of cards alone does not establish that the first contains a real
+table. Check visible cells, intervening text and remaining list items.
+
+1. The household turn handler binds the companion to the session and turn.
+   Local input from the request is limited to eligibility, pin state and
+   an explicit vertical arrangement cue such as “en dessous”.
+2. On completion, Core checks the written source, revision, order and cards.
+   The companion keeps bounded metadata and content fingerprints in memory.
+   It groups two to six native text, list or table cards. A structural change
+   or explicit stacking request schedules one decision on the next event
+   loop turn. Otherwise a deterministic refresh suffices until three changed
+   deliveries. A 30-second alternative is exercised only by the offline test.
+   No periodic job, model, new text, domain action or persistence is involved.
+3. The browser shows verified cards first. It accepts a proposal for at most
+   3.5 seconds when the visible turn, session, revision, order, interaction
+   and viewport still permit it. Manual selection and pinning win. A failed
+   delivery marks the retained view stale. Disabling the switch restores
+   native grouping and keeps the receipt checks.
+4. The existing private companion GET accepts optional query parameters
+   `id`, `revision` and `ordinal` (one-based). A valid current browser
+   observation must match one unique committed flat bullet list. The returned
+   reference identifies the source turn, block and position only. Missing,
+   ambiguous, partial or obsolete evidence resolves to null. A domain reader
+   must independently check any fact or action. No automatic “second one”
+   resolution is added to the native prompt.
+
+### Callers and regression coverage
+
+| Component | Owner and verification |
+| --- | --- |
+| Native cards | Reply channels, written capture, household reply overview, content layouts and browser board. See `reply-overview.test.js` and `nestorContentJourney.cjs`. |
+| Local layout | Persona turn publication, presentation companion, private observations and browser controller. See `local-layout.test.js`, `household-companion.test.js` and `node core/tests/browser/nestorLocalLayout.cjs`. |
+| Enriched collaborator | Existing conversation inference task, memory search and contextual illustrations have separate controls and tests. Its six-decision cap is an upper bound. |
+| OpenUI | Experiment review is an offline comparison. The product shell also consumes OpenUI layout metadata. Keep those dependencies and their tests separate from native layout decisions. |
+| Specialist visuals | ArtX, GraphysX and image workshop retain their owning renderers. This path neither starts renders nor changes avatar audio timing. |
+
+To roll back the layout change in a development branch, revert the offline
+study that imports it first, then revert the layout commit. The transport
+diagnostic remains independent. No data migration is required.
+
 ## Conversation and research
 
 The collaborator receives the current request, public reply deltas, bounded

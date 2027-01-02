@@ -268,6 +268,72 @@ dialogue when the kitchen timer or another local tool bypasses the short
 spoken decision. If the configured guardian is unavailable, Core gives a
 status instead of silently using another host. Typed dialogue keeps the
 general continuity policy. Each new turn checks the principal again.
+An instance can opt in to early personal voice handoff with
+`HOUSEHOLD_HERMES_VOICE_PRIORITY=true` (off by default). It requires explicit
+native input, conversation relay, a configured spoken guardian and an eligible
+streaming personal Hermes turn. Core checks current principal inference
+activity before native submission and again before the guardian call. The
+probe never generates an answer on the principal. Personal tour and inventory questions covered by the verified narration
+policy stay on Hermes. When an existing run already owns the session, the
+tool-free follow-up cannot reuse its figures. Unconfirmed network and
+Pipeline counts get the same spoken and written fallback. A new subject without
+positive evidence of contention follows the ordinary Hermes path.
+
+With local layout, Core also checks the authenticated Hermes API's live
+active run count in parallel with routing. This covers an occupied resident
+between model calls. A positive count indicates activity, not the identity
+or status of any particular conversation. No session key or utterance goes
+to the health endpoint. The count check has a 160 ms deadline. A failed
+read or an invalid count supplies no evidence. If the GPU is quiet, Core
+must confirm resident activity again before handing a new topic to the
+guardian. The reason is `hermes_active`. This check cannot authorize
+actions, override same-session reconciliation or replay a refused turn.
+
+Under the same voice priority opt-in, an initial short French list dictation
+in explicit-input local layout can request \`model_options.reasoning.enabled=false\`
+for this run. The voice instructions, model and context stay unchanged. This
+heuristic looks for a display verb and a comma-separated list. Questions,
+common transformation requests, page turns and later turns keep the default.
+Hermes can ignore the option. A slow prompt evaluation can still dominate
+the first turn. Reconciliation checks the frozen request body and marker
+even if the runtime switch has since changed.
+
+The guardian must already be resident at its approved pin and context and
+accept idle-only admission. It receives the current utterance and fixed voice
+presentation guidance without tools. With local layout on, no pin and the
+personal history preference enabled, Core checks up to 32 recent voice
+exchanges from this active personal session and mode. The read has a 120 ms
+deadline. Missing evidence, interruption, a tool receipt, attachments, a partial
+card or an unsupported display ends the window. At most two whole exchanges
+reach the local model. The selector can retrieve an older list by title and
+prefer a later correction at the requested position. It can also find a
+spoken correction by shared subject terms on explicit recall. Short implicit
+follow-ups can use the latest user correction for a named topic. For two
+corrected topics, “et l’autre ?” uses the other correction and the last
+focused exchange. Without a unique focus, Core can ask which topic the
+speaker means. A verified answer to that question can select the corrected
+topic. A new-topic marker stops retrieval of earlier turns. Matching uses
+words in user turns, so similar labels and indirect paraphrases remain
+ambiguous. Core creates no stored summary. The selected pair or pairs must fit the local model together.
+A list or table comes from the stored answer. A browser observation can
+only label the selected card after a source, revision and content match.
+
+After a verified relay answer, a recognized reference such as “le deuxième”
+can stay on that guardian even if the principal has just become available.
+Core attributes this path to `relay_followup`. If an ordinal points to several
+candidate lists, Core can ask which list the speaker means before model
+dispatch. A verified clarification retains the original ordinal for the next
+reply. That question has Core attribution and no action receipt. References,
+changes and subject matches are heuristic. Similar titles, corrections outside
+the window and unrecognized references can still leave the wrong value in scope.
+Hermes never receives this local dialogue or selection. Disabling history
+or pinning the view removes the extra context. The answer is attributed
+to the relay. A busy guardian yields a limited status.
+An uncertain dispatch cannot trigger a second attempt. Every new turn checks
+again. This does not preempt an in-flight generation or reserve future
+capacity. Contention beginning after the check can still delay native speech.
+Unset the switch to restore the ordinary path.
+
 In local Family and private Practical conversations the spoken model answers
 from the scoped short context or requests a
 consultation. It receives no tools. The second host's pin takes the original
