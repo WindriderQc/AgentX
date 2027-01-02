@@ -174,8 +174,22 @@ view allows to be framed. `station-voice.js` exposes the shipped conversation as
 loop, session or microphone. In that frame the microphone never starts on
 arrival, the face, sky and photos are not mounted, and a hidden page does not
 pause the conversation: the station pauses it when the headset comes off or the
-immersive visit ends. Pages and images Nestor shows are not drawn in the
-station.
+immersive visit ends.
+
+The station draws what he shows and what he asks, from the same bridge:
+
+- `picture()` gives the newest picture of his board, with its address on this
+  origin. The station's policy admits no other origin, so a web picture goes
+  through `/api/voice-personas/private/visuals/web`, which serves only an address
+  Core itself found and showed since it started, from a public host, and only if
+  its bytes are a picture. Pages, lists and videos stay on his page.
+- `approval()` gives the request on his page: the exact command, why, where and
+  the time left. `answer(id, choice)` presses that card's own button, for
+  **Refuse** and **Allow once** only, and returns false for any other request, a
+  button that is not ready, or a request already answered or expired. The
+  request's one-use token never leaves his page. **Always allow** is given on his
+  page only. The station keeps the finger two seconds on the answer, and a
+  command longer than its board must be read to its end before it is allowed.
 
 Run the isolated browser check with `STATION_TEST_DIST` set to the release
 directory and `AGENTX_PLAYWRIGHT_MODULE` pointing to Playwright:

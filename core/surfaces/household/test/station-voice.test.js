@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { create, wanted } = require('../public/station-voice.js');
+const { address, create, wanted } = require('../public/station-voice.js');
 
 function page() {
   const events = new EventTarget(), clicks = [];
@@ -33,6 +33,19 @@ test('the station presses the page button, and only when it can answer', () => {
   assert.equal(voice.pause(), true); say('paused');
   assert.equal(voice.read().active, false);
   assert.deepEqual(clicks, ['start', 'start']);
+});
+
+test('the picture on show is read from the board, and a web one goes through Core', () => {
+  const origin = 'https://core.example.test', own = '/api/voice-personas/private/visuals/file?source=photos&path=a.jpg';
+  assert.equal(address(origin + own, origin), own);
+  assert.equal(address('https://images.example.test/a.png?x=1', origin), '/api/voice-personas/private/visuals/web?url=' + encodeURIComponent('https://images.example.test/a.png?x=1'));
+  for (const src of ['http://images.example.test/a.png', 'javascript:alert(1)', 'data:image/png;base64,AA']) assert.equal(address(src, origin), '', src);
+  const text = value => ({ textContent: value });
+  let card = null;
+  const voice = create({ eventTarget: new EventTarget(), documentRef: { getElementById: () => null, querySelector: () => card } });
+  assert.equal(voice.picture(), null);
+  card = { dataset: { presentationId: 'k1' }, querySelector: selector => ({ '.display-block-title': text(' Un castor '), 'p.display-block-note': text('Ton dessin prend forme…') })[selector] || null };
+  assert.deepEqual(voice.picture(), { key: 'k1', title: 'Un castor', url: '', words: 'Ton dessin prend forme…' });
 });
 
 test('levels and sleep come from the conversation and survive a missing sampler', () => {

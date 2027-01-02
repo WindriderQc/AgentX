@@ -5,7 +5,8 @@
 // them to something it can vouch for.
 //
 // - web: an approved Family picture or SearXNG image search. The browser loads the https
-//   image directly without a referrer; Famille searches with strict SafeSearch.
+//   image directly without a referrer; Famille searches with strict SafeSearch. The WebXR
+//   station, which draws only from this origin, gets it through Core once it was shown.
 // - photos / media: the Data process's file index finds a household image by
 //   name under a configured canonical root; Core serves the file from its own
 //   read-only mount of that root, never from anywhere else.
@@ -28,6 +29,7 @@ const LIMITS = Object.freeze({ query: 200, candidates: 25, timeoutMs: 8000, term
 const SOURCE_LABELS = Object.freeze({ web: 'Internet', photos: 'Family photos', media: 'Household media', generated: 'Generated image' });
 const MAX_GENERATED_BYTES = 20 * 1024 * 1024;
 const MAX_REFERENCE_BYTES = 20 * 1024 * 1024;
+const MAX_SHOWN_WEB = 60;
 
 function parseRoots(value) {
   try {
@@ -270,6 +272,7 @@ function createVisuals({ env = process.env, fetchImpl = (...args) => globalThis.
     } catch (error) {
       logger?.warn?.('Household image lookup failed', ephemeral ? { source, code: 'EPHEMERAL_LOOKUP_FAILED' } : { source, error: error.message });
     }
+    if (found && source === 'web' && !family) rememberWeb(found.url);
     block.status = found ? 'found' : 'missing';
     block.image = found ? { ...found, sourceLabel: SOURCE_LABELS[source] || source } : null;
     return block;
@@ -329,6 +332,29 @@ function createVisuals({ env = process.env, fetchImpl = (...args) => globalThis.
     }
   }
 
+  // A web picture on this origin, for the headset (station-voice.js): only an address this module
+  // found and showed since it started, never one the caller chose.
+  const shownWeb = new Set();
+  function rememberWeb(href) {
+    shownWeb.delete(href); shownWeb.add(href);
+    if (shownWeb.size > MAX_SHOWN_WEB) shownWeb.delete(shownWeb.values().next().value);
+  }
+  async function sendWeb(req, res) {
+    const notFound = () => res.status(404).json({ status: 'error', code: 'HOUSEHOLD_IMAGE_NOT_FOUND', message: 'Image unavailable' });
+    const href = typeof req.query.url === 'string' ? req.query.url : '';
+    if (!shownWeb.has(href)) return notFound();
+    try {
+      const bytes = await fetchWeb(href), type = require('../../src/services/imageArchive').sniff(bytes);
+      if (!Object.values(IMAGE_TYPES).includes(type)) return notFound();
+      res.set({ 'Content-Type': type, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "sandbox; default-src 'none'" });
+      return res.end(bytes);
+    } catch (error) {
+      logger?.warn?.('Web picture relay failed', { error: error.message });
+      return notFound();
+    }
+  }
+
   async function fetchWeb(href) {
     const url = new URL(httpsImage(href) || 'invalid:');
     const host = url.hostname.replace(/^\[|\]$/g, '');
@@ -364,12 +390,13 @@ function createVisuals({ env = process.env, fetchImpl = (...args) => globalThis.
   function register(router) {
     router.get('/private/visuals/file', (req, res) => sendFile(req, res, { family: false }));
     router.get('/family/visuals/file', (req, res) => sendFile(req, res, { family: true }));
+    router.get('/private/visuals/web', sendWeb);
     router.get('/private/visuals/generated', (req, res) => sendGenerated(req, res, { family: false }));
     router.get('/family/visuals/generated', (req, res) => sendGenerated(req, res, { family: true }));
   }
 
   return { sources, present, reviewedFamilyPicturesEnabled, publicPhotoSelection, publicWebHint,
-    hasReviewedFamilyPicture: label => Boolean(reviewedPictures().get(pictureName(label))), register, sendFile, sendGenerated, bytesFor };
+    hasReviewedFamilyPicture: label => Boolean(reviewedPictures().get(pictureName(label))), register, sendFile, sendGenerated, sendWeb, bytesFor };
 }
 
 module.exports = { createVisuals, searchTerms, parseRoots, publicAddress, IMAGE_TYPES, SOURCE_LABELS, householdImageMount };
