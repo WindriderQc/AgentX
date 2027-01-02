@@ -581,8 +581,20 @@ request, a swap or a rollback that did not verify) leaves the lease `UNKNOWN`:
 inference is then refused on that host and its device only, while new
 workloads and other maintenance leases wait everywhere until
 `POST …/maintenance-leases/:leaseId/recover`
-reconciles it. The watchdog and the principal-model selection still take global
-maintenance.
+reconciles it. The principal-model selection still takes global maintenance.
+
+The watchdog takes the same host lease for each repair of a host: the unload
+of a jam, the reload that follows and the restore of a pinned host (principal
+`core-watchdog`, lease requests `watchdog-unjam:…`, `watchdog-restore:…` and
+`watchdog-pin-restore:…`). It needs only that host idle, so it repairs a jammed
+host while the others serve. An unload, a reload or a pin restore that does not
+verify leaves the lease `UNKNOWN` on that host and its device only. While a
+host lease is held or `UNKNOWN`, the watchdog keeps probing the hosts the lease
+does not cover, reports only the covered hosts as requiring recovery
+(`maintenance_outcome_unknown`) and still releases settled probes and caller
+aborts on the others. A lease of any other scope covers every host, and so
+does a host lease while `AGENTX_RUNTIME_RESOURCES_JSON` is invalid or was
+changed under held admissions.
 
 Changing task routes (`PUT /api/router/config`,
 `PUT /api/router/config/tasks/:taskType` and
@@ -1865,6 +1877,14 @@ answer tries `secondary` next.
   re-checked for up to `AGENTX_TASK_FALLBACK_WAIT_MS` (default 2000, at most
   10000) before the task degrades with reason `primary_busy`,
   `benchmark_claim` or `admission_blocked`. Strict tasks keep queueing.
+- A host maintenance lease counts only on the hosts it covers, its own and
+  the other endpoints of their device. A task whose primary host is under
+  such a lease degrades to a rung on another host (`admission_blocked` while
+  the lease is held, `quarantined` once it is `UNKNOWN`), and a lease held
+  elsewhere makes neither the primary nor a rung unavailable. A lease of any
+  other scope blocks every host, and so does a host lease while
+  `AGENTX_RUNTIME_RESOURCES_JSON` is invalid or was changed under held
+  admissions.
 - Each rung faces the same checks and must list the model among the host's
   installed models; the first rung that passes serves the request through the
   usual admission and claim guard. When no rung passes, the caller gets its
@@ -3532,7 +3552,8 @@ Ollama cancels a generation whose connection closed, so it is released after
 resident at the request's context, and after the full probe window otherwise
 (a model load may still be running). Both require nothing else Core admitted on
 the host and two identical `/api/ps` samples; the release receipt keeps the
-evidence. An abort triggered by Core's own inference deadline is recorded as
+evidence. A maintenance lease prevents the release only on the hosts it covers:
+a host lease held or `UNKNOWN` on another machine does not. An abort triggered by Core's own inference deadline is recorded as
 `unknownOrigin: deadline-abort` and follows the same proof, with a distinct
 `agentx.inference-deadline-recovery/v1` receipt.
 

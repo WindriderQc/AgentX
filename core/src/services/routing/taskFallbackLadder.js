@@ -33,6 +33,8 @@ const { HOSTS, refreshHosts, DEFAULT_TASK_MODELS } = require('../modelRouterDefa
 const { modelsMatch } = require('../../helpers/modelNameNormalization');
 const { modelIdentityKey } = require('../../../../shared/modelNames');
 const { countContention } = require('./inferenceContentionCounters');
+const { fencesHost } = require('../runtimeDeployGate');
+const { hostResources } = require('../runtimePhysicalResources');
 
 const CONFIG_ENV = 'AGENTX_TASK_FALLBACKS_JSON';
 const WAIT_ENV = 'AGENTX_TASK_FALLBACK_WAIT_MS';
@@ -268,8 +270,13 @@ function defaultDeps() {
 function coordinationBlock(runtime, hostUrl, nowMs, { busyCounts = false, model = null } = {}) {
   if (!runtime) return null;
   const host = canonical(hostUrl);
-  if (runtime.maintenance) {
-    return runtime.maintenance.state === 'UNKNOWN'
+  // A host lease covers its own hosts and their device: a rung elsewhere stays
+  // usable. Any other lease, or a resource mapping that cannot be resolved,
+  // covers every host.
+  const lease = runtime.maintenance;
+  const resourceIds = lease ? hostResources(runtime, host) : null;
+  if (lease && (!resourceIds || fencesHost(lease, host, resourceIds))) {
+    return lease.state === 'UNKNOWN'
       ? UNAVAILABLE_REASONS.QUARANTINED
       : UNAVAILABLE_REASONS.ADMISSION_BLOCKED;
   }

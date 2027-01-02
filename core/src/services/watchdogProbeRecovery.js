@@ -15,9 +15,11 @@
  *     least the settle window (longer than Ollama's model load timeout, so a
  *     queued or loading request has ended);
  *   - nothing else Core admitted touches the host: no other inference entry,
- *     no maintenance lease or unrelated workload covering it. A Benchmark
- *     workload may remain only after its exact owner closes new dispatch on
- *     this host and all quarantines belong to that workload generation;
+ *     no maintenance lease or unrelated workload covering it. A host lease
+ *     covers its own hosts and their device, any other lease every host. A
+ *     Benchmark workload may remain only after its exact owner closes new
+ *     dispatch on this host and all quarantines belong to that workload
+ *     generation;
  *   - two /api/ps samples taken apart are identical, and the probed model, if
  *     resident, runs at the probe's context. The probe then left no pending
  *     side effect beyond an already visible residency.
@@ -49,6 +51,9 @@
 
 const RuntimeCoordination = require('../../models/RuntimeCoordination');
 const { exactParentForHost, parentPredicate } = require('./benchmarkCallerAbortDrain');
+const { fencesHost, maintenanceAdmitsHost } = require('./runtimeDeployGate');
+const { hostResources, resourceTopology, resourcesFor } = require('./runtimePhysicalResources');
+const { hostUrlKey } = require('../../../shared/ollamaHostConfig');
 
 const PROBE_KIND = 'watchdog-probe';
 const PROBE_PRINCIPAL = 'core-watchdog';
@@ -119,7 +124,10 @@ async function recoverSettledWatchdogProbes(hostUrl, {
   const probes = onHost.filter(entry => entry.state === 'UNKNOWN' && (isProbe(entry) || isSettleable(entry)));
   if (probes.length === 0) return { recovered: false, reason: 'no quarantined watchdog probe or caller abort' };
   if (probes.length !== onHost.length) return { recovered: false, reason: 'other inference on host' };
-  if (state.maintenance) return { recovered: false, reason: 'maintenance lease present' };
+  const resourceIds = hostResources(state, hostUrl);
+  if (state.maintenance && (!resourceIds || fencesHost(state.maintenance, hostUrl, resourceIds))) {
+    return { recovered: false, reason: 'maintenance lease covers host' };
+  }
   const hasWorkload = (state.workloads || []).some(w => (w.hosts || []).includes(hostUrl));
   const ownedAborts = hasWorkload && probes.every(isCallerAbort);
   const drainingParent = ownedAborts ? exactParentForHost(state, hostUrl, probes, { draining: true }) : null;
@@ -181,7 +189,8 @@ async function recoverSettledWatchdogProbes(hostUrl, {
   const updated = await RuntimeCoordination.findOneAndUpdate(
     {
       _id: 'runtime',
-      maintenance: null,
+      // The same condition inference admission applies to this host.
+      ...(resourceIds ? maintenanceAdmitsHost(hostUrl, resourceIds) : { maintenance: null }),
       workloads: parent
         ? { $elemMatch: { ...parentPredicate(parent, hostUrl),
           ...(sharedParent ? { sharedHosts: hostUrl } : goneParent
@@ -216,10 +225,20 @@ async function recoverSettledWatchdogProbes(hostUrl, {
  * quarantines are settled watchdog probes or caller aborts are released first.
  */
 async function collectRecoveryRequired({ hosts, coordination, previous, target, recordEvent, readPs, now, sleep }) {
+  const lease = coordination.maintenance;
+  // A host lease concerns its own hosts and their device; the others keep
+  // their probes and their releases. A mapping the listing could not match
+  // leaves the lease on every host.
+  const covers = hostUrl => {
+    if (!lease || coordination.physicalResources?.mappingChangeBlocked) return Boolean(lease);
+    const key = hostUrlKey(hostUrl) || hostUrl;
+    try { return fencesHost(lease, key, resourcesFor(resourceTopology(), [key])); } catch { return true; }
+  };
   for (const host of hosts) {
+    const covered = covers(host.url);
     let unknown = coordination.inferences.filter(item => item.quarantined && item.host === host.url);
     if (unknown.length && unknown.every(item => item.kind === PROBE_KIND || isSettleable(item))
-      && !coordination.maintenance) {
+      && !covered) {
       const result = await recoverSettledWatchdogProbes(host.url, { readPs, ...(now && { now }), ...(sleep && { sleep }) })
         .catch(error => ({ recovered: false, reason: error.message }));
       if (result.recovered) {
@@ -231,7 +250,7 @@ async function collectRecoveryRequired({ hosts, coordination, previous, target, 
         unknown = [];
       }
     }
-    if (unknown.length || coordination.maintenance?.quarantined) {
+    if (unknown.length || (covered && lease.quarantined)) {
       const details = {
         reason: unknown.length ? 'inference_outcome_unknown' : 'maintenance_outcome_unknown',
         models: [...new Set(unknown.map(item => item.model))]
