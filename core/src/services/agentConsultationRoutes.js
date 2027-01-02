@@ -7,6 +7,7 @@ const { createHash } = require('node:crypto');
 const OPENCLAW = ['secretary', 'comptable', 'leadx', 'cloudx', 'main'];
 const MEMBERS = [...OPENCLAW, 'reviewer'];
 const digest = value => createHash('sha256').update(value).digest('hex');
+const NAME = /^[a-zA-Z][a-zA-Z0-9 _-]{2,39}$/;
 const unavailable = () => Object.assign(new Error('The collaborator has no usable consultation route.'),
   { code: 'CONSULTATION_MEMBER_UNAVAILABLE' });
 
@@ -23,17 +24,23 @@ function routes(env) {
   const readers = Object.keys(config).filter(key => !MEMBERS.includes(key));
   const reserved = ['family', 'child', 'nestor', 'owner', 'default', 'constructor', 'prototype'];
   const names = new Set([...MEMBERS, ...reserved]);
-  for (const member of readers) {
+  // Names make a collaborator directly addressable. A reader always has them;
+  // a built-in role may declare them for the same read-only conversation.
+  const named = MEMBERS.filter(member => config[member]?.names !== undefined);
+  for (const member of [...named, ...readers]) {
     const spec = config[member];
-    if (!/^[a-z][a-z0-9_-]{2,39}$/.test(member) ||
-        spec?.profile !== member || spec.access !== 'read' || !Array.isArray(spec.names) ||
-        !spec.names.length || spec.names.length > 5 || typeof spec.names[0] !== 'string' || spec.names[0].toLowerCase() !== member ||
-        typeof spec.expertise !== 'string' || !/^[\p{L}\p{N} ,.'()-]{3,160}$/u.test(spec.expertise)) throw unavailable();
-    for (const name of spec.names) {
-      if (typeof name !== 'string' || !/^[a-zA-Z][a-zA-Z0-9 _-]{2,39}$/.test(name) ||
-          name !== name.trim() || names.has(name.toLowerCase())) throw unavailable();
+    if (spec?.access !== 'read' || !Array.isArray(spec.names) || !spec.names.length || spec.names.length > 5
+        || typeof spec.names[0] !== 'string' || spec.names[0].toLowerCase() !== member) throw unavailable();
+    for (const [index, name] of spec.names.entries()) {
+      if (typeof name !== 'string' || !NAME.test(name) || name !== name.trim()
+          || names.has(name.toLowerCase()) && !(index === 0 && MEMBERS.includes(member))) throw unavailable();
       names.add(name.toLowerCase());
     }
+  }
+  for (const member of readers) {
+    const spec = config[member];
+    if (!/^[a-z][a-z0-9_-]{2,39}$/.test(member) || spec.profile !== member
+        || typeof spec.expertise !== 'string' || !/^[\p{L}\p{N} ,.'()-]{3,160}$/u.test(spec.expertise)) throw unavailable();
     if (Object.values(config).some(other => other !== spec && (other?.token === spec.token || other?.profile === member))
         || [env.HOUSEHOLD_FAMILY_HERMES_TOKEN, env.AGENTX_NETWORK_READ_TOKEN].includes(spec.token)) throw unavailable();
   }
@@ -42,8 +49,8 @@ function routes(env) {
   if (env.HOUSEHOLD_FAMILY_HERMES_URL && readers.length) endpoints.add(endpoint(env.HOUSEHOLD_FAMILY_HERMES_URL));
   return [...MEMBERS, ...readers].flatMap(member => {
     const reader = readers.includes(member);
-    const fields = ['profile', 'url', 'token', 'access'];
-    if (reader) fields.push('names', 'expertise');
+    const fields = ['profile', 'url', 'token', 'access', 'names'];
+    if (reader) fields.push('expertise');
     if (!Object.hasOwn(config, member)) {
       return OPENCLAW.includes(member) ? [{ member, runtime: 'openclaw', profile: member,
         configured: Boolean(env.OPENCLAW_GATEWAY_URL && env.OPENCLAW_GATEWAY_TOKEN) }] : [];
@@ -57,7 +64,7 @@ function routes(env) {
     if (endpoints.has(url) || reader && new URL(url).pathname !== '/') throw unavailable();
     endpoints.add(url);
     return [{ member, runtime: 'hermes', profile: spec.profile, configured: true, ...(spec.access && { access: spec.access }),
-      ...(reader && { names: spec.names, expertise: spec.expertise }),
+      ...(spec.names && { names: spec.names }), ...(reader && { expertise: spec.expertise }),
       routeId: digest(JSON.stringify([member, spec.profile, url, ...(spec.access ? [spec.access] : [])])), config: { url, token: spec.token } }];
   });
 }
@@ -73,7 +80,7 @@ function selectRoute(env, member) {
 function describeRoutes(env = process.env) {
   try {
     return routes(env).map(({ member, runtime, profile, configured, access, names, expertise }) =>
-      ({ member, runtime, profile, configured, ...(access && { access }), ...(names && { names, expertise }) }));
+      ({ member, runtime, profile, configured, ...(access && { access }), ...(names && { names }), ...(expertise && { expertise }) }));
   } catch { return []; }
 }
 

@@ -310,6 +310,18 @@ ephemeral, attachment or other backend fallback. Owner scope follows the
 [existing LAN and device model](PARENTAL_ACCESS.md), which does not identify
 the person at an unpinned browser.
 
+A built-in role with `access: read` may also declare `names`, under the same
+rules, to become directly addressable. It keeps its own description, so it
+takes no `expertise`. With `"names": ["CloudX", "Cloud X", "Claude X"]` on
+`cloudx`, the owner says « CloudX, … » in the personal conversation and
+CloudX answers with its own voice and its own thread. Include the spellings
+that speech recognition produces. Core reads the live cloud budget before
+each new request, as it does for `consult_team`. A closed or unreadable
+budget sends nothing and says so. An earlier request stays readable.
+CloudX receives only the submitted sentence, never Nestor's history,
+memories or tools. Adding `access` changes the binding identity: let
+pending CloudX requests settle first.
+
 Every new delegated request snapshots the runtime, profile and native session identity.
 Hermes gets an independent session for each UUID. Its only input is the
 explicit owner tool question. The specialist profile supplies its own
