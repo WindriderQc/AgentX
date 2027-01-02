@@ -224,6 +224,36 @@ pass again for `review`. A tie with the incumbent yields `keep`. Without
 a finalist, `holdout` stays null. Use fresh held-out material for another
 study. A recognition gain still requires separate live acceptance.
 
+## Measure the return to native voice
+
+[Voice cache trial](../core/scripts/voice-cache-trial.cjs) provides two
+research helpers. Run their offline checks from the repository root with
+`node --test core/scripts/voice-cache-trial.test.cjs`.
+
+- `classifyReturn` takes the observed common prefix length in tokens, the
+  discarded checkpoint positions, the restored position or null, and the
+  runner's explicit full-read flag. Match the request, host and time first.
+  Core's estimated shared character count cannot establish a restore.
+- `prepareTrial` sends one fixed, synthetic typed request in a separate
+  session through the operator's native adapter. The session can remain
+  in native storage. No personal content is required. A successful answer
+  does not establish that a checkpoint survived.
+
+A live operator must follow the [compute queue](HEAVY_WORK_QUEUE.md).
+Supply `checkAdmission` to verify the current dispatch, `claimOnce` to
+record unique pilot and turn identities durably before submission, and
+`journal` to record the run identity and state outside Git. The `native`
+adapter forwards the exact typed input without voice instructions and
+reports journal events, terminal metrics and the completed answer. Stop on
+missing evidence or an unexpected tool. Reconcile any lost response by its
+original identity. Never insert this trial into a user conversation.
+
+Compare identical long jobs and voice questions, including a return after
+release. Count preparation time, all calls, failures and resource consumption
+separately. Report prefill, generation, scheduled useful audio and playback
+completion. A checkpoint can carry over between experiments or disappear
+with another workload. Do not infer a cold-start benefit from warm runs.
+
 ## Check voice delivery offline
 
 From the repository root, run `node core/scripts/evaluate-voice-delivery.cjs`.
