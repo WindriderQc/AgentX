@@ -204,6 +204,13 @@ class CodingRunTest(unittest.TestCase):
         self.assertEqual(logs[0].read_text(), "Synthetic preserved output\n")
         self.assertIn("Synthetic preserved output", result.stdout)
 
+    def test_supervisor_refuses_an_expired_deadline_before_launching_a_child(self):
+        with mock.patch('subprocess.Popen') as popen:
+            with self.assertRaises(runner.CodingDeadlineExceeded):
+                runner.supervise([sys.executable, "-c", "print('should not run')"],
+                                 deadline=time.monotonic() - 1)
+            popen.assert_not_called()
+
     def test_supervisor_kills_a_child_at_the_runner_owned_deadline(self):
         started = time.monotonic()
         with self.assertRaises(runner.CodingDeadlineExceeded):
