@@ -39,6 +39,14 @@ describe('Ollama model mutations use durable runtime coordination', () => {
     });
     await invoke();
     expect(beginRuntimeMutation).toHaveBeenCalledWith(expect.objectContaining({ principal: 'operator-token' }));
+    // Memory on one device: a host lease. The model store: global maintenance.
+    const requested = beginRuntimeMutation.mock.calls[0][0];
+    if (['start', 'stop'].includes(_action)) {
+      expect(requested).toMatchObject({ scope: 'host', hosts: ['http://host:11434'] });
+    } else {
+      expect(requested.scope).toBe(`ollama-${_action}:http://host:11434:model-a`);
+      expect(requested).not.toHaveProperty('hosts');
+    }
     expect(fetch.mock.calls[0][0]).toBe(`http://host:11434${path}`);
     if (_action === 'start') expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({
       truncate: false, shift: false, keep_alive: '5m',

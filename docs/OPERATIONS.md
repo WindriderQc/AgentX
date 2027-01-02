@@ -560,12 +560,18 @@ New workloads and other maintenance leases still wait for it. Release it with
 the usual `DELETE …/maintenance-leases/:leaseId`; the pin reconciler then warms
 the host's pins back.
 
-`POST /api/models/ollama/stop` takes this same host lease for the validated
-target through Ollama's terminal unload receipt. Existing workloads on
-independent resources can continue. Start, pull and delete still take global
-maintenance. Only a 409 with `code: RUNTIME_MUTATION_LEASE_DENIED` proves
-that Core refused the unload before dispatch. If a response is lost or the
-terminal receipt is invalid, reconcile the original operation before retrying.
+`POST /api/models/ollama/start` and `POST /api/models/ollama/stop` take this
+same host lease for the validated target, through Ollama's terminal load or
+unload receipt: they change only what that host's device holds in memory.
+Existing workloads on independent resources can continue, and a load or an
+unload that does not verify leaves `UNKNOWN` only that host and its device.
+Pull and delete still take global maintenance: they change the host's model
+store, which an endpoint on another device may read (a CPU instance pointed
+at the GPU instance's `OLLAMA_MODELS`), and Core keeps no record of which
+endpoints share a store. For an unload, only a 409 with
+`code: RUNTIME_MUTATION_LEASE_DENIED` proves that Core refused it before
+dispatch. If a response is lost or the terminal receipt is invalid, reconcile
+the original operation before retrying.
 
 Every route that changes one host under `…/host-preferences/:hostUrl` takes
 the same host lease: `PUT` on the host itself, `POST …/swap`, `POST …/reload`,
