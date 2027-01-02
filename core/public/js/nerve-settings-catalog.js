@@ -17,11 +17,13 @@
   const personal = 'HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND';
   const relay = 'HOUSEHOLD_CONVERSATION_RELAY_ENABLED';
   const tools = 'HOUSEHOLD_FAMILY_TOOLS';
+  const priority = 'HOUSEHOLD_HERMES_VOICE_PRIORITY', guardian = 'HOUSEHOLD_SPOKEN_RELAY_HOST';
   const features = {
     [explicit]: ['Entrée explicite', 'Hermes personnel et OpenClaw reçoivent le texte du tour. Les apports automatiques de Core sont écartés. La mémoire native reste distincte. Famille conserve son rappel local.'],
     [local]: ['Sources protégées locales', 'Si activé, AgentX devient le seul moteur autorisé pour ces tours. Les anciens fils natifs ne sont pas convertis. La relève vocale du navigateur est désactivée.'],
     [personal]: ['Moteur personnel', 'Choix par défaut pour les nouveaux fils personnels. Un choix explicite admissible peut le remplacer.'],
     [family]: ['Moteur familial', 'Le profil Hermes dédié exige un relais local et des droits distincts. Les sessions existantes gardent leur moteur.'],
+    [priority]: ['Priorité vocale de Nestor', 'Si le serveur principal est occupé, un gardien local disponible peut répondre sans outils. Avec la disposition locale et l’historique autorisés, il peut reprendre jusqu’à deux échanges vérifiés du fil personnel.'],
     [relay]: ['Relais de conversation', 'Famille utilise un rappel lié au texte et au tour. Un redémarrage peut invalider un rappel en cours.'],
     [tools]: ['Droits de Famille', 'Les préférences réduisent la liste admise. Une case cochée ne confère aucun droit supplémentaire. Certains outils se lient seulement au tour.'],
     HOUSEHOLD_FAMILY_WAITING_REACTIONS: ['Réactions d’attente', 'Le mode observe classe sans parler. Seul on autorise une réaction vocale sur un tour admissible.'],
@@ -97,6 +99,8 @@
       reason, depends, state: unavailable ? 'Indisponible' : 'Inactif'
     });
     const blocked = policy.local || policy.explicit;
+    const depends = policy.local ? local : !policy.explicit ? explicit : !yes(relay) ? relay
+      : !get(guardian)?.set ? guardian : null;
     for (const v of env) {
       const k = v.name, spec = features[k], hidden = v.secret || v.redacted;
       const value = !v.reported ? 'Inconnu' : hidden ? v.set ? 'Défini · valeur masquée' : 'Non défini'
@@ -127,6 +131,11 @@
       if (k.startsWith('BACKUP_')) row.href = '/backup';
       if (k.startsWith('VOIX_')) row.href = '/voice-lab';
       if (k.startsWith('HOUSEHOLD_')) row.href = '/voice';
+      if (k === priority && v.reported && value === 'true') {
+        if (depends && !get(depends)?.reported) row.state = 'Inconnu';
+        else if (depends) why(row,'Cette condition empêche le relais vocal personnel.',depends);
+        else Object.assign(row, { state: 'Utilisable', reason: 'La disponibilité du gardien est vérifiée à chaque demande admissible.' });
+      }
       if (k === 'HOUSEHOLD_FAMILY_TOOLS' && !v.set && v.reported) row.state='Inactif';
       if (k === 'BACKUP_INTERVAL_MS' && extra.backup?.anchor === 'cron')
         why(row,'Le calendrier cron a priorité sur cet intervalle.', 'backup');
@@ -171,6 +180,9 @@
           state:f.value === false ? 'Inactif' : 'Actif' };
         if (f.unavailable) why(row,'Droit absent dans le catalogue de cet espace.', tools,true);
         else if (name === 'images' && blocked) why(row,'Échantillonnage bloqué. Modifier la cadence ne le réactive pas.', 'display');
+        else if (name === 'nestor' && k === 'historyContext' && policy.personal === 'hermes'
+            && !depends && yes(priority) && f.value === true)
+          Object.assign(row, { state:'Partiel', depends:priority, reason:'Le relais vocal local peut reprendre deux échanges vérifiés si l’affichage contextuel est coché et la vue libre. Core ne transmet pas cet historique à Hermes.' });
         else if (name === 'nestor' && context.includes(k) && (policy.personal === 'opencode' ||
             policy.explicit && ['hermes','openclaw'].includes(policy.personal)))
           why(row,'Préférence conservée, apport écarté sur le moteur personnel par défaut.',policy.personal === 'opencode' ? personal : explicit);

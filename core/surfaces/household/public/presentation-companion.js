@@ -27,8 +27,15 @@
       try { await api(`${base}/${encodeURIComponent(id)}/companion/stop`, { method: 'POST', body: JSON.stringify({ turnId: turn, end }) }); } catch { /* next turn also invalidates it */ }
     }
     function pause() { paused = true; if (localOnly) { delivery = null; clear(); } if (enabledForTurn) void stopRemote(sessionId, turnId); }
+    const eligible = session => session?.backend === 'hermes' && !session.ephemeral && !session.llmx
+      && (!session.agentId || session.agentId === 'main') && (!session.status || session.status === 'active')
+      && (!session.packId || session.packId === 'personal_operator') && (!session.scopeId || session.scopeId === 'personal');
+    const hint = session => !toggle.checked || toggle.disabled ? '' : session && !eligible(session)
+      ? 'Disponible dans un fil personnel conservé avec Hermes principal.'
+      : localOnly ? 'Au prochain message vocal, les cartes pourront être regroupées localement. Illustrations désactivées.'
+        : 'Au prochain message admissible.';
     toggle.onchange = () => {
-      reset(); status.textContent = toggle.checked ? 'Actif à partir du prochain message.' : '';
+      reset(); status.textContent = hint(getSession());
     };
     const manual = () => { pause(); status.textContent = toggle.checked ? 'Vue conservée pour ce message.' : ''; };
     root.addEventListener('nestor-presentation-user-change', manual);
@@ -46,6 +53,7 @@
             return;
           }
           if (paused || data.sessionId !== sessionId || !data.localOnly) {
+            delivery = null;
             if (!paused) status.textContent = 'Disposition locale indisponible. Cartes de base conservées.';
             return;
           }
@@ -77,7 +85,7 @@
         status.dataset.research = research?.status || 'unavailable';
         status.dataset.sources = String(research?.sources?.length || 0);
       } catch (error) {
-        if (generation === epoch && error.name !== 'AbortError') status.textContent = 'Suivi visuel indisponible ; la conversation continue.';
+        if (generation === epoch && (!localOnly || delivery) && error.name !== 'AbortError') status.textContent = 'Suivi visuel indisponible ; la conversation continue.';
       } finally {
         if (generation === epoch && (!localOnly || delivery && Date.now() < delivery.until && !paused)) timer = setTimeout(() => { void poll(generation); }, pollMs);
       }
@@ -93,14 +101,15 @@
       epoch++; clear(); observations?.stop(); paused = true; enabledForTurn = false; sessionId = turnId = null; status.textContent = '';
     }
     return {
-      enabled: session => !toggle.disabled && toggle.checked && session?.backend === 'hermes' && !session.ephemeral,
+      enabled: session => !toggle.disabled && toggle.checked && eligible(session),
       begin(session, id, channel = 'voice') {
         delivery = null;
         const previous = sessionId, previousTurn = turnId; clear(); observations?.stop(); epoch++; paused = board.canFollow?.() === false; fingerprint = null;
         sessionId = session.sessionId; turnId = id;
         enabledForTurn = this.enabled(session) && (!localOnly || channel === 'voice'); expiresAt = Date.now() + 300000;
         if (previous && previous !== sessionId) void stopRemote(previous, previousTurn);
-        status.textContent = enabledForTurn && localOnly ? 'Disposition locale seulement. Aucun partage d’écran avec Hermes.' : '';
+        status.textContent = !enabledForTurn ? hint(session) : paused ? 'Vue épinglée. Disposition conservée.'
+          : localOnly ? 'Disposition locale seulement. Aucun partage d’écran avec Hermes.' : '';
         return enabledForTurn;
       },
       follow() { if (enabledForTurn) { observations?.begin(sessionId, turnId); if (!localOnly) void poll(epoch); } },
@@ -129,7 +138,8 @@
         const visible = backend === 'hermes';
         controls.hidden = !visible;
         imageSettings?.visible(visible && !localOnly);
-        if (!visible) reset();
+        if (!visible || toggle.disabled) reset();
+        if (visible && !enabledForTurn) status.textContent = hint(getSession());
       },
       reset,
       destroy() {

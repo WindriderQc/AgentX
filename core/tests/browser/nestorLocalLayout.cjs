@@ -38,6 +38,10 @@ const dir = path.resolve(__dirname, '../../surfaces/household/public');
         api: (_, options) => options.method ? Promise.resolve() : new Promise(r => { resolve = r; }), getSession: () => session });
       companion.configure('hermes', { nativeExplicitInputOnly: true });
       host.querySelector('input').click();
+      const hint = () => host.querySelector('.presentation-companion-status').textContent;
+      const explained = hint().includes('vocal') && hint().includes('Illustrations désactivées');
+      const limited = [{ ephemeral: true }, { agentId: 'other' }, { scopeId: 'family' }, { llmx: true }]
+        .every(flags => !companion.begin({ ...session, ...flags }, 'ineligible') && hint().includes('fil personnel'));
       const run = id => {
         companion.begin(session, id);
         const view = surface.beginReply();
@@ -81,11 +85,11 @@ const dir = path.resolve(__dirname, '../../surfaces/household/public');
       await new Promise(r => setTimeout(r, 3650));
       delayed(); await flush();
       const expired = !region.classList.contains('is-overview') && host.querySelector('.presentation-companion-status').textContent.includes('expirée');
-      const typedDisabled = !companion.begin(session, 'typed', 'text');
+      const typedDisabled = !companion.begin(session, 'typed', 'text') && hint().includes('vocal');
       companion.configure('hermes', { nativeExplicitInputOnly: true, protectedSourcesLocalOnly: true });
       const protectedDisabled = !companion.begin(session, 'protected', 'voice');
       companion.destroy();
-      return { vertical, stacked, obsoleteRejected, pinned, retained, failed, sessionRejected, expired, typedDisabled, protectedDisabled };
+      return { explained, limited, vertical, stacked, obsoleteRejected, pinned, retained, failed, sessionRejected, expired, typedDisabled, protectedDisabled };
     });
     console.log(JSON.stringify(report));
     assert.deepEqual(errors, []);

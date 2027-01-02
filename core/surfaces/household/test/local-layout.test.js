@@ -107,3 +107,28 @@ test('the personal voice switch cannot enable family, ephemeral, typed or specia
   const data = await Object.values(routes)[0]({ params: { sessionId: 'session', turnId: 'one' } }, { set() {} });
   assert.equal(data.layout.mode, 'stack');
 });
+
+test('Nerve Center separates configured voice priority, actual prerequisites and optional history', () => {
+  const { report } = require('../../../../shared/configReport');
+  const window = {};
+  require('node:vm').runInNewContext(require('node:fs').readFileSync(
+    require.resolve('../../../public/js/nerve-settings-catalog'), 'utf8'), { window });
+  const priority = 'HOUSEHOLD_HERMES_VOICE_PRIORITY';
+  const rows = (extra = {}, policy = {}, history = true) => {
+    const env = { [priority]: 'true', HOUSEHOLD_CONVERSATION_RELAY_ENABLED: 'true',
+      HOUSEHOLD_SPOKEN_RELAY_HOST: 'hidden-host', ...extra };
+    const list = window.NerveSettingsCatalog.build({ policy: { personal: 'hermes', explicit: true, ...policy },
+      scopes: [{ name: 'nestor', fields: [{ key: 'historyContext', value: history }] }] }, [report('core', env)]);
+    assert.doesNotMatch(JSON.stringify(list), /hidden-host/);
+    return Object.fromEntries(list.map(item => [item.key, item]));
+  };
+  assert.equal(rows()[priority].state, 'Utilisable');
+  assert.equal(rows().historyContext.state, 'Partiel');
+  assert.equal(rows({}, {}, false).historyContext.state, 'Inactif');
+  assert.equal(rows({ [priority]: undefined })[priority].state, 'Inactif');
+  assert.equal(rows({ HOUSEHOLD_CONVERSATION_RELAY_ENABLED: 'false' })[priority].state, 'Inactif');
+  assert.equal(rows({ HOUSEHOLD_SPOKEN_RELAY_HOST: '' })[priority].state, 'Inactif');
+  assert.equal(rows({}, { explicit: false })[priority].state, 'Inactif');
+  assert.equal(rows({}, { local: true }).presentationCompanion.state, 'Inactif');
+  assert.equal(rows().presentationCompanion.state, 'Partiel');
+});

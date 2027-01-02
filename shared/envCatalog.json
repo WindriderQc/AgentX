@@ -4109,7 +4109,7 @@
       "default": null,
       "category": "household",
       "secret": false,
-      "description": "En cas de calcul actif sur le serveur principal, permet au relais vocal local de répondre à la seule question dictée dans Nestor personnel, sans outils ni historique. Nécessite le relais de conversation et le mode de saisie explicite.",
+      "description": "Permet au gardien local de répondre sans outils dans Nestor personnel. Avec la disposition locale et l’historique autorisés, il peut reprendre jusqu’à deux échanges vérifiés. Nécessite un gardien configuré, le relais de conversation et la saisie explicite.",
       "fallback": "false"
     },
     "HOUSEHOLD_SPOKEN_RELAY_HOST": {
