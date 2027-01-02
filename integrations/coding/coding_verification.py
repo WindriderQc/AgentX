@@ -21,8 +21,10 @@ ROOTS = {
     SCHEDULE_UI['id']: ('core/tests/unit', '.js'),
     'agentx-dispatcher-tests/v1': ('integrations/coding/tests', '.py'),
     'agentx-benchmark-artifact-tests/v1': ('benchmark', '.js'),
-    'agentx-core-runner-tests/v1': ('core', '.js'),
+    'agentx-core-runner-tests/v1': ('core/tests/unit', '.js'),
 }
+
+CORE_RUNNER_ALLOWED = {'core/tests/unit/inferenceRuntimePolicy.test.js'}
 
 
 class VerificationError(ValueError):
@@ -44,6 +46,8 @@ def _target(workspace: Path, profile: str, value: object, *, require_exists: boo
         raise VerificationError('A focused test target must stay inside the repository')
     if profile == SCHEDULE_UI['id'] and value not in SCHEDULE_UI['testFiles']:
         raise VerificationError('A focused test target is outside the reviewed Schedule UI profile')
+    if profile == 'agentx-core-runner-tests/v1' and value not in CORE_RUNNER_ALLOWED:
+        raise VerificationError('A focused test target is outside the reviewed Core profile')
     root, suffix = ROOTS[profile]
     if path.suffix != suffix or not (path == PurePosixPath(root) or PurePosixPath(root) in path.parents):
         raise VerificationError('A focused test target is incompatible with the verification profile')
