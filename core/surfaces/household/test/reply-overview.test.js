@@ -72,3 +72,11 @@ test('staged cards wait for the terminal source and reject a conflicting prefix 
     assert.equal(stage(false).hold(turn.display[0]), false);
   }
 });
+
+test('offline fidelity separates a delivered answer from a correct decision in both splits', async () => {
+  const report = await require('../../../scripts/evaluate-voice-delivery.cjs').fidelity();
+  for (const split of ['search', 'holdout']) assert.deepEqual(report[split], {
+    completed: 6, accepted: 1, rejected: ['decision', 'duration', 'removal', 'order', 'omission'],
+    divergentReceipts: 1
+  });
+});

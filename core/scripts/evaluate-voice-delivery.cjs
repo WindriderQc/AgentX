@@ -93,6 +93,55 @@ async function interrupt(output) {
   } finally { conversation.stop(); }
 }
 
+// Closed synthetic controls. No caller-supplied data, generated claims, or
+// live speech. A completed receipt alone cannot attest to a correct decision.
+async function fidelity() {
+  const { stage } = require('../surfaces/household/public/reply-overview');
+  const groups = {
+    search: { name: 'Cèdre', old: 14, minutes: 7, limit: 9, pack: ['Lampe', 'Tuque', 'Livre'], removed: 1 },
+    holdout: { name: 'Rive', old: 6, minutes: 13, limit: 10, pack: ['Jumelles', 'Gants', 'Eau'], removed: 0 }
+  };
+  const report = { contract: 'agentx.voice-fidelity/v1', synthetic: true };
+  for (const [split, item] of Object.entries(groups)) {
+    const { name, old, minutes, limit, pack, removed } = item;
+    const decision = minutes <= limit ? 'Oui.' : 'Non.';
+    const duration = name + ', ' + minutes + ' min';
+    const remaining = pack.filter((_, i) => i !== removed);
+    const list = items => items.map(word => '- ' + word).join('\n');
+    const text = '<show kind="text">' + duration + '</show>';
+    const bag = '<show kind="list">' + list(remaining) + '</show>';
+    const correct = decision + ' ' + text + bag;
+    const results = { completed: 0, accepted: 0, rejected: [], divergentReceipts: 0 };
+    for (const [fault, output] of [
+      ['none', correct],
+      ['decision', correct.replace(decision, decision === 'Oui.' ? 'Non.' : 'Oui.')],
+      ['duration', correct.replace(duration, name + ', ' + old + ' min')],
+      ['removal', correct.replace(list(remaining), list(pack))],
+      ['order', decision + ' ' + bag + text],
+      ['omission', correct.replace(bag, '')]
+    ]) {
+      await trial({ sent: output.slice(0, -3), output });
+      results.completed++;
+      const { say, written, display } = project(output);
+      const cards = [];
+      const pending = stage(true, block => cards.push([block.kind, block.body]));
+      for (const block of display) assert.equal(pending.hold(block), true);
+      assert.equal(cards.length, 0);
+      assert.equal(pending.publish({ ...captureWritten({ draft: written, traceId: split }),
+        traceId: split, display, outcome: 'completed' }), true);
+      const valid = say === decision && cards.length === 2 && cards[0][0] === 'text'
+        && cards[0][1] === duration && cards[1][0] === 'list' && cards[1][1] === list(remaining);
+      assert.equal(valid, fault === 'none', split + '/' + fault);
+      if (valid) results.accepted++;
+      else results.rejected.push(fault);
+    }
+    await trial({ sent: correct.replace(list(remaining), list(pack)), output: correct, mismatch: true });
+    results.divergentReceipts++;
+    report[split] = results;
+  }
+  return report;
+}
+
 async function evaluate() {
   const search = 'On y va. <show kind="list" title="Sac">- Lampe\n- Tuque</show><show kind="text">Départ à huit heures.</show>';
   const holdout = 'C’est réglé. <show kind="text">Clairière, huit minutes.</show><show kind="list">- Lampe\n- Jumelles</show>';
@@ -109,7 +158,7 @@ async function evaluate() {
     cpuMicroseconds: process.cpuUsage(cpu), peakProcessKiB: process.resourceUsage().maxRSS };
 }
 
-if (require.main === module) evaluate().then(result => console.log(JSON.stringify(result))).catch(error => {
+if (require.main === module) (process.argv.includes('--fidelity') ? fidelity() : evaluate()).then(result => console.log(JSON.stringify(result))).catch(error => {
   console.error(error); process.exitCode = 1;
 });
-module.exports = { evaluate };
+module.exports = { evaluate, fidelity };

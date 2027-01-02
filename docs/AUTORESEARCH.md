@@ -256,7 +256,17 @@ with another workload. Do not infer a cold-start benefit from warm runs.
 
 ## Check voice delivery offline
 
-From the repository root, run `node core/scripts/evaluate-voice-delivery.cjs`.
+For a functional check without timing, run
+`node core/scripts/evaluate-voice-delivery.cjs --fidelity`. Both fixed splits
+pair the same six completed synthetic receipts with two acceptance rules.
+Completion alone admits all six. Exact spoken choice, revised duration,
+remaining items and card order admit only the intact receipt. Each split
+also rejects a contradictory stream without resubmission. These injected
+faults exercise the evaluation rule and actual channel projection. They
+cannot estimate the error rate of a model or assess its reasoning.
+
+For the separate transport and interruption study, run
+`node core/scripts/evaluate-voice-delivery.cjs` from the repository root.
 Two synthetic replies exercise the actual Hermes transport against injected
 events and terminal receipts. Each split tests eight cuts, including one
 complete stream. The control projects the received prefix alone. The
