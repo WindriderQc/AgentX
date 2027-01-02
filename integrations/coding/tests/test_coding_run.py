@@ -210,6 +210,8 @@ class CodingRunTest(unittest.TestCase):
                 runner.supervise([sys.executable, "-c", "print('should not run')"],
                                  deadline=time.monotonic() - 1)
             popen.assert_not_called()
+
+    def test_supervisor_kills_a_child_at_the_runner_owned_deadline(self):
         started = time.monotonic()
         with self.assertRaises(runner.CodingDeadlineExceeded):
             runner.supervise([sys.executable, "-c", "import time; time.sleep(60)"],
