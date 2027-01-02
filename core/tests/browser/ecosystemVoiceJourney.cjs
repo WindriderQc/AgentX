@@ -161,6 +161,9 @@ app.get('/ambient-board', (_req,res)=>res.send('<!doctype html><html><iframe cla
     await page.locator('[data-action="toggle"]').click();
     assert.equal(await frame.evaluate(() => speechRequests[2].aborted),true,'closing the parent workspace also stops the guide');
     assert.deepEqual(errors, []); assert.deepEqual(responses, []);
+    // Release the previous 3D frame before testing the independent browser's
+    // autoplay policy. Both renderers can otherwise compete for software GL.
+    await page.goto('about:blank');
     const lockedBrowser = await chromium.launch({ ...executable, headless: true, args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--autoplay-policy=document-user-activation-required'] });
     try {
       const locked = await lockedBrowser.newPage({ viewport: {width:800,height:700}, reducedMotion:'reduce' });
