@@ -1,7 +1,7 @@
 'use strict';
 
 (function expose(root) {
-  function observer({ board, api, base, getSession }) {
+  function observer({ board, api, base, getSession, localOnly = false }) {
     let generation = 0, timer, sequence = 0, previous = '', binding = null, detach = null;
     const manual = () => root.dispatchEvent(new CustomEvent('nestor-presentation-user-change'));
     function bindFrame() {
@@ -22,8 +22,14 @@
       const epoch = generation;
       async function tick() {
         if (epoch !== generation || !binding || Date.now() > binding.expiresAt || getSession()?.sessionId !== sessionId) return;
-        bindFrame();
-        const screen = board.context(), value = JSON.stringify(screen);
+        if (!localOnly) bindFrame();
+        let screen = board.context();
+        if (localOnly) {
+          const row = screen?.[0];
+          screen = row?.status === 'visible' && ['text', 'list', 'table'].includes(row.kind) && !row.partial && !row.truncated
+            ? [{ contract: row.contract, id: row.id, revision: row.revision, kind: row.kind, status: row.status, text: row.text }] : [];
+        }
+        const value = JSON.stringify(screen);
         if (value !== previous) {
           previous = value;
           try {

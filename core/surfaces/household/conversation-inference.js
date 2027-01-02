@@ -43,6 +43,9 @@ function relayOptions(request, env, body, taskRequiresPrimary, usePrincipal = fa
       && request.session.packId === 'kidx_nestor' && request.session.scopeId === 'family'
       && !taskRequiresPrimary && { busyWeatherReply: request.busyWeatherReply }),
     relayPresentation: [!request.pack.childSafe && require('./packs').PERSONAL_STYLE,
+      request.relayOccupation && request.backend === 'hermes' && request.channel === 'voice'
+        && request.session.packId === 'personal_operator' && request.session.scopeId === 'personal'
+        && 'Si une correction dépend d’un échange absent, demande en une phrase ce qu’il faut corriger. Distingue les faits des préférences. Ne prétends pas avoir modifié la mémoire ou les consignes.',
       require('./persona-prompt').replyLanguageDirective(request.text, request.speechLanguage, request.automaticLanguage)].filter(Boolean).join(' '),
     familyDialogue: isFamily(request.session),
     dialogueChannel: request.channel,
@@ -130,12 +133,12 @@ function familyToolContinuation(first, sent, emit, exactOnly) {
   };
 }
 
-async function runLocalConversation({ request, prepared, inference, consumerContract, env }) {
+async function runLocalConversation({ request, prepared, inference, consumerContract, env, pendingRelay = null }) {
   const { backend, session, pack, signal, onDelta, agentxInstructions } = request;
   // A spoken turn takes the instance's voice lane, in any pack. LLMx scene
   // conversations keep their pack's task: they need its structured replies.
   const taskType = request.channel === 'voice' && !session.llmx ? voiceTask(env) : pack.taskType;
-  let thinker = null, frontUsage = null, pendingRelay = null;
+  let thinker = null, frontUsage = null;
   // A previous reply may still be preparing its next turn's prompt (family-prompt-prime.js).
   const prime = require('./family-prompt-prime'), primed = prime.applies(request, env);
   await prime.settled();

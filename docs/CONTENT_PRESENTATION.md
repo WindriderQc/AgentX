@@ -343,7 +343,14 @@ and explicit node selection only after rendering. A constructor, iframe load or
 opening request cannot supply this receipt. The existing presentation observation
 reads the latest rendered state when the user submits the next turn.
 
-The ecosystem guide is enabled by default and uses the shared French feminine
+A plain Ecosystem or DiskX arrival shows a dismissible Nestor greeting and
+waits for **Démarrer la visite**. An explicit tour request carries the validated
+`play` sequence and starts when the view is available and Nestor is idle.
+A personal ecosystem welcome may flag a current degraded or offline monitoring
+signal from the existing feed. Expired or unknown observations supply no hint.
+The welcome is visual and does not start speech synthesis.
+
+The ecosystem guide keeps voice enabled and uses the shared French feminine
 voice (`kokoro|ff_siwis`), independently of Nestor's persona and conversation
 preferences. The existing speech service may resolve that voice through its
 configured reference aliases. The standard speech fallback ladder and Web Audio

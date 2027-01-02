@@ -223,3 +223,21 @@ that finalist faces the incumbent on the holdout. The same criteria must
 pass again for `review`. A tie with the incumbent yields `keep`. Without
 a finalist, `holdout` stays null. Use fresh held-out material for another
 study. A recognition gain still requires separate live acceptance.
+
+## Check voice delivery offline
+
+From the repository root, run `node core/scripts/evaluate-voice-delivery.cjs`.
+Two synthetic replies exercise the actual Hermes transport against injected
+events and terminal receipts. Each split tests eight cuts, including one
+complete stream. The control projects the received prefix alone. The
+candidate uses existing verified suffix reconciliation. Both altered speech
+and altered written data must be rejected, including a newline change.
+A second read of a rejected identity must issue no new submission.
+
+The JSON also reports process CPU, peak resident memory and software dispatch
+latency for twenty interruptions during a pending local layout. Synthetic
+signals bypass capture, recognition, acoustic playback and human timing.
+This test measures neither transcription accuracy nor synthesis quality.
+Use the paired recognition evaluator for transcription. Live comparisons
+require queue admission and separate checks of spoken facts, visible order,
+useful audio and completed playback. Keep live receipts outside Git.

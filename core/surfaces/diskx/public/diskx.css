@@ -25,3 +25,13 @@ diskx-city, agentx-ecosystem { position: fixed; inset: 0; display: block; }
   #station-entry { top: 8px; right: 12px; }
   #station-entry:not([hidden]) + agentx-ecosystem { top: 60px; }
 }
+
+#tour-welcome:not([hidden]) {
+  position: fixed; z-index: 11; top: 12%; left: 50%; transform: translateX(-50%);
+  box-sizing: border-box; width: max-content; max-width: min(94vw, 520px);
+  padding: 10px 14px; color: #f1f7ff; background: #101c2bf5; border: 1px solid #56758c;
+  border-radius: 14px; box-shadow: 0 8px 24px #0005; font: 15px/1.5 system-ui; text-align: center;
+}
+#tour-welcome strong { color: #83e8df; margin-right: 6px; }
+#tour-welcome button { border: 0; border-radius: 9px; padding: 9px 12px; margin: 4px; background: #9af0de; color: #0c2633; font: inherit; cursor: pointer; }
+#tour-welcome button:disabled { opacity: .6; cursor: wait; }

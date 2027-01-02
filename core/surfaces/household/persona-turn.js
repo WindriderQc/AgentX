@@ -105,7 +105,7 @@ function createPersonaTurnHandler({
       }
       entry.ephemeral = session.ephemeral === true;
       const ownerScreen = access === 'private' && !isLlmX && !consult && session.packId === 'personal_operator' && session.scopeId === 'personal';
-      const target = ownerScreen ? shortcuts.automaticPage(screenPages, userText) : undefined;
+      const noPages = ownerScreen && require('./direct-screen-view').declinesPage(userText), target = ownerScreen && !noPages ? shortcuts.automaticPage(screenPages, userText) : undefined;
       const homeDevice = ownerScreen && shortcuts.deviceHint(screenPages, userText);
       entry.recoverPage = Boolean(target && streaming && session.backend === 'hermes' && clientTurnId);
       if (isLlmX && !llmx.matchesSession(session, entry.profile)) {
@@ -158,7 +158,7 @@ function createPersonaTurnHandler({
       }
       let localReply = reader?.answer || await require('./persona-turn-sources').qualifyTurnSources(session, userText, { shortcuts, env: conversationEnv, inputOnly, consult, isLlmX, attachmentIds: req.body?.attachmentIds, entry, visuals, familyWeather: pack.id === VOIX_FAMILY_PACK_ID && req.body?.channel === 'voice' && selectedBackend === 'agentx' && toolEnabled(features, 'source_read') ? ambient : null,
         familyVisualEvent: streaming && requiredSession?.browser && access === 'child' ? data => event('family-visuals', data) : null,
-        kitchenTimer: ownerScreen ? kitchenTimer : null, ownerPages: ownerScreen ? screenPages : null, ownerTarget: req.familyDevice ? null : target, pageOptions: !req.familyDevice && { voice: req.body?.channel === 'voice', backend: selectedBackend }, choreCheckIn: { said: require('./chore-check-in').wordsFor({ access, requiredSession, pack, familyPackId: VOIX_FAMILY_PACK_ID, body: req.body, text: userText, preferences: preferences?.values }), familyTasks, conversations, logger } });
+        kitchenTimer: ownerScreen ? kitchenTimer : null, ownerPages: ownerScreen && !noPages ? screenPages : null, ownerTarget: req.familyDevice ? null : target, pageOptions: !req.familyDevice && { voice: req.body?.channel === 'voice', backend: selectedBackend }, choreCheckIn: { said: require('./chore-check-in').wordsFor({ access, requiredSession, pack, familyPackId: VOIX_FAMILY_PACK_ID, body: req.body, text: userText, preferences: preferences?.values }), familyTasks, conversations, logger } });
       if (clientTurnId) entry.snapshot = { sessionId: session.sessionId, packId: pack.id, modeId: session.modeId, scopeId: session.scopeId };
       const preference = req.body?.language ?? session.voice?.language;
       const preferredSpeechLanguage = isLlmX ? null : await conversationLanguage({ text: userText, preference, session, conversations, env: conversationEnv });
@@ -213,7 +213,7 @@ function createPersonaTurnHandler({
       const workshop = workshopContext(req.body?.workshop, session);
       const assessedSafety = assessSafety(userText, { adult: !pack.childSafe });
       const navigation = !localReply && toolEnabled(features, displayTool.NAME) && !isLlmX && !consult && !entry.workId && !entry.attachments.length && !inputOnly && !target?.force && !entry.familyPage && conversationBackend(selectedBackend, conversationEnv) === 'agentx'
-        ? displayTool.forSession({ access, session, requestsForge: familyPages.requestsForge(userText), declinedView: familyPages.declinedView(userText), catalog: pagesFor(pack), browser: requiredSession?.browser === true && streaming && Boolean(clientTurnId) && !entry.ephemeral, signal: abort.signal }) : null;
+        ? displayTool.forSession({ access, session, requestsForge: familyPages.requestsForge(userText), declinedView: noPages ? '*' : familyPages.declinedView(userText), catalog: pagesFor(pack), browser: requiredSession?.browser === true && streaming && Boolean(clientTurnId) && !entry.ephemeral, signal: abort.signal }) : null;
       const safety = pack.id === VOIX_FAMILY_PACK_ID && !isLlmX ? familyPages.navigationSafety(userText, assessedSafety, assessSafety, { modelNavigation: !!navigation }) : assessedSafety;
       const childBoundary = childBoundaryReply(pack, safety, userText);
       const mathPicture = !localReply && !isLlmX && !childBoundary && !safety.deterministicEscalation ? await mathPictureForConversation(userText, { pack, session, language: preferredSpeechLanguage, conversations }) : null;
@@ -389,6 +389,8 @@ function createPersonaTurnHandler({
             knowledgeContext: [members, value.knowledge.context, family.chores, family.plants].filter(Boolean).join('\n\n') }),
           after: [pack.id === VOIX_FAMILY_PACK_ID && !isLlmX ? familyClockContext({ timeZone: conversationEnv.PLANNING_TIME_ZONE }, { includeGuidance: !familyVoice }) : localTimeContext(), interruptedContext, mathContext, repairContext,
           member ? '' : teamAddress.exchangeContext(session.teamExchange), member ? '' : memberWork?.contextFor(session.sessionId) || ''].join('') });
+        if (inputOnly && !picture && !isLlmX && !consult && !member && backend === 'hermes' && !pack.childSafe)
+          entry.companion = presentationCompanion?.beginLocal?.({ session, body: req.body, turnId: clientTurnId || entry.imageTurnId, signal: entry.abort.signal, text: userText });
         const screen = !inputOnly && !picture && !isLlmX && !consult ? require('./screen-context') : null;
         const screenRead = await screen?.prepareTurn({ entry, session, body: req.body, catalog: pagesFor(pack), text: userText, history, previousScreen,
           familyRead: familyVoice && toolEnabled(features, 'family_read_screen') && session.scopeId === 'family' && !guardianSession && !safety.flagIds?.length,
@@ -401,9 +403,7 @@ function createPersonaTurnHandler({
           features, inputOnly, consult, guardianSession, safety, backend, picture, isOpening, member, target: target?.force, timerContext, familyToolTurn, readerSound,
           env: conversationEnv, coveredWeather, navigation: offeredView, screenRead, soundTurnId: clipPlayer ? soundTurnId : null, artxDisplayId: req.body?.artx?.displayId,
           sounds, artx, ambient, familyInbox: !savedNow && !family.captured && familyInbox, plants: runtimeServices.household?.plants });
-        // Use the same installed Family grant on the relay, even when a turn's
-        // prepared weather let the primary omit web search. The relay chooses
-        // whether to call the read based on its own compact context.
+        // The relay keeps its Family grant even if prepared weather let the primary omit web search.
         const guardianWebTools = familyToolTurn && !safety.flagIds?.length
           && familyToolNames(conversationEnv).includes('web_search')
           ? familyToolset({ HOUSEHOLD_FAMILY_TOOLS: 'web_search' }) : null;
@@ -430,7 +430,7 @@ function createPersonaTurnHandler({
         const acceptedTaskWork = entry.workId ? await conversationWorks.taskAcceptance?.(entry.workId) : null;
         const acceptedNativeWork = entry.workId ? await conversationWorks.nativeAcceptance?.(entry.workId) : null;
         const compactFamilyReply = familyVoice && !entry.familyPage?.target && (screenRead || entry.presentationContext?.kind !== 'page');
-        const allowPages = pack.id !== VOIX_FAMILY_PACK_ID || !!entry.familyPage?.target;
+        const allowPages = !noPages && (pack.id !== VOIX_FAMILY_PACK_ID || !!entry.familyPage?.target);
         const presentation = isLlmX || picture ? '' : presentationFor(pack, {
           personalVideo: ownerScreen && !session.llmx && !member && !inputOnly,
           pages: allowPages && !familyTools?.names.includes(displayTool.NAME), reservedViews: offeredView, compact: compactFamilyReply });
@@ -467,7 +467,7 @@ function createPersonaTurnHandler({
         if (isLlmX) event('status', { phase: 'generating', origin: isOpening ? 'application_opening' : 'human' });
         const replyLanguage = context.speechLanguage || spokenReplyLanguage('', userText), visualsWork = entry.visualsWork = [];
         const channels = entry.channels = isLlmX || picture ? null : replyChannels.createReplyChannels({ allowLegacyReport: !pack.childSafe && backend === 'hermes' && req.body?.channel === 'voice', projectCompletedSpeech: require('./family-weather-speech').projectionFor(coveredWeather, replyLanguage), readAloud: readingRequested(userText), ...(backend === 'opencode' && require('./opencode-turn').speechOptions(replyLanguage)), allowSecrets: !pack.childSafe, allowMath: mathFor(pack), allowPages, pageCatalog: pagesFor(pack),
-          reservedViews: navigation, canonicalPageTitles: pack.id === VOIX_FAMILY_PACK_ID || !!entry.familyPage?.target, pageTarget: entry.familyPage?.target || (target?.force ? target.page : null), onWritten: value => { if (!res.writableEnded) event('written', value); },
+          initialPage: ownerScreen && entry.familyPage?.tour, reservedViews: navigation, canonicalPageTitles: pack.id === VOIX_FAMILY_PACK_ID || !!entry.familyPage?.target, pageTarget: entry.familyPage?.target || (target?.force ? target.page : null), onWritten: value => { if (!res.writableEnded) event('written', value); },
           answerForPage: require('./pipeline-turn-facts').answerFor(entry.pipelineFacts, screenPages, replyLanguage), language: replyLanguage,
           onSay: delta => { entry.companion?.append(delta); if (!res.writableEnded) event('delta', { delta, language: entry.statusLanguage || replyLanguage }); },
           onShowStart: () => { if (!res.writableEnded && req.body?.channel === 'voice') event('say_boundary', {}); },
@@ -486,7 +486,7 @@ function createPersonaTurnHandler({
           blocked: !!entry.missedVideoTopic || (familyToolTurn && localTimer) || familyTools?.names.includes('family_tidy_session') || picture || consult || member || entry.familyPage?.target || target?.force || safety.flagIds?.length || savedNow || family.captured || sound || workshop,
           identity: pack.childSafe ? familyIdentity(session.persona) : session.persona?.name, context: [preparedRelayContext, repairContext, memberWork?.contextFor(session.sessionId), require('./spoken-consultation').screenReference(entry.presentationContext)].filter(Boolean).join('\n'), personalTasks: runtimeServices?.tasks?.personal });
         require('./capability-diagnostics').remember(entry, { backend, ownerScreen, youtube, soundEnabled, personalSound, personalWeather, spoken, localTimer, navigation: offeredView });
-        const run = executeConversation({ backend, spoken, personalSound, personalWeather, soundEnabled, youtubeEnabled: !!youtube, ...(backend === 'agentx' && { youtube }), pageSelected: Boolean(entry.familyPage?.target), localTimer, navigation: offeredView, session: turnSession, ...((inputOnly || familyHermes) && { [householdUserText]: userText }), ...(guardianSession ? { canonicalSession: session,
+        const run = executeConversation({ backend, spoken, localLayout: entry.companion?.localOnly === true, localDialogue: preferences?.values?.historyContext === true && !req.body?.presentationPinned, priorCard: entry.companion?.priorCard, personalSound, personalWeather, soundEnabled, youtubeEnabled: !!youtube, ...(backend === 'agentx' && { youtube }), pageSelected: Boolean(entry.familyPage?.target), localTimer, navigation: offeredView, session: turnSession, ...((inputOnly || familyHermes) && { [householdUserText]: userText }), ...(guardianSession ? { canonicalSession: session,
           ...(entry.performance?.guardian?.model && { model: entry.performance.guardian.model }),
           guardianStreaming: true, maxOutputTokens: 1024 } : {}), pack: isOpening ? { ...pack, maxTokens: 180 }
           : sceneEnabled ? { ...pack, maxTokens: 4096 } : pack, text: picture && entry.logoDrawing ? entry.logoDrawing.sceneText : userText,

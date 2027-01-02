@@ -16,37 +16,7 @@
     ? new URL('./voice-capture-worklet.js?v=1.46.0', scriptUrl).href
     : '/js/voice/voice-capture-worklet.js?v=1.46.0';
 
-  function nextSpeechChunkLength(pending, first = false) {
-    // Media paths stay whole for the final speech cleanup, including quoted
-    // paths containing punctuation or spaces. Never stream their fragments.
-    const mediaAt = pending.search(/\bMEDIA:/);
-    const text = mediaAt < 0 ? pending : pending.slice(0, mediaAt);
-    const minimum = first ? 1 : 35, maximum = 240;
-    const abbreviation = /\b(?:M|Mme|Mlle|Mr|Mrs|Ms|Dr|Dre|Pr|Prof|St|Ste|etc|e\.g|i\.e)\.$/i;
-    // A period needs following whitespace: at a token boundary it may still
-    // become a decimal or a URL. Closing quotes/Markdown belong to the clause.
-    const boundaries = /[.!?]+(?:[ \t]*["'»”’)*_])*(?:\s+|$)/g;
-    for (const match of text.matchAll(boundaries)) {
-      const punctuationEnd = match.index + match[0].search(/["'»”’)*_\s]|$/);
-      if (text[match.index] === '.') {
-        if (!/\s/.test(match[0]) || abbreviation.test(text.slice(0, punctuationEnd))) continue;
-        if (/(?:^|\s)\p{L}\.$/u.test(text.slice(0, punctuationEnd))) continue;
-        if (/(?:^|\n)[ \t]*\d{1,3}\.$/.test(text.slice(0, punctuationEnd))) continue;
-      }
-      const end = match.index + match[0].length;
-      if (end > maximum) break;
-      const clause = text.slice(0, end);
-      if (['**', '__', '`'].some(marker => clause.split(marker).length % 2 === 0)) continue;
-      if (end >= minimum) return end;
-    }
-    // Long unpunctuated prose cannot postpone speech indefinitely. Prefer a
-    // word boundary and retain the tail for the next delta or final flush.
-    if (text.length > maximum) {
-      const end = speechLanguage.speechWordBoundary(text, maximum);
-      if (end > 0) return end + 1;
-    }
-    return 0;
-  }
+  const nextSpeechChunkLength = speechLanguage?.nextSpeechChunkLength;
 
   // Said in turn, never a claim of work: elapsed time is not evidence of any.
   const HOLDING = Object.freeze({
@@ -253,6 +223,7 @@
         const session = this.session || await this.io.createSession(selection, this.abort.signal);
         if (!this.current(epoch)) return;
         this.session = session; this.selection = selection;
+        this.repairs?.observe('ready');
         this.wake.arm();
         if (wakeOnStart && selection.wakeWord) this.wake.extend();
         this.warmRecognition(); // the greeting leaves it time to finish before the first utterance
@@ -466,7 +437,7 @@
           if (!turn.candidate) {
             let resolve;
             const promise = new Promise(done => { resolve = done; });
-            turn.candidate = { promise, resolve, held: false, wasSpeaking: false };
+            turn.candidate = { promise, resolve, held: false, wasSpeaking: false, onset: this.repairs?.now() };
           }
           if (!turn.replyStarted) this.show('hearing');
         }
@@ -481,6 +452,7 @@
       try { result = await this.io.transcribe(blob, this.selection.language, this.abort.signal); } catch { /* the whole sound is still recognized when it ends */ }
       let text = typeof result === 'string' ? result : String(result?.text || '');
       const stopControl = result?.control === 'stop' || isStopControl(text);
+      this.repairs?.observe('probe', turn, { recognitionId: result?.recognition?.recognitionId || result?.recognitionId });
       if (!stopControl && (isSubtitleArtifact(text) || isSpokenEcho(text, turn.spoken))) text = '';
       if (turn.candidate !== candidate || !this.owns(turn)) return;
       if (!(text.trim() || stopControl)) {
@@ -489,6 +461,7 @@
       }
       candidate.held = true; candidate.wasSpeaking = this.state === 'speaking';
       this.audio.holdPlayback?.();
+      if (candidate.wasSpeaking && this.audio.holdPlayback) this.repairs?.elapsed('hold', turn);
       this.show('hearing');
     }
     releaseCandidate(turn) {
@@ -517,6 +490,7 @@
       turn.timeline?.finish('interrupted', stop ? (source === 'button' ? 'button_stop' : 'spoken_stop') : 'barge_in');
       turn.interrupted = true;
       turn.speech.abort(); // Stop sound now; keep the microphone and session.
+      if (source === 'speech' && turn.replyStarted) this.repairs?.elapsed(stop ? 'stop' : 'interrupt', turn);
       this.audio.resumePlayback?.(); // Release the held clock after cancelling its sources.
       if (!turn.local) this.io.interrupted?.();
       this.show('hearing');
@@ -549,6 +523,7 @@
     }
     dropEarly(id) {
       if (!this.early || (id !== undefined && this.early.id !== id)) return;
+      this.repairs?.observe('superseded');
       if (this.early.progressive) this.speculative.invalidate(id);
       else this.early.abort.abort();
       this.early = null;
@@ -571,6 +546,7 @@
         if (this.io.firstCaptionAt) turn.timeline.bindTranscript(capture.speechOnsetAt, draftAt);
       }
       turn.timeline?.measure('silenceMs', capture.silenceMs); turn.timeline?.measure('audioMs', capture.audioMs);
+      this.repairs?.observe('endpoint', turn, { overlap: overReply });
       if (!overReply) this.io.transcriptionStarted?.(turn.id);
       const lifetimeSignal = this.abort.signal;
       const excerptId = this.audio.reviewStatus?.().id;
@@ -595,6 +571,7 @@
         transcribed = true; captureOutcome = stopControl ? 'stop' : text.trim() ? 'recognized' : 'empty'; turn.timeline?.mark('sttDone'); turn.timeline?.measure('sttServer', result?.sttMs);
         turn.timeline?.transcription(result, { mode: offered ? early.progressive ? 'progressive' : 'early' : 'complete',
           submittedBytes: offered ? early.bytes : blob.size, captureBytes: blob.size });
+        this.repairs?.observe(offered ? 'preview' : 'full', turn, { recognitionId: result?.recognition?.recognitionId || result?.recognitionId });
         if (!overReply) this.io.transcriptionDone?.(turn.id, turn.timeline?.values());
         this.recognitionWarmAt = this.io.now ? this.io.now() : Date.now(); // it just ran
         this.audio.recordTranscription?.(excerptId, stopControl ? 'control' : text.trim() ? 'transcribed' : 'empty', text,
@@ -648,7 +625,12 @@
           }
         }
         if (!text.trim()) { this.activeTurn = null; this.turnPending = false; this.listen(epoch); return; }
-        if (this.repairs) { text = await this.repairs.collect(text, turn, epoch, previous?.spoken); if (!text || !this.current(epoch)) return; }
+        const question = this.repairs?.question(text, controlLanguage);
+        if (question) { captureOutcome = 'clarification'; this.wake.take(); await this.repairs.clarify(epoch, question); return; }
+        if (this.repairs) {
+          text = await this.repairs.collect(text, turn, epoch, previous?.spoken);
+          if (!text || !this.current(epoch)) { captureOutcome = 'repair'; return; }
+        }
         const wake = this.wake.take();
         if (wake) turn.timeline?.bindWake(wake);
         await this.respond(turn, text, epoch, result?.detectedLanguage, { preferredLanguage: recognitionLanguage });
@@ -671,7 +653,9 @@
         // Playback can already be queued while a stream is being cancelled.
         if (turn.interrupted) { turn.speech.abort(); await turn.interruption?.catch(() => {}); }
         lifetimeSignal.removeEventListener('abort', cancel);
-        if (!overReply) this.io.transcriptionEnded?.(turn.id, { outcome: lifetimeSignal.aborted ? 'cancelled' : captureOutcome });
+        const outcome = lifetimeSignal.aborted ? 'cancelled' : captureOutcome;
+        this.repairs?.observe('end', turn, { outcome });
+        if (!overReply) this.io.transcriptionEnded?.(turn.id, { outcome });
         this.reportTimeline(turn); // a turn that ended before any reply audio
         if (afterListening && this.current(epoch)) await afterListening();
       }
@@ -684,6 +668,7 @@
       this.io.message('user', text, false, null, attachments);
       turn.timeline?.transcriptWritten();
       this.show('thinking'); this.turnPending = true;
+      const prepareList = speechLanguage.speechListStream();
       let pending = '', streamed = false, firstChunk = true, speechError = null, speechFailure = 'synthesis_error', playback = Promise.resolve();
       let synthesis = Promise.resolve(), prefetchSlot = Promise.resolve();
       let spokenLanguage = speechLanguage.turnSpeechLanguage(text, detectedLanguage, preferredLanguage, this.session?.defaultLanguage);
@@ -818,12 +803,17 @@
         this.session = prepared;
       }
       turn.session = this.session; turn.timeline?.mark('requestSent');
+      if (inputChannel === 'voice') this.repairs?.observe('dispatch', turn);
       const response = this.io.turn(this.session, text, turn.request.signal, (delta, language) => {
         if (!this.owns(turn)) return;
         if (!streamed && speechLanguage.explicitSpeechLanguage(language)) spokenLanguage = language;
         streamed = true; pending += delta; dropHolding(); turn.timeline?.mark('firstDelta');
-        let length;
-        while ((length = nextSpeechChunkLength(pending, firstChunk))) {
+        while (true) {
+          const prepared = prepareList(pending);
+          if (prepared === null) break;
+          pending = prepared;
+          const length = nextSpeechChunkLength(pending, firstChunk, this.io.earlyClause);
+          if (!length) break;
           if (speak(pending.slice(0, length))) firstChunk = false;
           pending = pending.slice(length);
         }
@@ -1101,7 +1091,7 @@
           if (bytes?.browserSpeech) return await speakWithBrowser(bytes.browserSpeech, abort.signal, onScheduled);
           return await new root.VoixAudio.Player(!isReview && playbackHold ? playbackHold.playerContext : context, {
             destinations: output ? [output] : isReview ? [context.destination] : [observed ? analyser : context.destination, { node, input: 1 }],
-            onMetrics: options.onPlaybackMetrics, onScheduled, onSignalScheduled, onFirstBytes, onReceipt,
+            onGap: options.onGap, onMetrics: options.onPlaybackMetrics, onScheduled, onSignalScheduled, onFirstBytes, onReceipt,
           }).play(bytes, abort.signal, { rate: gain !== null ? 1 : options.playbackRate?.() || 1 });
         } finally {
           output?.disconnect();

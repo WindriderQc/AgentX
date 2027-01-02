@@ -31,6 +31,11 @@
 .page-presentation-actions [data-action=toggle] { min-width: 10.5em; }
 .page-presentation-feedback { flex-basis: 100%; margin: 0; color: var(--soft); font-size: .82rem; }
 /* Kept in the accessibility tree so a new message is announced. */
+.page-presentation[data-stale] .page-presentation-feedback { color: var(--warn, #ffcc80); font-weight: 600; }
+/* Explicit stacking outranks the wide comparison/list and general column rules. */
+.page-presentation.is-vertical.is-overview:not(.is-expanded) .display-board-list > .reply-member[data-kind] {
+  grid-column: 1 / -1;
+}
 .page-presentation-feedback:empty { height: 0; }
 .page-presentation .display-block-header { min-width: 0; }
 .page-presentation .display-block-text { max-height: calc(65dvh / var(--presentation-text-zoom, 1)); overflow: auto; }

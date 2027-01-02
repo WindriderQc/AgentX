@@ -193,6 +193,7 @@ ${ecosystem ? `<script defer src="/js/voice/spoken-time.js"></script>
 ${ecosystem ? '' : '<nav class="diskx-utility" aria-label="Photos et imports"><a href="/diskx/photos">Photothèque</a><a href="/diskx/phone">Imports USB</a></nav>'}
 ${ecosystem && stationEnabled ? '<a id="station-entry" href="/station" hidden>Entrer dans la station</a>' : ''}
 <${tag}${attrs}></${tag}>
+${attributes.play || attributes.voice === 'off' ? '' : `<aside id="tour-welcome" hidden aria-label="Nestor"><strong>Nestor</strong> Bienvenue dans ${ecosystem ? 'l’écosystème' : 'DiskX'}. <span id="tour-highlight"></span><button type="button">Démarrer la visite</button><button type="button" aria-label="Fermer l’accueil">×</button></aside>`}
 <p id="diskx-status" role="status" aria-live="polite">Chargement de la vue ${title}…</p>
 <noscript><p>DiskX a besoin de JavaScript.</p></noscript>
 </body>

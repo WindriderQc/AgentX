@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHermesTransport } = require('../../../src/services/conversations/hermesTransport');
-const { householdUserText, HERMES_VOICE_STYLE } = require('../../../src/services/conversations/protectedSources');
+const { householdUserText, HERMES_VOICE_STYLE, LOCAL_LAYOUT_VOICE_STYLE } = require('../../../src/services/conversations/protectedSources');
 const { createAgentClient } = require('../conversation-agent');
 const { createConversationExecutor } = require('../conversation-executor');
 const { packById } = require('../packs');
@@ -160,16 +160,77 @@ test('a native OpenClaw submission retains its agent and sends no screen, synthe
   assert.equal(calls.length,2);
 });
 
+test('personal layout guidance stays fixed and yields to page and typed requests', () => {
+  const { directHermesBody, HERMES_PAGE_VOICE_STYLE } = require('../../../src/services/conversations/protectedSources');
+  const voice = directHermesBody(current, 'voice', false, true);
+  assert.equal(voice.instructions, LOCAL_LAYOUT_VOICE_STYLE);
+  assert.ok(voice.instructions.startsWith(HERMES_VOICE_STYLE));
+  assert.match(voice.instructions, /Preserve every other item/);
+  assert.match(voice.instructions, /If given exact words, say only those/);
+  assert.ok(!voice.instructions.includes(current));
+  assert.equal(directHermesBody(current, 'text', false, true).instructions, '');
+  assert.equal(directHermesBody(current, 'voice', true, true).instructions, HERMES_PAGE_VOICE_STYLE);
+  assert.equal(directHermesBody(current, 'voice').instructions, HERMES_VOICE_STYLE);
+});
+
+test('only first-turn personal list dictation can lower reasoning, scoped to one request', async () => {
+  const phrase = 'Affiche la liste suivante : poire, orange, pomme.';
+  async function submit({text=phrase, channel='voice', localLayout=true, streaming=true, pageSelected=false,
+    turnCount=0, enabled=true, ephemeral=false}={}) {
+    const calls=[];
+    const client=createHermesTransport({env:{...env,HOUSEHOLD_HERMES_VOICE_PRIORITY:String(enabled)},
+      fetchImpl:(url,init)=>wireResponse(url,init,calls),persist:async()=>{}});
+    const session={sessionId:'fixture',packId:pack.id,scopeId:'personal',turnCount,ephemeral};
+    await client({session,pack,turnId:'first',text,[householdUserText]:text,channel,streaming,localLayout,pageSelected});
+    return calls[0].body;
+  }
+  assert.deepEqual(await submit(),{input:[{role:'user',content:phrase}],instructions:LOCAL_LAYOUT_VOICE_STYLE,
+    model_options:{reasoning:{enabled:false}}});
+  for (const params of [{channel:'text'},{localLayout:false},{streaming:false},{pageSelected:true},
+    {turnCount:1},{ephemeral:true},{enabled:false},{text:'Compare ces trois objets.'},
+    {text:'Affiche la liste suivante : un, deux, trois. Calcule le total.'},
+    {text:'Montre la liste avec un, deux, trois. Pourquoi ?'}]) {
+    assert.equal((await submit(params)).model_options,undefined);
+  }
+});
+
+test('lost first voice admission can only reuse the exact per-request option', async () => {
+  const text='Recopie une liste avec rouge, vert, bleu.';
+  for(const altered of [false,true]){
+    const calls=[];
+    const body={input:[{role:'user',content:text}],instructions:LOCAL_LAYOUT_VOICE_STYLE,
+      model_options:{reasoning:{enabled:false},...(altered && {other:'unexpected'})}};
+    const key=require('node:crypto').createHash('sha256').update('fixture:lost').digest('hex');
+    const session={sessionId:'fixture',packId:pack.id,scopeId:'personal',hermesRuntime:{
+      state:'dispatching',key,startedAt:new Date().toISOString(),channel:'voice',dictatedList:true,
+      inputPolicy:'explicit-user-text',requestText:text,body,sessionKey:'agentx:personal:fixture'}};
+    const send=transport((url,init)=>wireResponse(url,init,calls));
+    const run=send({session,pack,turnId:'lost',text,[householdUserText]:text,channel:'voice'});
+    if(altered){await assert.rejects(run,{code:blocked});assert.equal(calls.length,0);}
+    else {await run;assert.deepEqual(calls.filter(c=>c.path==='/v1/runs').map(c=>c.body),[body]);}
+  }
+});
+
 // Exact direct instruction persisted by fdb4a7342, independent of the current style.
 const oldVoiceStyle = 'Voice conversation. Answer simple questions directly. Before substantial work, say your plan in one short sentence in the user’s language. Name one or two concrete steps and their purpose in public text before the first tool call. Continue the authorized work in the same turn. Do not announce individual tools, files or substeps. Give a later update only if there is a user-relevant change or decision. Respect requests for silence. '
   + 'For a detailed result, start with one or two useful findings in short spoken prose, not a process recap or only a screen pointer. Plain prose is spoken. Put complete written details in <show kind="text" title="Details">…</show>. Choose one kind per block: text, list, table, code or link. Use only show blocks for screen details; never wrap the answer in <state>. Keep tags and screen details out of speech. Read the full text or story when asked. Keep safety instructions and emergency contacts audible.';
 
+// The previous admission did not include the subsequent accuracy guidance.
+// Derive older variants from the original components, never the new prefix.
+const { VOICE_PLAN_INSTRUCTION, FIXED_VOICE_PRESENTATION } = require('../../../src/services/voice/presentation');
+const previousDirect = VOICE_PLAN_INSTRUCTION + ' ' + FIXED_VOICE_PRESENTATION;
+
 for (const [label, channel, instructions, allowed, history = []] of [
   ['legacy empty voice', 'voice', '', true],
   ['previous voice', 'voice', oldVoiceStyle, true],
-  ['voice before local page routing', 'voice', HERMES_VOICE_STYLE.split(' Core handles local page navigation')[0], true],
-  ['voice before personal composition', 'voice', HERMES_VOICE_STYLE.split(' Compose the fewest useful')[0], true],
+  ['voice before accuracy guidance', 'voice', previousDirect, true],
+  ['altered prior instruction', 'voice', previousDirect + previous, false],
+  ['voice before local page routing', 'voice', previousDirect.split(' Core handles local page navigation')[0], true],
+  ['voice before personal composition', 'voice', previousDirect.split(' Compose the fewest useful')[0], true],
   ['current voice', 'voice', HERMES_VOICE_STYLE, true],
+  ['local layout voice', 'voice', LOCAL_LAYOUT_VOICE_STYLE, true],
+  ['changed local layout voice', 'voice', LOCAL_LAYOUT_VOICE_STYLE + previous, false],
+  ['local layout on text', 'text', LOCAL_LAYOUT_VOICE_STYLE, false],
   ['text', 'text', '', true],
   ['previous voice on text', 'text', oldVoiceStyle, false],
   ['current voice on text', 'text', HERMES_VOICE_STYLE, false],
@@ -216,7 +277,7 @@ test('the continuity relay receives only the current utterance and cannot load a
   const captures = [];
   const hermes = Object.assign(async()=>assert.fail('Occupied native engine was submitted'),{occupation:async()=>({state:'running'})});
   const execute = createConversationExecutor({env,hermesClient:hermes,personalRecaps:{read:async()=>assert.fail('Loaded a recap')},
-    inference:{conversation:async(body,options)=>{captures.push([body,options.relayRequest]);return {ok:true,body:{response:'Synthetic relay response'},metadata:{}};}}});
+    inference:{conversation:async(body,options)=>{assert.match(options.relayPresentation,/échange absent/);captures.push([body,options.relayRequest]);return {ok:true,body:{response:'Synthetic relay response'},metadata:{}};}}});
   const result=await execute({backend:'hermes',session:{sessionId:'fixture',scopeId:'personal',packId:pack.id,modeId:'operator'},pack,channel:'voice',
     text:current,[householdUserText]:current,turnContext:previous,history:[{role:'user',content:previous}],hermesInstructions:previous,agentxInstructions:previous,
     attachmentStore:{prepare:async()=>assert.fail('Loaded an attachment')},conversationFeatures:{recapContext:true}});

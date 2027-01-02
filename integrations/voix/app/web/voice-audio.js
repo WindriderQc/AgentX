@@ -36,8 +36,8 @@
   }
 
   class Player {
-    constructor(context, { destinations, onReceipt, onMetrics, onScheduled, onSignalScheduled, onFirstBytes } = {}) {
-      this.context = context;
+    constructor(context, { destinations, onReceipt, onGap, onMetrics, onScheduled, onSignalScheduled, onFirstBytes } = {}) {
+      this.context = context; this.onGap = onGap;
       this.destinations = destinations || [context.destination];
       this.onScheduled = onScheduled || (() => {});
       this.onFirstBytes = onFirstBytes || (() => {});
@@ -70,7 +70,12 @@
           else node.connect(destination);
         }
         const now = context.currentTime;
-        if (cursor && cursor < now) { gaps++; gapMs += (now - cursor) * 1000; }
+        if (cursor && cursor < now) {
+          const gap = (now - cursor) * 1000;
+          gaps++; gapMs += gap;
+          // A cancelled stream never reaches onMetrics. Report starvation as it occurs.
+          try { this.onGap?.(Math.round(gap)); } catch {}
+        }
         const at = Math.max(cursor || now + 0.04, now + 0.005);
         if (firstScheduled === null) firstScheduled = root.performance.now() - started;
         cursor = at + buffer.duration / speed;

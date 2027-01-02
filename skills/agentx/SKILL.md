@@ -37,6 +37,7 @@ grants. Read the chapter for the request.
 | Find YouTube videos, play a chosen video, control playback or hear a clip in personal Nestor | `youtube_search`, then `youtube_play` after a choice, `control_presentation` or `get_sound` | [Display](references/assistant.md#what-is-on-screen) |
 | Use Famille, its sources, activities or shared tools | Household surface or scoped family tools | [Famille](references/assistant.md#famille) |
 | Answer through a speaking avatar | Follow Core’s presentation instructions for the current turn | [Avatar and voice](references/assistant.md#avatar-and-voice) |
+| Guide a visual visit through Ecosystem, DiskX, ISS Tracker or a registered page | Use the current page contract, then the selected presentation | [Guided visits](references/assistant.md#guided-visits) |
 | Read a displayed page, see ISS passes or change ArtX | `read_presentation`, `iss_passes`, `artx_read` | [Display](references/assistant.md#what-is-on-screen) · [ArtX](references/artx.md) |
 | Find a workflow for automations, images, voice, energy or native integrations | Product navigation or the service's native read | [Service directory](references/ops.md#service-directory) |
 | Develop AgentX, write a worker brief or audit documentation | Reviewed checkout | [Dev](references/dev.md) · [Coding work](references/coding-work.md) · [Documentation review](references/documentation-review.md) |

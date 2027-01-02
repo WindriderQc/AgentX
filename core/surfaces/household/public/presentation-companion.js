@@ -1,7 +1,7 @@
 'use strict';
 
 (function expose(root) {
-  function create({ host, board, api, base, getSession, pollMs = 1200 }) {
+  function create({ host, board, api, base, getSession, localOnly = false, pollMs = 1200 }) {
     const label = document.createElement('label'), toggle = document.createElement('input');
     toggle.type = 'checkbox'; toggle.setAttribute('aria-label', 'Affichage contextuel');
     label.className = 'presentation-companion-toggle';
@@ -19,13 +19,14 @@
     controls.append(status);
     let sessionId = null, turnId = null, timer = null, controller = null, epoch = 0, paused = false, fingerprint = null;
     let enabledForTurn = false, expiresAt = 0, imageId = null;
-    const observations = root.NestorPresentationCollaboration?.observer({ board, api, base, getSession });
-    const clear = () => { clearTimeout(timer); timer = null; controller?.abort(); controller = null; };
+    let delivery = null, deadlineTimer = null;
+    const observations = root.NestorPresentationCollaboration?.observer({ board, api, base, getSession, localOnly });
+    const clear = () => { clearTimeout(deadlineTimer); clearTimeout(timer); timer = null; controller?.abort(); controller = null; };
     async function stopRemote(id, turn, end = false) {
       if (!id || !turn) return;
       try { await api(`${base}/${encodeURIComponent(id)}/companion/stop`, { method: 'POST', body: JSON.stringify({ turnId: turn, end }) }); } catch { /* next turn also invalidates it */ }
     }
-    function pause() { paused = true; if (enabledForTurn) void stopRemote(sessionId, turnId); }
+    function pause() { paused = true; if (localOnly) { delivery = null; clear(); } if (enabledForTurn) void stopRemote(sessionId, turnId); }
     toggle.onchange = () => {
       reset(); status.textContent = toggle.checked ? 'Actif à partir du prochain message.' : '';
     };
@@ -38,6 +39,25 @@
       try {
         const data = await api(`${base}/${encodeURIComponent(sessionId)}/companion/${encodeURIComponent(turnId)}`, { signal: controller.signal });
         if (generation !== epoch || data.turnId !== turnId || getSession()?.sessionId !== sessionId) return;
+        if (localOnly) {
+          if (!delivery) return;
+          if (Date.now() > delivery.until) {
+            status.textContent = 'Proposition expirée. Cartes de base conservées.';
+            return;
+          }
+          if (paused || data.sessionId !== sessionId || !data.localOnly) {
+            if (!paused) status.textContent = 'Disposition locale indisponible. Cartes de base conservées.';
+            return;
+          }
+          if (data.layout && delivery && delivery.apply(data.layout)) {
+            status.textContent = 'Disposition locale confirmée.';
+            delivery = null;
+          } else if (data.state !== 'pending') {
+            delivery = null;
+            status.textContent = 'Cartes de base conservées.';
+          }
+          return;
+        }
         const image = data.illustration, id = image?.operation?.id;
         if (id && id !== imageId && root.IllustratedFrame?.show(image)) imageId = id;
         if (!paused && data.state === 'ready' && data.suggestion?.fingerprint !== fingerprint) {
@@ -59,7 +79,7 @@
       } catch (error) {
         if (generation === epoch && error.name !== 'AbortError') status.textContent = 'Suivi visuel indisponible ; la conversation continue.';
       } finally {
-        if (generation === epoch) timer = setTimeout(() => { void poll(generation); }, pollMs);
+        if (generation === epoch && (!localOnly || delivery && Date.now() < delivery.until && !paused)) timer = setTimeout(() => { void poll(generation); }, pollMs);
       }
     }
     const observer = new MutationObserver(() => {
@@ -69,31 +89,46 @@
     observer.observe(host.closest('#app') || document.body, { childList: true, subtree: true });
     function reset() {
       if (enabledForTurn) void stopRemote(sessionId, turnId, true);
-      imageId = null;
+      delivery = null; imageId = null;
       epoch++; clear(); observations?.stop(); paused = true; enabledForTurn = false; sessionId = turnId = null; status.textContent = '';
     }
     return {
       enabled: session => !toggle.disabled && toggle.checked && session?.backend === 'hermes' && !session.ephemeral,
-      begin(session, id) {
+      begin(session, id, channel = 'voice') {
+        delivery = null;
         const previous = sessionId, previousTurn = turnId; clear(); observations?.stop(); epoch++; paused = board.canFollow?.() === false; fingerprint = null;
         sessionId = session.sessionId; turnId = id;
-        enabledForTurn = this.enabled(session); expiresAt = Date.now() + 300000;
+        enabledForTurn = this.enabled(session) && (!localOnly || channel === 'voice'); expiresAt = Date.now() + 300000;
         if (previous && previous !== sessionId) void stopRemote(previous, previousTurn);
-        status.textContent = '';
+        status.textContent = enabledForTurn && localOnly ? 'Disposition locale seulement. Aucun partage d’écran avec Hermes.' : '';
         return enabledForTurn;
       },
-      follow() { if (enabledForTurn) { observations?.begin(sessionId, turnId); void poll(epoch); } },
+      follow() { if (enabledForTurn) { observations?.begin(sessionId, turnId); if (!localOnly) void poll(epoch); } },
+      complete(view, turn) {
+        const local = localOnly && enabledForTurn && !paused && turn?.display?.length > 1;
+        const apply = view?.complete(turn, local);
+        if (!local || !apply) return;
+        delivery = { apply, until: Date.now() + 3500 };
+        const pending = delivery;
+        deadlineTimer = setTimeout(() => {
+          if (delivery !== pending) return;
+          delivery = null; clear();
+          status.textContent = 'Proposition expirée. Cartes de base conservées.';
+        }, 3500);
+        status.textContent = 'Cartes de base affichées. Disposition locale en cours.';
+        void poll(epoch);
+      },
       pinned: () => paused,
-      explicit: pause,
+      explicit() { if (!localOnly) pause(); },
       configure(backend, runtime) {
-        toggle.disabled = Boolean(runtime?.nativeExplicitInputOnly || runtime?.protectedSourcesLocalOnly);
-        reason.hidden = !toggle.disabled;
-        reason.textContent = runtime?.protectedSourcesLocalOnly ? 'Sources locales seulement · Pourquoi ?' : 'Entrée explicite seulement · Pourquoi ?';
+        toggle.disabled = Boolean(runtime?.protectedSourcesLocalOnly || (runtime?.nativeExplicitInputOnly && !localOnly));
+        reason.hidden = !toggle.disabled && !localOnly;
+        reason.textContent = runtime?.protectedSourcesLocalOnly ? 'Sources locales seulement · Pourquoi ?' : localOnly ? 'Disposition vocale locale · Pourquoi ?' : 'Entrée explicite seulement · Pourquoi ?';
         reason.href = '/nerve-center?setting=' + (runtime?.protectedSourcesLocalOnly
           ? 'HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY' : 'HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY') + '#sectionConfig';
         const visible = backend === 'hermes';
         controls.hidden = !visible;
-        imageSettings?.visible(visible);
+        imageSettings?.visible(visible && !localOnly);
         if (!visible) reset();
       },
       reset,

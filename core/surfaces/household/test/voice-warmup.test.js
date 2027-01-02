@@ -16,7 +16,7 @@ const records = require('../persona-records');
 const sessionId = 'synthetic-session';
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 
-function harness({ backend = 'openclaw', sessionFields = {}, conversationImages, env = {} } = {}) {
+function harness({ backend = 'openclaw', sessionFields = {}, conversationImages, env = {}, deadlineMs } = {}) {
   const pack = packs.packById('personal_operator');
   const session = { sessionId, status: 'active', packId: pack.id, modeId: pack.defaultMode, scopeId: pack.defaultScopeId,
     backend, agentId: 'main', turnCount: 0,
@@ -42,7 +42,7 @@ function harness({ backend = 'openclaw', sessionFields = {}, conversationImages,
   const warnings = [];
   let handle;
   const warmup = createVoiceWarmup({ conversations, executeConversation, conversationBackend, conversationEnv, packById: packs.packById, agentIdFor,
-    logger: { warn: (message, detail) => warnings.push({ message, ...detail }) }, deadlineMs: 200,
+    logger: { warn: (message, detail) => warnings.push({ message, ...detail }) }, deadlineMs,
     instructions: (...args) => handle.openingInstructions(...args) });
   handle = createPersonaTurnHandler({
     logger: null, runtimeServices: { attachments: { ids: () => [] } }, conversations, executeConversation, conversationEnv, conversationImages,
@@ -151,7 +151,9 @@ test('a warm-up that fails or hangs is only a warning and never blocks the first
   await failing.warmup.settled(sessionId);
   assert.match(failing.warnings[0].error, /gateway unavailable/);
 
-  const hanging = harness();
+  // Only this case needs a short deadline. Cold module loading under
+  // parallel testing must not expire a deliberately held successful run.
+  const hanging = harness({ deadlineMs: 200 });
   hanging.warmup.start({ ...hanging.session }, 'Bonjour.');
   const first = hanging.speak('Quel temps fait-il ?');
   while (hanging.requests.length < 2) await tick(); // the deadline ends the warm-up, then the turn runs

@@ -147,10 +147,14 @@
       items.push(row);
     }
     const presentation = { id: 'display', key: 'presentationCompanion', title: 'Affichage contextuel', section: 'features',
-      source: 'Nestor', initial: 'Décoché par visite', value: 'Choix du navigateur', state: 'Partiel', href: '/voice',
+      source: 'Nestor', initial: 'Décoché par visite', value: 'Choix du navigateur', state: 'Utilisable', href: '/voice',
       desc: 'Le compagnon et les illustrations exigent un fil Hermes personnel conservé et admissible. Les pages demandées directement restent distinctes.',
       effect: 'Au prochain tour admissible dans ce navigateur.' };
-    if (blocked) why(presentation,'La politique actuelle empêche le démarrage du compagnon et des illustrations.',policy.local ? local : explicit);
+    if (policy.local) why(presentation,'La politique actuelle empêche le démarrage du compagnon et des illustrations.',local);
+    else if (policy.explicit) Object.assign(presentation, {
+      state: 'Partiel', depends: explicit, value: 'Disposition vocale locale sur demande',
+      reason: 'Dans un fil personnel Hermes principal conservé, le navigateur peut regrouper les cartes vocales. Aucun partage de la vue avec Hermes. Les illustrations restent désactivées.'
+    });
     items.push(presentation);
     items.push({ id: 'artx', key: 'ArtX', title: 'ArtX en veille', section: 'features', source: 'Affichage', initial: '2 min visibles', value: 'Selon la veille',
       desc: 'La veille plein écran peut demander un choix silencieux toutes les 15 minutes au plus. Le navigateur doit confirmer le dessin. La remontée dans le tour personnel est distincte.',

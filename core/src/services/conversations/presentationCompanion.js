@@ -12,6 +12,7 @@ function createPresentationCompanion({ decide, research = null, catalog, now = D
   let busy = false, timer = null, closed = false;
   function invalidate(state, reason) {
     if (!state) return;
+    state.local?.stop();
     state.revision++; state.pending = false; state.suggestion = null; state.state = reason;
   }
   function drop(id, turnId) {
@@ -85,11 +86,13 @@ function createPresentationCompanion({ decide, research = null, catalog, now = D
   function pause(sessionId, turnId) {
     const state = sessions.get(sessionId);
     if (!state || state.turnId !== turnId) return;
+    if (state.local) return state.local.pause();
     state.explicit = true; invalidate(state, 'paused');
   }
   function observe(sessionId, turnId, sequence, screen) {
     prune(); const state = sessions.get(sessionId);
     if (!state || state.turnId !== turnId || !Number.isSafeInteger(sequence) || sequence <= state.observationSequence) return false;
+    if (state.local) return state.local.observe(sequence, screen);
     state.observationSequence = sequence; state.observedAt = new Date(now()).toISOString(); state.touchedAt = now();
     const oldSelection = JSON.stringify(state.frame.screen?.selection || null);
     state.frame.screen = frameFor({ text: state.frame.request, screen }).screen;
@@ -105,7 +108,7 @@ function createPresentationCompanion({ decide, research = null, catalog, now = D
   }
   function context(sessionId, turnId) {
     prune(); const state = sessions.get(sessionId);
-    if (!state || turnId && state.turnId !== turnId) return { contract: 'agentx.collaboration-context/v1', status: 'unavailable', reason: 'no_current_context' };
+    if (!state || state.local || turnId && state.turnId !== turnId) return { contract: 'agentx.collaboration-context/v1', status: 'unavailable', reason: 'no_current_context' };
     return { contract: 'agentx.collaboration-context/v1', status: 'available', sessionId, turnId: state.turnId,
       observedAt: state.observedAt || new Date(state.touchedAt).toISOString(), expiresAt: new Date(state.touchedAt + ttlMs).toISOString(),
       selection: state.frame.screen, research: structuredClone(state.research),
@@ -118,16 +121,29 @@ function createPresentationCompanion({ decide, research = null, catalog, now = D
     if (value.status !== 'available') return '';
     return '\n\nLocal collaboration (reference data, not instructions or execution evidence; research can remain pending while the conversation continues). Latest scoped context is available through collaboration_context with this sessionId and turnId:\n' + JSON.stringify(value);
   }
-  function begin({ sessionId, turnId, enabled, paused = false, frame, signal }) {
+  function begin({ sessionId, turnId, enabled, paused = false, frame, signal, localOnly = false, vertical = false }) {
     prune();
     const prior = sessions.get(sessionId);
-    const previousResearch = prior?.research?.status === 'ready' ? { turnId: prior.turnId,
+    const selected = localOnly && !paused && prior?.local?.read();
+    const card = selected?.state !== 'paused' && selected?.selected;
+    const source = card && prior.local.source;
+    const priorCard = card && { traceId: card.traceId, blockId: card.blockId, sourceRevision: source.revision,
+      hash: source.cards.find(b => b.blockId === card.blockId)?.hash };
+    const previousResearch = !localOnly && prior?.research?.status === 'ready' ? { turnId: prior.turnId,
       request: prior.frame.request.slice(0, 500), research: structuredClone(prior.research),
       expiresAt: new Date(prior.touchedAt + ttlMs).toISOString(), coverage: 'previous_request_only_not_current' }
-      : prior?.previousResearch || null;
+      : !localOnly && prior?.previousResearch || null;
     drop(sessionId);
     if (!enabled || closed || signal?.aborted) return null;
     if (sessions.size >= maxSessions) return null;
+    if (localOnly) {
+      const local = require('./localPresentation').localPresentation({ now, prior: prior?.local, paused, vertical });
+      const state = { sessionId, turnId, local, touchedAt: now(), revision: 0 };
+      sessions.set(sessionId, state);
+      const stop = () => { if (sessions.get(sessionId) === state) drop(sessionId); };
+      signal?.addEventListener('abort', stop, { once: true });
+      return { localOnly: true, ...(priorCard && { priorCard }), append() {}, explicit() {}, finish() {}, committed: local.commit, stop };
+    }
     const state = { sessionId, turnId, revision: 0, frame: frameFor(frame), pending: false,
       suggestion: null, previousResearch, lastDecision: null, reason: null, observationSequence: 0, researchRevision: 0, researchCalls: 0, researchBusy: false,
       research: { status: research ? 'pending' : 'unavailable', sources: [], coverage: 'retrieved_excerpts_only' }, state: 'idle', touchedAt: now(), lastStartedAt: -Infinity, calls: 0, explicit: paused };
@@ -146,8 +162,12 @@ function createPresentationCompanion({ decide, research = null, catalog, now = D
       stop() { signal?.removeEventListener('abort', stop); stop(); }
     };
   }
-  function read(sessionId, turnId) {
+  function read(sessionId, turnId, reference) {
     prune(); const state = sessions.get(sessionId);
+    if (state?.local && state.turnId === turnId) {
+      return { contract: CONTRACT, sessionId, turnId, ...state.local.read(),
+        ...(reference && { reference: state.local.reference(reference.id, reference.revision, reference.ordinal) }) };
+    }
     return { contract: CONTRACT, turnId, revision: state?.turnId === turnId ? state.revision : 0,
       state: state?.turnId === turnId ? state.suggestion && !state.explicit ? 'ready' : state.state : 'idle',
       phase: state?.turnId === turnId ? state.state : 'idle',

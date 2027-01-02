@@ -108,7 +108,7 @@ function spokenTable(lines) {
   return lines.map(row => row.replace(/^\s*\||\|\s*$/g, '').split('|').map(cell => cell.trim()).filter(Boolean).join('. ')).join('\n');
 }
 
-function createReplyChannels({ allowSecrets = false, allowMath = false, allowPages = false, canonicalPageTitles = false, pageTarget = null, pageCatalog = screenPages, reservedViews = null, answerForPage = null, projectCompletedSpeech = null, language = 'fr', readAloud = false, speakFullLists = false, allowLegacyReport = false, onSay = () => {}, onShowStart, onShow = () => {}, onWritten = () => {}, onConsult = () => {} } = {}) {
+function createReplyChannels({ allowSecrets = false, allowMath = false, allowPages = false, canonicalPageTitles = false, pageTarget = null, initialPage = false, pageCatalog = screenPages, reservedViews = null, answerForPage = null, projectCompletedSpeech = null, language = 'fr', readAloud = false, speakFullLists = false, allowLegacyReport = false, onSay = () => {}, onShowStart, onShow = () => {}, onWritten = () => {}, onConsult = () => {} } = {}) {
   const lang = languageOf(language);
   const display = [];
   // Ordered, safe presentation evidence. Raw model protocol and hidden reasoning
@@ -357,6 +357,9 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
     }
   };
 
+  // A requested tour can mount while the native speaker is preparing the
+  // first sentence. Apply the same parser and one-page rule as a model block.
+  if (initialPage && pageTarget) addBlock('page', '', pageTarget);
   return {
     get received() { return received; },
     push(delta) {

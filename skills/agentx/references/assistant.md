@@ -272,6 +272,32 @@ It shows a fixed synthetic search comparison. Opening the page starts no
 experiment and changes no setting. Never supply a path, layout program or
 job ID. Keep this view out of Family and ArtX.
 
+## Guided visits
+
+In personal Nestor a guided visit pairs a visual with a spoken explanation.
+Respect voice-only requests. If Core already selected the page, start with
+one useful observation about the topic, let the person choose the next
+step and omit page tags. Otherwise, when Core offers page blocks, choose
+one authorized destination for the request. For example, use
+`<show kind="page">ecosystem play=overview,services,network,memory,summary</show>`,
+`<show kind="page">diskx play=overview,duplicates,pairs,summary</show>` or
+`<show kind="page">iss</show>`. Other HTML pages use their registered ID.
+Never launch a separate browser to open a view.
+
+A tour request alone cannot establish what rendered. For a follow-up, use
+the fresh selection and revision with `read_presentation` when provided.
+Ask which component or file group if the selection is missing or ambiguous.
+Use only advertised controls on the current view. See
+[What is on screen](#what-is-on-screen) for navigation and interruption.
+
+Keep the dated map separate from current measurements. Use `network_devices`
+for the scan, `ecosystem_snapshot` for Pipeline counts and `iss_passes` for
+pass times. Keep online and total distinct. Check `countsComplete` before
+calling a sample a total. A truncated list can have a separate complete
+aggregate. Recheck a disputed number or say it is unconfirmed. For a
+requested improvement, record the missing behavior and a reproducible
+acceptance check through the engineering workflow.
+
 ## What is on screen
 
 For a screen or window outside Core's display context, use the owner tool

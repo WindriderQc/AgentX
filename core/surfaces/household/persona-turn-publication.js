@@ -12,6 +12,7 @@ async function publishTurn({ conversations, entry, backend, traceId, speechLangu
     childBoundary, sound, metadata, routeTier, fallbackUsed, fallbackReason, knowledge, continuity, toolEvidence,
     speaker, memberPersona, adviceRefs, serverPhases, startedAt }) {
   const saved = await conversations[entry.workId || entry.relayIntake || backend === 'opencode' ? 'settleTurn' : 'recordTurn']({
+    ...(entry.companion?.localOnly && !entry.interrupted && !entry.abort.signal.aborted && { outcome: 'completed' }),
     traceId, speechLanguage, ...(relayStopped && { writtenStatus: 'partial', outcome: 'failed' }),
     ...(isLlmX ? { source: 'graphysx-llmx', origin: isOpening ? 'application_opening' : 'human', outcome: 'completed', applicationEvent: entry.applicationEvent || null } : {}),
     ...(sceneProposal ? { sceneProposal } : {}), ...(display.length ? { display: replyChannels.storedDisplay(display) } : {}),

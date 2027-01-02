@@ -5,11 +5,28 @@
   const view = document.querySelector('agentx-ecosystem[data-live-state="true"]');
   if (!view || !window.PollingController) return;
   let closed = false, generation = 0, controller = null, started = false;
+  const highlight = document.getElementById('tour-highlight');
+  let expiry;
+  function showPriority(snapshot) {
+    if (!highlight) return;
+    if (expiry) clearTimeout(expiry);
+    highlight.textContent = '';
+    const now = Date.now();
+    if (!(Date.parse(snapshot?.generatedAt) <= now && Date.parse(snapshot.expiresAt) > now)) return;
+    const node = snapshot.nodes?.find(row => row.freshness === 'current'
+      && Date.parse(row.observedAt) <= now && Date.parse(row.expiresAt) > now
+      && ['offline', 'degraded'].includes(row.state) && /^[a-z0-9-]{1,64}$/.test(row.id));
+    if (!node) return;
+    highlight.textContent = 'À vérifier sur la carte : ' + node.id + ' (signal de surveillance ' +
+      (node.state === 'offline' ? 'hors ligne' : 'dégradé') + '). ';
+    expiry = setTimeout(() => { highlight.textContent = ''; }, Math.min(Date.parse(node.expiresAt), Date.parse(snapshot.expiresAt)) - now);
+  }
   function visible() {
     try { return !closed && !document.hidden && (!window.frameElement || window.frameElement.getClientRects().length > 0); }
     catch { return false; }
   }
   function invalidate() {
+    showPriority(null);
     generation += 1;
     controller?.abort(); controller = null;
   }
@@ -24,8 +41,9 @@
       const envelope = await response.json();
       if (version !== generation || !visible()) return;
       if (envelope.status !== 'success' || !view.setLiveState(envelope.data)) throw new Error('Live state refused');
+      showPriority(envelope.data);
     } catch {
-      if (version === generation && visible()) view.setLiveState(null);
+      if (version === generation && visible()) { showPriority(null); view.setLiveState(null); }
     } finally {
       clearTimeout(deadline);
       if (controller === abort) controller = null;

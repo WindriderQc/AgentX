@@ -192,3 +192,79 @@ test('disabling the personal page shortcut keeps the full tour request for conve
   await run.turn(text, 'voice');
   assert.deepEqual(calls, [text]);
 });
+
+test('guided tours keep the voice request and select one authorised frame alongside the explanation', async () => {
+  for (const [text, body] of [
+    ['Peux-tu me faire visiter DiskX ?', 'diskx play=overview,duplicates,pairs,summary'],
+    ['Fais-moi visiter ISS Tracker', 'iss'],
+    ['Fais-moi visiter la page Analytics', 'analytics']
+  ]) {
+    const calls = [];
+    const run = personal(async request => {
+      calls.push(request.text);
+      const text = 'Voici le point de départ.';
+      request.onDelta(text);
+      return { text, metadata: {}, tools: { status: 'observed', receipts: [{ tool: 'ecosystem_snapshot' }] } };
+    });
+    const result = await run.turn(text, 'voice');
+    assert.deepEqual(calls, [text]);
+    assert.deepEqual(result.display?.map(b => b.body), [body], text);
+    assert.equal(result.reply.text, 'Voici le point de départ.');
+  }
+  for (const text of ['Ne me fais pas visiter DiskX', 'Fais-moi visiter DiskX sans écran',
+    'Il a dit « fais-moi visiter ISS »', 'Fais-moi visiter https://example.org', 'Fais-moi visiter DiskX et ferme tout',
+    'Fais-moi visiter DiskX et explique tout sans écran']) {
+    assert.equal(directScreenView(text, pages), null);
+  }
+  assert.equal(directScreenView('Fais-moi visiter DiskX', pages, { family: true }), null);
+});
+
+test('a tour mounts before the first spoken answer and a second page cannot replace it', async () => {
+  const events = [];
+  let during;
+  const h = personal(async request => {
+    await new Promise(resolve => setImmediate(resolve));
+    during = events.filter(e => e.type === 'show').map(e => e.block.body);
+    const text = 'Commençons par les services. <show kind="page">pipeline</show>';
+    request.onDelta(text);
+    return { text, metadata: {}, tools: { receipts: [] } };
+  });
+  const res = { on() {}, removeListener() {}, status() { return this; }, set() { this.headersSent = true; },
+    write(line) { events.push(JSON.parse(line)); }, end() { this.writableEnded = true; } };
+  const body = { text: 'Fais-moi visiter DiskX', channel: 'voice', stream: true };
+  await h.handle({ params: { sessionId: h.session.sessionId }, body }, res, 'private');
+  assert.equal(res.failure, undefined);
+  assert.deepEqual(during, ['diskx play=overview,duplicates,pairs,summary']);
+  assert.deepEqual(events.filter(e => e.type === 'show').map(e => e.block.body), during);
+  assert.deepEqual(h.turns[0].display.map(b => b.body), during);
+  assert.ok(events.findIndex(e => e.type === 'delta') > events.findIndex(e => e.type === 'show'));
+});
+
+test('the model alone can request registered tour blocks while explicit refusals veto them', async () => {
+  const shortcuts = Object.fromEntries(Object.keys(require('../personal-shortcuts')).map(k => [k, () => null]));
+  for (const [text, body] of [
+    ['Je voudrais découvrir le stockage', 'diskx play=overview,duplicates,pairs,summary'],
+    ['Montre la station en orbite', 'iss'],
+    ['Ouvre les tendances', 'analytics section=trend']
+  ]) {
+    const h = harness({ shortcuts, packId: 'personal_operator', backend: 'hermes', conversationEnv: env, screenPages: pages,
+      hermesClient: async request => {
+        const answer = 'Suivons le parcours. <show kind="page">' + body + '</show>';
+        request.onDelta(answer);
+        return { text: answer, metadata: {}, tools: { receipts: [] } };
+      } });
+    const result = await h.turn(text, 'voice');
+    assert.deepEqual(result.display.map(b => b.body), [body]);
+    for (const refusal of [' sans écran', ' à la voix seulement', ' mais n’affiche rien', ' without visuals, voice only']) {
+      const declined = await h.turn(text + refusal, 'voice');
+      assert.equal(declined.display?.some(b => b.kind === 'page') || false, false);
+      assert.doesNotMatch(declined.reply.text, /<show|play=/);
+    }
+  }
+  const changed = createCatalog([{ ...station, mode: 'link' }]);
+  assert.equal(directScreenView('Fais-moi visiter ISS Tracker', changed), null);
+  assert.equal(directScreenView('Fais-moi visiter l’écosystème', pages, { family: true }), null);
+  const contract = require('../reply-channels').contract;
+  assert.match(contract({ pages: true, pageCatalog: pages }), /diskx play=overview,duplicates,pairs,summary/);
+  assert.doesNotMatch(contract({ pages: true, pageCatalog: changed }), /diskx play|>iss<\/show>/);
+});

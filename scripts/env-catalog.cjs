@@ -91,7 +91,7 @@ function scanCode(root = ROOT) {
       for (const file of walk(path.join(root, dir))) {
         const text = fs.readFileSync(file, 'utf8');
         // Reviewed policy switches also read via dependency injection.
-        for (const m of text.matchAll(/\benv\.(HOUSEHOLD_(?:NATIVE_EXPLICIT_INPUT_ONLY|PROTECTED_SOURCES_LOCAL_ONLY|CONVERSATION_RELAY_ENABLED))\b/g)) {
+        for (const m of text.matchAll(/\benv\.(HOUSEHOLD_(?:NATIVE_EXPLICIT_INPUT_ONLY|PROTECTED_SOURCES_LOCAL_ONLY|CONVERSATION_RELAY_ENABLED|HERMES_VOICE_PRIORITY|SPOKEN_RELAY_HOST))\b/g)) {
           vars.add(m[1]);
         }
         for (const m of text.matchAll(pattern)) {

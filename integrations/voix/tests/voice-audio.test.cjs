@@ -257,3 +257,14 @@ test('first output estimate includes queued silence, in-frame silence, speed and
   context.nodes.forEach(node => node.onended()); const metrics = await playing;
   assert.equal(metrics.first_signal_output_ms, 378); assert.equal(metrics.first_bytes_ms, 100);
 });
+
+test('a midstream buffer gap is observed even when Stop cancels the clause', async () => {
+  const context = new Context(), source = stream(), controller = new AbortController(), gaps = [];
+  const playing = new Player(context, { onGap: ms => gaps.push(ms) }).play(source.response, controller.signal);
+  const rejected = assert.rejects(playing, { name: 'AbortError' });
+  source.send(meta); source.send(frame()); await tick();
+  context.currentTime = 0.5;
+  source.send(frame(2)); await tick();
+  controller.abort(); await rejected;
+  assert.deepEqual(gaps, [360]);
+});

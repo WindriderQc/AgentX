@@ -4101,6 +4101,27 @@
       "description": "Autorise le relais de conversation requis par le profil Hermes de Famille.",
       "fallback": "false"
     },
+    "HOUSEHOLD_HERMES_VOICE_PRIORITY": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "En cas de calcul actif sur le serveur principal, permet au relais vocal local de répondre à la seule question dictée dans Nestor personnel, sans outils ni historique. Nécessite le relais de conversation et le mode de saisie explicite.",
+      "fallback": "false"
+    },
+    "HOUSEHOLD_SPOKEN_RELAY_HOST": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "Sélectionne le serveur vocal de secours parmi les serveurs locaux autorisés par la politique de continuité."
+    },
     "HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY": {
       "services": [
         "core"

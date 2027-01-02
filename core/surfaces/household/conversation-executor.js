@@ -118,10 +118,12 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
     const presentation = require('./reply-channels');
     const target = screenPages?.automaticPage?.(state.requestText);
     const selected = require('./direct-screen-view').directScreenView(state.requestText, screenPages, { voice: state.channel === 'voice' });
-    const fallbackPage = selected?.target || target?.page;
+    const fallbackPage = require('./direct-screen-view').declinesPage(state.requestText) ? null : selected?.target || target?.page;
     const channels = presentation.createReplyChannels({ allowLegacyReport: state.channel === 'voice', readAloud: state.channel === 'voice' && require('../../src/services/voice/presentation').readingRequested(state.requestText), allowSecrets: true, allowPages: Boolean(fallbackPage), pageCatalog: screenPages,
-      canonicalPageTitles: !!selected?.target, pageTarget: selected?.target || (target?.force ? fallbackPage : null) });
-    channels.push(state.receipt.output || '');
+      initialPage: selected?.tour, canonicalPageTitles: !!selected?.target, pageTarget: selected?.target || (target?.force ? fallbackPage : null) });
+    const narration = require('./ecosystem-narration');
+    const raw = state.receipt.output || '';
+    channels.push(state.ecosystemNarration ? narration.compose(raw, state.ecosystemCounts, state.ecosystemNarration) : raw);
     const parsed = channels.end({ fallbackPage }), replyText = presentation.plainReply(parsed.say);
     const recovered = { replyText, written: parsed.written, display: presentation.storedDisplay(parsed.display), outcome: 'completed',
       model: state.receipt.runtime?.model || '', routingSource: 'hermes/nestor', routeTier: 'agent',
@@ -160,7 +162,7 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
       if (nativeInputOnly(request.backend, env)) {
         const text = nativeUserText(request);
         const { session, backend, pack, channel, turnId, model, signal, streaming,
-          onStarted, onSettled, onTerminalFailure, onActivity, onDelta, onRelayProgress, onWaiting } = request;
+          onStarted, onSettled, onTerminalFailure, onActivity, onDelta, onRelayProgress, onWaiting, onExecution } = request;
         // Core can answer this bounded read in the owner transcript before native submission.
         if (backend === 'hermes' && session.scopeId === 'personal' && session.packId === 'personal_operator'
             && !pack?.childSafe) {
@@ -172,9 +174,12 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
         // Rebuild from trusted routing/streaming fields. Do not inherit any source
         // block, tool, history, stored attachment, recap or rendering instruction.
         const staticInstructions = require('./persona-prompt').systemPromptFor(pack, { modeId: session.modeId });
-        return await run({ [householdUserText]: text, text, session, backend, pack, channel, turnId, model, signal, streaming, pageSelected: request.pageSelected === true, youtubeEnabled: request.youtubeEnabled === true, soundEnabled: request.soundEnabled === true,
+        return await run({ [householdUserText]: text, text, session, backend, pack, channel, turnId, model, signal, streaming, localLayout: request.localLayout === true, pageSelected: request.pageSelected === true, youtubeEnabled: request.youtubeEnabled === true, soundEnabled: request.soundEnabled === true,
           instructions: staticInstructions, agentxInstructions: staticInstructions, history: [], attachments: [],
-          onStarted, onSettled, onTerminalFailure, onActivity, onDelta, onRelayProgress, onWaiting });
+          onStarted, onSettled, onTerminalFailure, onActivity, onDelta, onRelayProgress, onWaiting, onExecution },
+        request.localLayout === true && request.localDialogue === true && conversations?.listTurns
+          ? current => require('../../src/services/conversations/voiceRelayDialogue').voiceRelayDialogue(conversations, current, request.priorCard)
+          : null);
       }
       const primary = await require('./native-primary-turn').nativePrimaryReply(request);
       if (primary) return primary;
@@ -231,7 +236,7 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
 }
 
 function runTurn({ agentClient, hermesClient, opencodeClient, inference, consumerContract, env }) {
-  return async request => {
+  return async (request, readLocalDialogue) => {
     const { backend, session, pack, history, instructions, agentxInstructions, signal, onDelta } = request;
     // OpenCode accepts the current text and maintains its own native history.
     if (backend === 'opencode') {
@@ -262,8 +267,22 @@ function runTurn({ agentClient, hermesClient, opencodeClient, inference, consume
       const convert = message => ({ role: message.role, content: Array.isArray(message.content) ? message.content.map(part =>
         part.type === 'input_text' ? { type: 'text', text: part.text } : part.type === 'input_image' && part.source
           ? { type: 'image_url', image_url: { url: `data:${part.source.media_type};base64,${part.source.data}` } } : part) : message.content });
-      return hermesClient({ ...request, currentContent: convert(prepared.at(-1)).content,
-        history: session.agentSessionKey ? [] : prepared.slice(0, -1).map(convert) });
+      const priority = await require('../../src/services/conversations/hermesVoicePriority').tryVoiceRelay(
+        request, { inference, consumerContract, env, readLocalDialogue, readResident: hermesClient?.hasActiveRuns });
+      if (priority?.metadata?.conversationContinuity?.state === 'status_only'
+          && ['voice_list_clarification','voice_topic_clarification'].includes(priority.metadata.conversationContinuity.reason)) {
+        const kind = priority.metadata.conversationContinuity.reason === 'voice_topic_clarification' ? 'topic' : 'list';
+        signal?.throwIfAborted();
+        const text = priority.body.message.content;
+        onDelta?.(text);
+        return { backend, text, metadata: { model: 'agentx-status', routingSource: 'core.voice-clarification' },
+          continuity: { status: 'ready', source: 'agentx/core' },
+          tools: { status: 'observed', authority: 'agentx/core', receipts: [], voiceClarification: kind } };
+      }
+      if (priority) return require('./conversation-inference').runLocalConversation({
+        request, prepared, inference, consumerContract, env, pendingRelay: priority });
+      return require('./ecosystem-narration').narrate({ ...request, currentContent: convert(prepared.at(-1)).content,
+        history: session.agentSessionKey ? [] : prepared.slice(0, -1).map(convert) }, hermesClient);
     }
     if (backend === 'openclaw') {
       const current = prepared.at(-1);

@@ -71,3 +71,63 @@ test('a source page at the existing ceiling retains incomplete counts', async ()
   const value = await buildPipelineProjection({ fetchJson: async () => response(tasks), now });
   assert.equal(value.work.counts.queued, 1000); assert.equal(value.work.countsComplete, false);
 });
+
+function sampledPage() {
+  const result = response(Array.from({ length: 1000 }, (_, i) => ({
+    pipelineId: String(i), status: i ? 'done' : 'queued', service: i ? 'personal' : 'engineering'
+  })));
+  result.body.data.summary = {
+    byStatus: { queued: 3, in_progress: 0, review: 1, blocked: 1, done: 1014 },
+    matchedCount: 1019, openCount: 5, doneCount: 1014
+  };
+  result.body.data.evidence = {
+    authority: 'core.pipeline', source: { store: 'mongodb' }, observedAt: '2025-12-31T23:59:58Z',
+    scope: { taskScope: 'all', includesDone: true, filters: {}, timeWindow: { kind: 'all_time', from: null },
+      statuses: ['queued', 'in_progress', 'review', 'blocked', 'done'] },
+    rows: { returnedCount: 1000, matchedCount: 1019, truncated: true }
+  };
+  return result;
+}
+
+test('exact Core counts survive a capped page without promoting the visible rows to a complete ranking', async () => {
+  const page = sampledPage();
+  const projectionProvider = () => buildPipelineProjection({ fetchJson: async () => page, now });
+  for (const mode of ['full', 'pipeline']) {
+    const result = await callEcosystemSnapshot({ mode, maxChars: 5000 }, { projectionProvider });
+    const { pipeline } = result.structuredContent;
+    assert.deepEqual(pipeline.counts, page.body.data.summary.byStatus);
+    assert.equal(pipeline.countsComplete, true);
+    assert.equal(pipeline.countsObservedAt, '2025-12-31T23:59:58.000Z');
+    assert.equal(pipeline.sourceRowsComplete, false);
+    assert.equal(pipeline.activeCount, 1);
+    assert.equal(pipeline.active.length, 1);
+    assert.equal(pipeline.withheldActiveCount, 0);
+    assert.doesNotMatch(JSON.stringify(pipeline.recent), /"service":"personal"/);
+  }
+});
+
+test('foreign, contradictory and malformed aggregates stay partial, even with a short page', async () => {
+  for (const invalidate of [
+    ({ evidence }) => { evidence.scope.filters.service = 'subset'; },
+    ({ evidence }) => { evidence.scope.taskScope = 'engineering'; },
+    ({ evidence }) => { evidence.scope.timeWindow.to = '2020-01-01T00:00:00Z'; },
+    ({ evidence }) => { evidence.scope.filters = []; },
+    ({ summary }) => { summary.byStatus.queued = 0; summary.byStatus.blocked = 4; },
+    ({ evidence }) => { evidence.scope.statuses.pop(); },
+    ({ evidence }) => { evidence.authority = 'other'; },
+    ({ evidence }) => { evidence.rows.truncated = false; },
+    ({ evidence }) => { evidence.rows.returnedCount++; },
+    ({ summary }) => { summary.matchedCount++; },
+    ({ summary }) => { summary.byStatus.review = -1; },
+    ({ summary }) => { summary.byStatus.done = '1014'; },
+    ({ summary }) => { summary.doneCount = 0; }
+  ]) {
+    const page = sampledPage(), data = page.body.data;
+    data.tasks.length = data.count = data.evidence.rows.returnedCount = 1;
+    invalidate(data);
+    const { work } = await buildPipelineProjection({ fetchJson: async () => page, now });
+    assert.equal(work.countsComplete, false);
+    assert.equal(work.counts.done, 0);
+    assert.equal(work.counts.queued, 1);
+  }
+});

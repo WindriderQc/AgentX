@@ -94,3 +94,11 @@ test('the Household page speaks each clause in the language the voice loop chose
   assert.match(source, /const lang = NestorSpeech\.normalizeSpeechLanguage\(reply\.language\) \|\| 'fr';/);
   assert.doesNotMatch(source, /replySpeechLanguage/);
 });
+
+test('keep standalone numeric answers before follow-up prose through repeated cleanup', () => {
+  for (const answer of ['42. Voilà le résultat.', '1. Oui.', '0. Aucun reste.', '125. Ensuite ?', '56.']) {
+    assert.equal(synthesisText(speechText(answer)), answer);
+  }
+  assert.equal(speechText('**42.** Voici le résultat.'), '42. Voici le résultat.');
+  assert.equal(speechText('42. Voilà.\n\n1. Bleu\n2. Vert'), '42. Voilà.\n\nBleu\nVert');
+});

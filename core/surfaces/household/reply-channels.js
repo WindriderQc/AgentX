@@ -63,6 +63,8 @@ function pageInstructions(pageCatalog, family) {
     .map(({ id }) => id + ' ' + Object.keys(screenPages.SECTIONS[id]).join('|'));
   const focus = [
     family && 'Use only these configured family views.',
+    !family && pageCatalog.PAGES.diskx?.mode === 'frame' && 'For a guided DiskX visit use <show kind="page">diskx play=overview,duplicates,pairs,summary</show>. Only a current selected group can support details.',
+    !family && pageCatalog.PAGES.iss?.mode === 'frame' && 'For ISS Tracker use <show kind="page">iss</show>. Read passes separately when requested.',
     pageCatalog.PAGES.pipeline && 'For Pipeline, use <show kind="page">pipeline</show>. Optional filters are status='
       + screenPages.STATUSES.join('|') + ' and task=<Pipeline ID>.',
     sections.length > 0 && 'Optional section=<token> scrolls to a fixed section without performing an action. Available sections are ' + sections.join(', ') + '.',

@@ -199,16 +199,42 @@
       }));
     }
 
+    let generation = 0;
     function beginReply() {
+      const epoch = ++generation;
       const shown = new Set(), start = interaction;
       const pinned = pin.getAttribute('aria-pressed') === 'true' ? selected : null;
       return {
         include(block) { shown.add(block); },
-        complete(turn) {
+        failed() {
+          if (epoch !== generation) return;
+          generation++;
+          feedback.textContent = shown.size ? 'Réponse interrompue. Aperçu incomplet, non validé.'
+            : 'Écran non actualisé. La vue précédente reste affichée.';
+          region.dataset.stale = 'true';
+        },
+        complete(turn, defer = false) {
+          if (epoch !== generation) return;
+          if (shown.size && (turn?.written?.status === 'partial' || turn?.written?.gap)) return this.failed();
+          if (shown.size && region.dataset.stale) { delete region.dataset.stale; feedback.textContent = ''; }
           const tools = root.NestorReplyOverview;
           if (!tools || !region.isConnected || !shown.size) return;
           const ordered = tools.resolve(turn, shown, stack);
           if (!ordered || !ordered.includes(latest)) return;
+          if (defer) {
+            const deadline = Date.now() + 3500;
+            return plan => {
+              if (epoch !== generation || Date.now() > deadline || interaction !== start || pinned
+                  || !region.isConnected || region.clientWidth < 700 || document.hidden || !region.matches('.is-active:not(.is-expanded)')
+                  || plan.traceId !== turn.traceId || plan.revision !== turn.written.revision
+                  || !['stack', 'overview'].includes(plan.mode) || !Array.isArray(plan.ids)
+                  || ordered.length !== plan.ids.length || !ordered.includes(latest)
+                  || ordered.some((card, i) => !card.isConnected || card._displayBlock.id !== plan.ids[i])) return false;
+              region.classList.toggle('is-vertical', plan.mode === 'stack');
+              this.complete(turn);
+              return region.classList.contains('is-overview');
+            };
+          }
           group = ordered;
           const automatic = interaction === start && !pinned && !document.hidden
             && region.matches('.is-active:not(.is-expanded)') && region.clientWidth >= 700;
@@ -226,6 +252,8 @@
     }
 
     return { board, command, revealImage, beginReply, selected: () => selected, canFollow: () => pin.getAttribute('aria-pressed') !== 'true', active: () => region.classList.contains('is-active'), update(next) {
+      region.classList.remove('is-vertical');
+      if (!next.length) { delete region.dataset.stale; feedback.textContent = ''; }
       group.forEach(card => { card.classList.remove('reply-member'); card.style.order = ''; });
       group = [];
       stack = next;
@@ -237,7 +265,8 @@
       }
       picker.closest('label').hidden = cards.length < 2;
       const added = cards[0] !== latest;
-      select(added || !cards.includes(selected) ? cards[0] : selected, { scroll: added });
+      const keep = pin.getAttribute('aria-pressed') === 'true' && cards.includes(selected);
+      select(keep ? selected : added || !cards.includes(selected) ? cards[0] : selected, { scroll: added && !keep });
       latest = cards[0];
       if (added) present(true);
       else board.hidden = !region.classList.contains('is-active');

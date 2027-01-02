@@ -36,7 +36,15 @@
     }
   }
 
-  city.addEventListener('diskx-ready', () => { status.hidden = true; });
+  city.addEventListener('diskx-ready', () => {
+    status.hidden = true;
+    const welcome = document.getElementById('tour-welcome');
+    if (welcome?.querySelector && !city.getAttribute('play') && typeof city.play === 'function') {
+      welcome.lastElementChild.onclick = () => { welcome.hidden = true; };
+      welcome.hidden = false;
+      welcome.querySelector('button').onclick = () => { city.play(); welcome.hidden = true; };
+    }
+  });
   // A targeted opening is read when that group is actually shown. The intermediate
   // report receipt would start a second, immediately superseded Data read.
   city.addEventListener('diskx-report-read', event => { if (!city.getAttribute('group')) void readPresented(event.detail); });
@@ -49,6 +57,7 @@
   });
   city.addEventListener('diskx-scene-changed', (event) => {
     const detail = event.detail || {};
+    if (detail.playing) document.getElementById('tour-welcome')?.setAttribute?.('hidden', '');
     scene = { kind: String(detail.kind || '').slice(0, 20), index: Number(detail.index), count: Number(detail.count), playing: detail.playing === true };
     const presented = window.AgentXPresentedContent;
     if (presented?.state === 'ready' && presented.selection) presented.selection = { ...presented.selection, scene };

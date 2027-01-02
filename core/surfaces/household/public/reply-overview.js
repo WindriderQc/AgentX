@@ -8,7 +8,7 @@
   const supported = new Set(['text', 'list', 'table', 'code', 'link', 'image', 'page']);
   function resolve(turn, shown, cards) {
     const { written, display, traceId } = turn;
-    if (!traceId || written?.sourceTurnId !== traceId || written.status !== 'complete'
+    if (turn.interrupted || written?.gap || turn.outcome && turn.outcome !== 'completed' || !traceId || written?.sourceTurnId !== traceId || written.status !== 'complete'
       || !Number.isSafeInteger(written.revision) || written.revision < 1
       || !canonical?.valid(written) || !Array.isArray(display)
       || display.length < 2 || display.length > 6 || shown.size !== display.length) return null;
@@ -79,7 +79,38 @@
       update();
     });
   }
-  const api = Object.freeze({ resolve, offerChecklist });
+  // Only ordinary personal cards wait for a confirmed final source. Voice,
+  // progress events, page navigation and the specialist renderers stay live.
+  function stage(enabled, show) {
+    const pending = new Map();
+    return {
+      hold(block) {
+        if (!enabled || !block?.id || !['list', 'table', 'text'].includes(block.kind)
+          || block.key || block.from || block.presentation) return false;
+        pending.set(block.id, block);
+        return true;
+      },
+      publish(turn) {
+        if (!pending.size) return true;
+        const { written, display, traceId } = turn;
+        if (!traceId || !canonical.valid(written) || written.status !== 'complete' || written.gap
+          || written.sourceTurnId !== traceId || !Number.isSafeInteger(written.revision) || written.revision < 1
+          || turn.interrupted || turn.outcome && turn.outcome !== 'completed'
+          || !Array.isArray(display) || display.some(b => !b || b.partial)) return false;
+        const ids = written.segments.filter(s => s.kind === 'display').map(s => s.blockId);
+        const blocks = new Map(display.map(b => [b.id, b]));
+        if (ids.length !== display.length || new Set(ids).size !== ids.length || ids.some(id => !blocks.has(id))) return false;
+        for (const [id, block] of pending) {
+          const actual = blocks.get(id);
+          if (block.partial || actual?.kind !== block.kind || actual.body !== block.body || actual.title !== block.title) return false;
+        }
+        for (const id of ids) if (pending.has(id)) show(blocks.get(id));
+        pending.clear();
+        return true;
+      }
+    };
+  }
+  const api = Object.freeze({ resolve, offerChecklist, stage });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.NestorReplyOverview = api;
 })(typeof window === 'undefined' ? globalThis : window);
