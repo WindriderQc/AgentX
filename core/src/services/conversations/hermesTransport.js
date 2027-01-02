@@ -99,6 +99,8 @@ function createHermesTransport({ env = process.env, pageExplanation, ...dependen
         const suffix = page && excerpt(explicitText, request.channel);
         const body = directHermesBody(suffix || explicitText, request.channel, page, request.localLayout === true);
         const firstList = env.HOUSEHOLD_HERMES_VOICE_PRIORITY === 'true' && !page && request.localLayout === true
+          && env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && Boolean(env.HOUSEHOLD_SPOKEN_RELAY_HOST)
+          && (!request.session.agentId || request.session.agentId === 'main')
           && request.channel === 'voice' && request.streaming === true && request.session.turnCount === 0
           && !request.session.hermesRuntime && !request.session.ephemeral && !request.spoken && dictatedList(explicitText);
         if (firstList) body.model_options = { reasoning: { enabled: false } };

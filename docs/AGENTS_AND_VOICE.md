@@ -273,7 +273,10 @@ An instance can opt in to early personal voice handoff with
 native input, conversation relay, a configured spoken guardian and an eligible
 streaming personal Hermes turn. Core checks current principal inference
 activity before native submission and again before the guardian call. The
-probe never generates an answer on the principal. A new subject without
+probe never generates an answer on the principal. Personal tour and inventory questions covered by the verified narration
+policy stay on Hermes. When an existing run already owns the session, the
+tool-free follow-up cannot reuse its figures. Unconfirmed network and
+Pipeline counts get the same spoken and written fallback. A new subject without
 positive evidence of contention follows the ordinary Hermes path.
 
 With local layout, Core also checks the authenticated Hermes API's live

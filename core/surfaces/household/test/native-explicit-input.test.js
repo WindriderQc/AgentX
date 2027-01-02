@@ -176,9 +176,9 @@ test('personal layout guidance stays fixed and yields to page and typed requests
 test('only first-turn personal list dictation can lower reasoning, scoped to one request', async () => {
   const phrase = 'Affiche la liste suivante : poire, orange, pomme.';
   async function submit({text=phrase, channel='voice', localLayout=true, streaming=true, pageSelected=false,
-    turnCount=0, enabled=true, ephemeral=false}={}) {
+    turnCount=0, enabled=true, ephemeral=false, host='backup', relay='true'}={}) {
     const calls=[];
-    const client=createHermesTransport({env:{...env,HOUSEHOLD_HERMES_VOICE_PRIORITY:String(enabled)},
+    const client=createHermesTransport({env:{...env,HOUSEHOLD_SPOKEN_RELAY_HOST:host,HOUSEHOLD_CONVERSATION_RELAY_ENABLED:relay,HOUSEHOLD_HERMES_VOICE_PRIORITY:String(enabled)},
       fetchImpl:(url,init)=>wireResponse(url,init,calls),persist:async()=>{}});
     const session={sessionId:'fixture',packId:pack.id,scopeId:'personal',turnCount,ephemeral};
     await client({session,pack,turnId:'first',text,[householdUserText]:text,channel,streaming,localLayout,pageSelected});
@@ -187,7 +187,7 @@ test('only first-turn personal list dictation can lower reasoning, scoped to one
   assert.deepEqual(await submit(),{input:[{role:'user',content:phrase}],instructions:LOCAL_LAYOUT_VOICE_STYLE,
     model_options:{reasoning:{enabled:false}}});
   for (const params of [{channel:'text'},{localLayout:false},{streaming:false},{pageSelected:true},
-    {turnCount:1},{ephemeral:true},{enabled:false},{text:'Compare ces trois objets.'},
+    {turnCount:1},{ephemeral:true},{enabled:false},{host:''},{relay:'false'},{text:'Compare ces trois objets.'},
     {text:'Affiche la liste suivante : un, deux, trois. Calcule le total.'},
     {text:'Montre la liste avec un, deux, trois. Pourquoi ?'}]) {
     assert.equal((await submit(params)).model_options,undefined);

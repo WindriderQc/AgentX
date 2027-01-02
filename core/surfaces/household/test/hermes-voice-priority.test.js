@@ -69,7 +69,7 @@ test('ineligible turns, active runs, duplicate identities and disabled policies 
   const r=request();
   for(const overrides of [{channel:'text'}, {pageSelected:true}, {streaming:false}, {backend:'openclaw'},
     {applicationEvent:{}}, {attachments:[{}]}, {pack:{childSafe:true}}, {model:'fixed'}, {openTarget:{}},
-    ...[{ephemeral:true},{llmx:true},{scopeId:'family'},{hermesRuntime:{turnId:'new',state:'completed'}},
+    ...[{ephemeral:true},{agentId:'specialist'},{llmx:true},{scopeId:'family'},{hermesRuntime:{turnId:'new',state:'completed'}},
       {hermesRuntime:{turnId:'old',state:'running'}}, {hermesRuntime:{state:'completed',receipt:{partial:true}}}]
       .map(x=>({session:{...r.session,...x}}))]) {
     assert.equal(await tryVoiceRelay({...r,...overrides},{inference,env}),null);
@@ -290,4 +290,39 @@ test('a short clarification and an implicit alternative stay tied to user-suppli
   assert.equal((await voiceRelayDialogue(rows(answer,newer,meal,bus),{...current,text:'Et l’autre ?'})).history[1].content,'Treize heures');
   const invalid=await voiceRelayDialogue(rows({...bus,interrupted:true},meal),{...current,text:'Pis la navette ?'});
   assert.equal(invalid,null);
+});
+
+test('a verified count or tour follow-up cannot take the tool-free priority path', async () => {
+  const execute = createConversationExecutor({ env,
+    inference: { conversation: async () => assert.fail('unguarded relay') },
+    hermesClient: async input => {
+      assert.equal(input.ecosystemNarration, 'fr');
+      const text = 'Le réseau compte 932 appareils.';
+      input.onDelta(text);
+      return { text };
+    } });
+  for (const text of ['Combien d’appareils en ligne sur le réseau ?', 'Et combien maintenant ?']) {
+    const turn = request();
+    if (text.startsWith('Et')) turn.session.hermesRuntime = { state: 'completed', ecosystemNarration: 'fr' };
+    let heard = '';
+    const result = await execute({ ...turn, text, [householdUserText]: text, onDelta: part => { heard += part; } });
+    assert.equal(result.text, 'Je ne peux pas confirmer le nombre d’appareils.');
+    assert.equal(heard, result.text);
+  }
+});
+
+test('an occupied native run cannot lend its figures to a separate spoken follow-up', async () => {
+  const hermesClient = Object.assign(async () => assert.fail('second submission'),
+    { occupation: async () => ({ state: 'running' }) });
+  const execute = createConversationExecutor({ env, hermesClient,
+    inference: { conversation: async () => ({ ok: true, stream: [
+      JSON.stringify({ message: { content: 'Le réseau compte ' } }) + '\n',
+      JSON.stringify({ message: { content: '932 appareils.' }, done: true }) + '\n'
+    ], completion: Promise.resolve({}),
+      metadata: { conversationContinuity: { state: 'backup', reason: 'primary_busy', model: 'pin', hostKey: 'backup' } } }) } });
+  const text = 'Combien d’appareils sur le réseau ?';
+  let heard = '';
+  const result = await execute({ ...request(), text, [householdUserText]: text, onDelta: part => { heard += part; } });
+  assert.equal(result.text, 'Je ne peux pas confirmer le nombre d’appareils.');
+  assert.equal(heard, result.text);
 });

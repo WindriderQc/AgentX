@@ -12,7 +12,8 @@ async function tryVoiceRelay(request, { inference, consumerContract, env, readLo
   if (env.HOUSEHOLD_HERMES_VOICE_PRIORITY !== 'true' || !env.HOUSEHOLD_SPOKEN_RELAY_HOST
       || !nativeInputOnly('hermes', env) || protectedSourcesLocalOnly(env)
       || request.backend !== 'hermes' || request.channel !== 'voice' || request.streaming !== true
-      || request.session?.scopeId !== 'personal' || !request.pack || request.pack.childSafe
+      || request.session?.scopeId !== 'personal' || (request.session.agentId && request.session.agentId !== 'main')
+      || !request.pack || request.pack.childSafe
       || !surfaceDialogue(request, env) || request.pageSelected || request.spoken
       || !request.turnId || !inference?.conversation) return null;
   const prior = request.session.hermesRuntime;

@@ -259,15 +259,23 @@ function runTurn({ agentClient, hermesClient, opencodeClient, inference, consume
     const transport = backend === 'hermes' ? hermesClient : backend === 'openclaw' ? agentClient : null;
     if (env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && typeof transport?.occupation === 'function') {
       const occupied = await transport.occupation(request);
-      if (occupied) return require('./conversation-inference').runLocalConversation({
-        request: { ...request, relayOccupation: () => transport.occupation(request), relayOrigin: { ...occupied }, familyTools: null },
-        prepared, inference, consumerContract, env });
+      if (occupied) {
+        const relay = input => require('./conversation-inference').runLocalConversation({
+          request: { ...input, relayOccupation: () => transport.occupation(request), relayOrigin: { ...occupied }, familyTools: null },
+          prepared, inference, consumerContract, env });
+        // The occupied session cannot dispatch a second run. A tool-free relay
+        // has no current counts, so apply the same unverified-result fallback.
+        return backend === 'hermes' ? require('./ecosystem-narration').narrate(request, relay) : relay(request);
+      }
     }
     if (backend === 'hermes') {
       const convert = message => ({ role: message.role, content: Array.isArray(message.content) ? message.content.map(part =>
         part.type === 'input_text' ? { type: 'text', text: part.text } : part.type === 'input_image' && part.source
           ? { type: 'image_url', image_url: { url: `data:${part.source.media_type};base64,${part.source.data}` } } : part) : message.content });
-      const priority = await require('../../src/services/conversations/hermesVoicePriority').tryVoiceRelay(
+      // Keep requests that need turn-bound figures on the verified native path.
+      const narration = require('./ecosystem-narration');
+      const priority = !narration.applies(request.text, !!session.hermesRuntime?.ecosystemNarration)
+        && await require('../../src/services/conversations/hermesVoicePriority').tryVoiceRelay(
         request, { inference, consumerContract, env, readLocalDialogue, readResident: hermesClient?.hasActiveRuns });
       if (priority?.metadata?.conversationContinuity?.state === 'status_only'
           && ['voice_list_clarification','voice_topic_clarification'].includes(priority.metadata.conversationContinuity.reason)) {
@@ -281,7 +289,7 @@ function runTurn({ agentClient, hermesClient, opencodeClient, inference, consume
       }
       if (priority) return require('./conversation-inference').runLocalConversation({
         request, prepared, inference, consumerContract, env, pendingRelay: priority });
-      return require('./ecosystem-narration').narrate({ ...request, currentContent: convert(prepared.at(-1)).content,
+      return narration.narrate({ ...request, currentContent: convert(prepared.at(-1)).content,
         history: session.agentSessionKey ? [] : prepared.slice(0, -1).map(convert) }, hermesClient);
     }
     if (backend === 'openclaw') {
